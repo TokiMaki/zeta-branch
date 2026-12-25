@@ -1,0 +1,270 @@
+import {compareSnapshots} from './compare';
+import type {FrameCapture,Row,Screen} from '../message/model';
+
+// 이번 스파이크의 메모리 상한. 기존 영구 스냅샷과 별개이며 방 키가 아니다.
+export const BRANCH_ROW_LIMIT=128, BRANCH_SOURCE_AGE=15000, BRANCH_ATTEMPT_AGE=30000, BRANCH_LEASE=8000, BRANCH_LOG_LIMIT=24;
+export const RIGHT_CLICK_AGE=5000;
+export const branchKinds=['click','contextmenu'] as const;
+export type BranchKind=typeof branchKinds[number];
+export const branchScopes=['top','chat'] as const;
+export const branchTags=['button','a','div','span','li','svg','other'] as const;
+export const branchRoles=['button','menuitem','link','option','none','other'] as const;
+export type BranchScope=typeof branchScopes[number];
+export type BranchTag=typeof branchTags[number];
+export type BranchRole=typeof branchRoles[number];
+export interface InteractionShape {
+  kind:BranchKind; tag:BranchTag; role:BranchRole; scope:BranchScope; command:boolean;
+  row:{index:number; idHash:string|null; special:boolean; activeSlide:boolean}|null;
+}
+export type BranchSignal=InteractionShape & {token:string;seq:number;at:number};
+const int=(v:unknown):v is number=>typeof v==='number' && Number.isSafeInteger(v) && v>=0;
+const digest=(v:unknown):v is string=>typeof v==='string' && /^[0-9a-f]{64}$/.test(v);
+function record(v:unknown):v is Record<string,unknown> {return !!v && typeof v==='object' && !Array.isArray(v);}
+function exact(v:Record<string,unknown>,keys:string[]) {return Object.keys(v).length===keys.length && keys.every(k=>Object.hasOwn(v,k));}
+function oneOf<T extends string>(allowed:readonly T[],v:unknown):v is T{return typeof v==='string' && allowed.some(a=>a===v);}
+export function parseBranchSignal(v:unknown):BranchSignal|null {
+  if(!record(v) || !exact(v,['kind','tag','role','scope','command','row','token','seq','at']) ||
+    !oneOf(branchKinds,v.kind) || (v.kind==='contextmenu' && v.command!==false) || !oneOf(branchTags,v.tag) || !oneOf(branchRoles,v.role) || !oneOf(branchScopes,v.scope) ||
+    typeof v.command!=='boolean' || typeof v.token!=='string' || !/^[a-z0-9-]{1,64}$/i.test(v.token) ||
+    !int(v.seq) || v.seq===0 || !int(v.at) || (v.command && v.tag!=='button' && !['button','menuitem'].includes(v.role)))return null;
+  let row:InteractionShape['row']=null;
+  if(v.row!==null){
+    const r=v.row;
+    if(v.scope!=='chat' || !record(r) || !exact(r,['index','idHash','special','activeSlide']) || !int(r.index) ||
+      (r.idHash!==null && !digest(r.idHash)) || typeof r.special!=='boolean' || typeof r.activeSlide!=='boolean' || (r.special && r.idHash!==null))return null;
+    row={index:r.index,idHash:r.idHash,special:r.special,activeSlide:r.activeSlide};
+  }
+  return {kind:v.kind,tag:v.tag,role:v.role,scope:v.scope,command:v.command,row,seq:v.seq,at:v.at,token:v.token};
+}
+
+export type BranchDocument={root:string;documentId:string;frameId:number;session:string};
+type Range=[number,number]|null;
+export type BranchSample={scope:BranchDocument; capture:FrameCapture; range:Range; total:number; limited:boolean; verifiedAt:number};
+function safeRow(r:Row):Row {
+  return {index:r.index,idHash:r.normalized && digest(r.idHash)?r.idHash:null,textHash:r.textLength>0 && digest(r.textHash)?r.textHash:null,
+    textLength:r.textLength,slideCount:r.slideCount,activeSlide:r.activeSlide,special:r.special,normalized:r.normalized && digest(r.idHash)};
+}
+export function branchSample(c:FrameCapture,scope:BranchDocument,verifiedAt:number):BranchSample|null {
+  if(!c.visible || c.screen!=='chat' || !int(c.collectedAt) || !c.rows.length)return null;
+  const all=c.rows.slice().sort((a,b)=>a.index-b.index);
+  if(all.some(r=>!int(r.index)) || new Set(all.map(r=>r.index)).size!==all.length)return null;
+  const rows=all.slice(-BRANCH_ROW_LIMIT).map(safeRow);
+  return {scope:{...scope},range:[all[0].index,all.at(-1)!.index],total:all.length,limited:all.length>rows.length,verifiedAt,
+    capture:{screen:'chat',visible:true,collectedAt:c.collectedAt,contextHash:digest(c.contextHash)?c.contextHash:null,rows,rooms:[],warnings:[]}};
+}
+export const branchPhases=['idle','row-observed','command-observed','waiting-after','comparable','insufficient','expired'] as const;
+export type BranchPhase=typeof branchPhases[number];
+export type SourceStatus='missing'|'stale'|'fresh';
+export type LinkEvidence='none'|'direct-row'|'captured-id';
+export interface BranchInteraction {
+  order:number; at:number; kind:BranchKind; scope:BranchScope; screen:Screen; tag:BranchTag; role:BranchRole;
+  command:boolean; inRow:boolean; rowIndex:number|null; idObserved:boolean; capturedIdHash:string|null; textObserved:boolean;
+  special:boolean; activeSlide:boolean; link:LinkEvidence;
+}
+export const anchorKinds=['direct','indirect-contextmenu','none','conflict'] as const;
+export type AnchorEvidence=typeof anchorKinds[number];
+export const decisions=['direct-candidate','indirect-candidate','no-anchor','anchor-conflict','root-changed','navigation',
+  'no-replacement','limited','ambiguous-anchor','anchor-missing','anchor-text','gap','prefix-text','few-texts','id-evidence','shape'] as const;
+export type Decision=typeof decisions[number];
+export interface BranchComparison {
+  // v3 내보내기의 기존 전체 집계와 구분되는 기준점까지의 교집합 진단.
+  commonRange:Range; commonPairs:number; commonTextMatches:number; commonIdChanges:number; decision:Decision;
+  anchorIncluded:boolean|null; anchorTextMatch:boolean|null; textMatches:number; idMatches:number; idMismatches:number;
+  pairedUnknownIds:number; sourceUnknownIds:number; afterUnknownIds:number; unobservedBefore:number; unobservedAfter:number;
+  rangeBefore:Range; rangeAfter:Range; firstMismatchAfter:number|null;
+  documentChanged:boolean; frameChanged:boolean; rootChanged:boolean; contextChanged:boolean; limited:boolean;
+  repeatedAnchor:boolean; candidate:boolean; changed:boolean;
+}
+export interface BranchAttemptView {
+  alias:number; at:number; sourceStatus:SourceStatus; sourceScreen:Screen; commandScope:BranchScope;
+  anchorIndex:number|null; link:LinkEvidence; sourceRange:Range; sourceCollectedAt:number|null; sourceIdCount:number;
+  effectiveAnchorIndex?:number|null; anchorEvidence?:AnchorEvidence;
+  indirectRowIndex?:number|null; comparison:BranchComparison|null; screenChanged:boolean; blockedByNavigation:boolean;
+}
+export interface BranchView {active:boolean;phase:BranchPhase;events:BranchInteraction[];recentRightClick?:{rowIndex:number;at:number}|null;attempt:BranchAttemptView|null;}
+export const emptyBranch=(active=false):BranchView=>({active,phase:'idle',events:[],attempt:null});
+function sourceRow(sample:BranchSample|null,sig:BranchSignal){
+  return sample?.capture.rows.find(r=>sig.row && sig.row.index===r.index)??null;
+}
+function knownId(r:Row){return r.normalized && !!r.idHash;}
+function knownText(r:Row){return r.textLength>0 && !!r.textHash;}
+export function compareBranch(source:BranchSample,after:BranchSample,anchor:number|null,evidence:AnchorEvidence=anchor===null?'none':'direct',blocked=false):BranchComparison {
+  const a=source.capture,b=after.capture,left=a.rows.filter(r=>!r.special),right=b.rows.filter(r=>!r.special);
+  const old=left.find(r=>r.index===anchor),next=right.find(r=>r.index===anchor);
+  const comparison=compareSnapshots({id:'A',name:'',capture:a,createdAt:a.collectedAt},{id:'B',name:'',capture:b,createdAt:b.collectedAt});
+  const details=comparison.details.filter(d=>d.aIndex!==null && d.bIndex!==null);
+  const idMismatches=details.filter(d=>d.idMatch===false).length;
+  const pairedUnknownIds=details.filter(d=>d.idMatch===null).length;
+  const firstMismatchAfter=anchor===null?null:details.find(d=>d.aIndex!>anchor && d.textMatch===false)?.aIndex??null;
+  const anchorIncluded=anchor===null?null:!!old && !!next;
+  const anchorTextMatch=old && next && knownText(old) && knownText(next)?old.textHash===next.textHash:null;
+  const repeats=(rows:Row[])=>old?.textHash?rows.filter(r=>r.textHash===old.textHash).length:0;
+  const repeatedAnchor=repeats(left)>1 || repeats(right)>1;
+  const rootChanged=source.scope.root!==after.scope.root,documentChanged=source.scope.documentId!==after.scope.documentId,
+    frameChanged=source.scope.frameId!==after.scope.frameId,contextChanged=a.contextHash!==b.contextHash;
+  const limited=source.limited || after.limited;
+  // 원래 관찰 범위의 시작으로 교집합을 정한다. 첫 정상 행/첫 일치 행에서 시작하면
+  // 안쪽의 특수 행·양쪽에서 빠진 행·불일치가 잘못해서 외곽 미관찰로 처리될 수 있다.
+  let lo=source.range && after.range?Math.max(source.range[0],after.range[0]):null;
+  const hi=anchor!==null && source.range && after.range?Math.min(anchor,source.range[1],after.range[1]):null;
+  // 직결 회귀: 양쪽에서 실제로 확인된 선행 특수 행만 정상 메시지 범위 밖으로 둔다.
+  // 내부 특수/누락, 한쪽만 특수, 간접 판정의 누락은 건너뛰지 않는다.
+  if(evidence==='direct' && lo!==null && hi!==null){
+    const specialA=new Set(a.rows.filter(r=>r.special).map(r=>r.index)),specialB=new Set(b.rows.filter(r=>r.special).map(r=>r.index));
+    while(lo<hi && specialA.has(lo) && specialB.has(lo))lo++;
+  }
+  const commonRange:Range=comparison.alignment==='same-index' && lo!==null && hi!==null && lo<=hi?[lo,hi]:null;
+  const common=details.filter(d=>commonRange && d.aIndex===d.bIndex && d.aIndex!>=commonRange[0] && d.aIndex!<=commonRange[1]);
+  const commonPairs=common.length,commonTextMatches=common.filter(d=>d.textMatch===true).length,
+    commonIdChanges=common.filter(d=>d.idMatch===false).length;
+  const indices=new Set(common.map(d=>d.aIndex));
+  const leftCommon=left.filter(r=>indices.has(r.index)),rightCommon=right.filter(r=>indices.has(r.index));
+  const prefixComplete=commonRange!==null && commonRange[1]===anchor && commonPairs===commonRange[1]-commonRange[0]+1;
+  const shortening=anchor!==null && left.some(r=>r.index>anchor) && after.range?.[1]===anchor;
+  const indirect=evidence==='indirect-contextmenu';
+  const distinctIds=(rows:Row[])=>new Set(rows.filter(knownId).map(r=>r.idHash)).size;
+  const decision:Decision=evidence==='conflict'?'anchor-conflict':anchor===null || evidence==='none'?'no-anchor':
+    blocked?'navigation':rootChanged?'root-changed':limited?'limited':repeatedAnchor?'ambiguous-anchor':
+    indirect && !documentChanged && !frameChanged?'no-replacement':!anchorIncluded?'anchor-missing':
+    anchorTextMatch!==true?'anchor-text':!prefixComplete?'gap':commonTextMatches!==commonPairs?'prefix-text':
+    new Set(leftCommon.map(r=>r.textHash)).size<2?'few-texts':
+    commonIdChanges<2 || commonIdChanges!==commonPairs || (indirect && (distinctIds(leftCommon)<2 || distinctIds(rightCommon)<2))?'id-evidence':
+    !shortening && (indirect || firstMismatchAfter===null)?'shape':indirect?'indirect-candidate':'direct-candidate';
+  const candidate=decision==='direct-candidate' || decision==='indirect-candidate';
+  const changed=rootChanged || documentChanged || frameChanged || contextChanged || idMismatches>0 ||
+    comparison.details.some(d=>d.textMatch===false) || comparison.onlyA.length>0 || comparison.onlyB.length>0 ||
+    (comparison.alignment==='undetermined' && (source.range?.[0]!==after.range?.[0] || source.range?.[1]!==after.range?.[1]));
+  // 정렬 불가일 때 상대편의 삭제·누락이라고 세지 않고 각 표본의 미대응 행만 표시한다.
+  return {commonRange,commonPairs,commonTextMatches,commonIdChanges,decision,anchorIncluded,anchorTextMatch,textMatches:comparison.textMatches,idMatches:comparison.idMatches,idMismatches,pairedUnknownIds,
+    sourceUnknownIds:left.filter(r=>!knownId(r)).length,afterUnknownIds:right.filter(r=>!knownId(r)).length,
+    unobservedBefore:comparison.alignment==='undetermined'?left.length:comparison.onlyA.length,
+    unobservedAfter:comparison.alignment==='undetermined'?right.length:comparison.onlyB.length,
+    rangeBefore:source.range,rangeAfter:after.range,firstMismatchAfter,documentChanged,frameChanged,rootChanged,contextChanged,limited,repeatedAnchor,candidate,changed};
+}
+
+type RecentRightClick={rowIndex:number;at:number;idHash:string;textHash:string|null;scope:BranchDocument;contextHash:string|null;seq:number;token:string};
+function continuous(p:RecentRightClick,s:BranchSample|null){
+  if(!s || s.scope.root!==p.scope.root || s.scope.documentId!==p.scope.documentId || s.scope.frameId!==p.scope.frameId ||
+    s.scope.session!==p.scope.session || s.capture.contextHash!==p.contextHash)return false;
+  return s.capture.rows.some(r=>r.index===p.rowIndex && !r.special && knownId(r) && r.idHash===p.idHash && r.textHash===p.textHash);
+}
+type Attempt={view:BranchAttemptView;source:BranchSample|null;sealed:boolean};
+export class BranchObservation {
+  private phase:BranchPhase='idle';
+  private events:BranchInteraction[]=[];
+  private attempt:Attempt|null=null;
+  private recent:RecentRightClick|null=null;
+  private sequence=0;
+  private attemptSequence=0;
+  clear(){this.recent=null;this.phase='idle';this.events=[];this.attempt=null;this.sequence=0;this.attemptSequence=0;}
+  private expire(now:number){
+    if(this.recent && (now<this.recent.at || now-this.recent.at>=RIGHT_CLICK_AGE))this.recent=null;
+    if(this.attempt && now-this.attempt.view.at>=BRANCH_ATTEMPT_AGE){this.attempt=null;this.phase='expired';}
+    this.events=this.events.filter(e=>now-e.at<BRANCH_ATTEMPT_AGE);
+    if(!this.events.length && this.phase==='row-observed')this.phase='idle';
+  }
+  // 같은 채팅 문서의 바로 다음 입력만 고려한다. 늦게 도착하거나 빠진 입력도 연결 근거가 될 수 없다.
+  // 행 안의 명령에는 이전 우클릭을 간접 앵커로 부여하지 않는다. 다른 행이면 충돌 검사용으로만 읽는다.
+  indirectBasis(sig:BranchSignal,screen:Screen,source:BranchSample|null,now:number){
+    this.expire(now);
+    const p=this.recent;
+    if(!p?.contextHash || sig.kind!=='click' || !sig.command || (sig.row && sig.row.index===p.rowIndex) || sig.scope!=='chat' || screen!=='chat' ||
+      sig.seq!==p.seq+1 || sig.token!==p.token || sig.at<p.at || !continuous(p,source))return null;
+    return {index:p.rowIndex,idHash:p.idHash,textHash:p.textHash};
+  }
+  record(sig:BranchSignal,screen:Screen,source:BranchSample|null,now:number,liveBasisVerified=false){
+    this.expire(now);
+    const row=sourceRow(source,sig);
+    const sourceStatus:SourceStatus=!source?'missing':sig.at<source.capture.collectedAt || sig.at-source.capture.collectedAt>BRANCH_SOURCE_AGE?'stale':'fresh';
+    const linked=!!row && !!sig.row && !row.special && !sig.row.special && !!row.idHash && row.idHash===sig.row.idHash;
+    const link:LinkEvidence=linked?'captured-id':sig.row?'direct-row':'none';
+    const recentBasis=sourceStatus==='fresh'?this.indirectBasis(sig,screen,source,now):null;
+    this.recent=null;
+    const last=this.events.at(-1);
+    if(sig.kind==='click' && last?.kind==='click' && sig.at-last.at>=0 && sig.at-last.at<500 && last.scope===sig.scope && last.rowIndex===(sig.row?.index??null) &&
+      last.tag===sig.tag && last.role===sig.role && last.command===sig.command)return;
+    const event:BranchInteraction={order:++this.sequence,at:sig.at,kind:sig.kind,scope:sig.scope,screen,tag:sig.tag,role:sig.role,command:sig.command,
+      inRow:!!sig.row,rowIndex:sig.row?.index??null,idObserved:linked,capturedIdHash:linked?row!.idHash:null,textObserved:!!row && knownText(row),special:sig.row?.special??false,
+      activeSlide:sig.row?.activeSlide??false,link};
+    this.events.push(event);this.events=this.events.slice(-BRANCH_LOG_LIMIT);
+    if(sig.kind==='contextmenu'){
+      if(screen==='chat' && sig.scope==='chat' && linked && sourceStatus==='fresh' && source && row?.idHash){
+        this.recent={rowIndex:row.index,at:sig.at,idHash:row.idHash,textHash:row.textHash,scope:{...source.scope},
+          contextHash:source.capture.contextHash,token:sig.token,seq:sig.seq};
+      }
+    }
+    if(sig.kind!=='click' || !sig.command){
+      if(!this.attempt && sig.row){this.phase='row-observed';}
+      return;
+    }
+    const anchorIndex=linked && sourceStatus==='fresh' && sig.scope==='chat'?sig.row!.index:null;
+    const indirectRowIndex=!sig.row && liveBasisVerified?recentBasis?.index??null:null;
+    const conflict=anchorIndex!==null && recentBasis!=null && anchorIndex!==recentBasis.index;
+    const anchorEvidence:AnchorEvidence=conflict?'conflict':anchorIndex!==null?'direct':indirectRowIndex!==null?'indirect-contextmenu':'none';
+    const effectiveAnchorIndex=conflict?null:anchorIndex??indirectRowIndex;
+    this.attempt={source, sealed:false,view:{alias:++this.attemptSequence,at:sig.at,sourceStatus,sourceScreen:source?'chat':screen,
+      commandScope:sig.scope,anchorIndex,link,indirectRowIndex,effectiveAnchorIndex,anchorEvidence,sourceRange:source?.range??null,sourceCollectedAt:source?.capture.collectedAt??null,
+      sourceIdCount:source?.capture.rows.filter(knownId).length??0,comparison:null,screenChanged:false,blockedByNavigation:false}};
+    this.phase='command-observed';
+  }
+  accept(screen:Screen,after:BranchSample|null,now:number){
+    this.expire(now);
+    if(this.recent && (screen!=='chat' || !continuous(this.recent,after)))this.recent=null;
+    const a=this.attempt;
+    if(!a || a.sealed)return;
+    const v=a.view;
+    if(screen!=='chat'){
+      v.screenChanged=true;
+      // 이어하기 동선이 끼면 새 분기로 해석하지 않는다. 구매/취소 UI 구조는 미확인이다.
+      if(screen==='saved-rooms' || screen==='preview')v.blockedByNavigation=true;
+      this.phase='waiting-after';return;
+    }
+    if(!after || after.capture.collectedAt<=v.at){this.phase='waiting-after';return;}
+    if(!a.source || v.sourceStatus!=='fresh'){this.phase='insufficient';return;}
+    const c=compareBranch(a.source,after,v.effectiveAnchorIndex??null,v.anchorEvidence??'none',v.blockedByNavigation);
+    v.screenChanged ||= c.documentChanged || c.frameChanged || c.contextChanged;
+    v.comparison=c;
+    if(c.candidate){this.phase='comparable';a.sealed=true;}
+    else if(!c.changed){this.phase='waiting-after';}
+    else {
+      this.phase='insufficient';
+      // 간접 정책은 교체 직후 최초 관찰 표본만 판정한다. 이후 스크롤·대화 변화로 소급 승격하지 않는다.
+      if(v.anchorEvidence==='indirect-contextmenu' && (c.rootChanged || c.documentChanged || c.frameChanged))a.sealed=true;
+    }
+  }
+  view(now:number):BranchView {
+    this.expire(now);return {active:true,phase:this.phase,recentRightClick:this.recent?{rowIndex:this.recent.rowIndex,at:this.recent.at}:null,events:this.events.map(e=>({...e})),attempt:this.attempt?{...this.attempt.view}:null};
+  }
+}
+
+// 내보내기 전용 허용 목록. 내부 지문·문서·리스 토큰이나 자유문을 복사하지 않는다.
+export function safeBranchExport(view:BranchView|undefined){
+  const v=view??emptyBranch();
+  const screen=(s:unknown):Screen=>oneOf(['not-connected','main','chat','saved-rooms','preview','loading','unknown'] as const,s)?s:'unknown';
+  const n=(x:unknown)=>int(x)?x:0;
+  const optional=(x:unknown)=>int(x)?x:null;
+  const range=(x:Range)=>Array.isArray(x)&&x.length===2&&int(x[0])&&int(x[1])?[x[0],x[1]]:null;
+  const scope=(s:BranchScope)=>oneOf(branchScopes,s)?s:null;
+  const link=(l:LinkEvidence)=>oneOf(['none','direct-row','captured-id'] as const,l)?l:'none';
+  const tri=(x:unknown)=>typeof x==='boolean'?x:null;
+  const a=v.attempt,c=a?.comparison;
+  const p=v.recentRightClick;
+  return {active:v.active===true,recentRightClick:p && int(p.rowIndex) && int(p.at)?{rowIndex:p.rowIndex,at:p.at}:null,phase:oneOf(branchPhases,v.phase)?v.phase:'idle',events:v.events.slice(-BRANCH_LOG_LIMIT).map(e=>({
+    order:n(e.order),at:n(e.at),kind:oneOf(branchKinds,e.kind)?e.kind:null,scope:scope(e.scope),screen:screen(e.screen),
+    tag:oneOf(branchTags,e.tag)?e.tag:'other',role:oneOf(branchRoles,e.role)?e.role:'other',
+    command:e.command===true,inRow:e.inRow===true,rowIndex:optional(e.rowIndex),idObserved:e.idObserved===true,
+    textObserved:e.textObserved===true,special:e.special===true,activeSlide:e.activeSlide===true,link:link(e.link)})),
+    attempt:a?{alias:'T'+n(a.alias),at:n(a.at),sourceStatus:oneOf(['missing','stale','fresh'] as const,a.sourceStatus)?a.sourceStatus:'missing',
+      sourceScreen:screen(a.sourceScreen),commandScope:scope(a.commandScope),anchorIndex:optional(a.anchorIndex),link:link(a.link),indirectRowIndex:optional(a.indirectRowIndex),
+      effectiveAnchorIndex:optional(a.effectiveAnchorIndex===undefined && a.link==='captured-id'?a.anchorIndex:a.effectiveAnchorIndex),
+      anchorEvidence:oneOf(anchorKinds,a.anchorEvidence)?a.anchorEvidence:a.anchorEvidence===undefined && a.link==='captured-id' && int(a.anchorIndex)?'direct':'none',
+      sourceRange:range(a.sourceRange),sourceCollectedAt:optional(a.sourceCollectedAt),sourceIdCount:n(a.sourceIdCount),
+      screenChanged:a.screenChanged===true,blockedByNavigation:a.blockedByNavigation===true,comparison:c?{
+        commonRange:range(c.commonRange),commonPairs:n(c.commonPairs),commonTextMatches:n(c.commonTextMatches),commonIdChanges:n(c.commonIdChanges),
+        decision:oneOf(decisions,c.decision)?c.decision:null,anchorIncluded:tri(c.anchorIncluded),anchorTextMatch:tri(c.anchorTextMatch),textMatches:n(c.textMatches),idMatches:n(c.idMatches),
+        idMismatches:n(c.idMismatches),pairedUnknownIds:n(c.pairedUnknownIds),sourceUnknownIds:n(c.sourceUnknownIds),afterUnknownIds:n(c.afterUnknownIds),
+        unobservedBefore:n(c.unobservedBefore),unobservedAfter:n(c.unobservedAfter),rangeBefore:range(c.rangeBefore),rangeAfter:range(c.rangeAfter),
+        firstMismatchAfter:optional(c.firstMismatchAfter),documentChanged:c.documentChanged===true,frameChanged:c.frameChanged===true,
+        rootChanged:c.rootChanged===true,contextChanged:c.contextChanged===true,limited:c.limited===true,repeatedAnchor:c.repeatedAnchor===true,
+        candidate:c.candidate===true,changed:c.changed===true}:null}:null};
+}

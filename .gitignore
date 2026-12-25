@@ -1,3 +1,8 @@
 # 로컬 MCP 서버 및 터널 설정
 /dot-nexus-mcp/
 /.config/tunnel-client/
+
+# 확장 개발 생성물
+/node_modules/
+/dist/
+/coverage/

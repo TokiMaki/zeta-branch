@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "Zeta Branch — 기술 검증",
+  "version": "0.1.0",
+  "description": "제타의 대화 및 저장 목록을 읽기 전용으로 관찰하는 기술 검증 도구",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "https://zeta-ai.io/*",
+    "https://frame.pingpong.ai/*"
+  ],
+  "action": {
+    "default_title": "Zeta Branch 진단 열기"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://zeta-ai.io/*",
+        "https://frame.pingpong.ai/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}
