@@ -14,6 +14,7 @@ const branchSignals=new BranchSignalReader(document,topHere?'top':'chat',signal=
   void chrome.runtime.sendMessage({protocol:'zeta-branch-signal-1',signal}).catch(()=>{});
 });
 let observer:MutationObserver|null=null, debounce=0, lease=0;
+let captureOwner:string|null=null;
 let session=crypto.randomUUID(), slides=new Set<Node>();
 const reader=new CaptureReader<FrameCapture>(()=>captureFrame(document,location),
   ()=>!!observer && document.visibilityState==='visible', c=>{
@@ -22,6 +23,7 @@ const reader=new CaptureReader<FrameCapture>(()=>captureFrame(document,location)
     slides.clear();
   });
 function stop(reset=false) {
+  captureOwner=null;
   branchSignals.disarm();
   observer?.disconnect(); observer=null;
   clearTimeout(lease);clearTimeout(debounce);debounce=0;reader.reset();session=crypto.randomUUID();slides.clear();
@@ -101,7 +103,9 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         const c=await reader.read(m.force===true);return {screen:c.screen,visible:c.visible};
       }
       case 'capture': {
-        if(m.observe===true) start();else if(observer) stop(true);
+        if(m.observe===true && m.restart===true)stop(true);
+        if(m.observe===true && document.hidden)return null;
+        if(m.observe===true){start();captureOwner=typeof m.owner==='string'?m.owner:null;}else if(observer) stop(true);
         const sessionAtStart=session;
         const capture=await reader.read(m.force===true);
         if(session!==sessionAtStart) throw Error();
@@ -123,7 +127,10 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
       }
       case 'branch-disarm': branchSignals.disarmToken(m.token);return true;
       case 'clear-log': state.events.length=0;return true;
-      case 'stop': stop(true);return true;
+      case 'stop':
+        // 이전 탭 세대의 비동기 중지가 같은 문서의 새 관찰까지 끊지 않는다.
+        if(m.owner!==undefined && m.owner!==captureOwner)return false;
+        stop(true);return true;
       default:return null;
     }
   }

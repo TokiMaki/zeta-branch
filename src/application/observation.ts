@@ -78,7 +78,16 @@ export class Observation {
   }
 }
 export type FrameInfo={frameId:number;documentId:string;screen:Screen;visible:boolean};
-export type Dashboard={branch?:BranchView;manualCollectedAt?:number|null;tabId:number|null;screen:Screen;frames:FrameInfo[];selectedFrameId:number|null;capture:FrameCapture|null;observing:boolean;stats:Counts;events:RuntimeEvent[];warnings:string[]};
+export const observationStates=['stopped','active','paused','reconnecting','unavailable'] as const;
+export type ObservationStatus=typeof observationStates[number];
+export const observationReasons=['window-not-focused','window-unverified','tab-not-active','stale-response','frame-unavailable'] as const;
+export type ObservationReason=typeof observationReasons[number];
+export const RECOVERY_CHECKS=3;
+export function needsRecheck(v:Dashboard|null){
+  return !!v && ((v.observationIntent===true && (v.observationStatus==='paused'||v.observationStatus==='unavailable')) ||
+    (v.observationIntent===undefined && v.observationStatus==='paused' && (v.observationReason==='stale-response' || v.observationReason==='tab-not-active')));
+}
+export type Dashboard={waitingForWindow?:boolean;observationReason?:ObservationReason;recoveryChecks?:number;observationIntent?:boolean;observationStatus?:ObservationStatus;recentCandidate?:import('../domain/branch/review').Review|null;newSession?:boolean;branch?:BranchView;manualCollectedAt?:number|null;tabId:number|null;screen:Screen;frames:FrameInfo[];selectedFrameId:number|null;capture:FrameCapture|null;observing:boolean;stats:Counts;events:RuntimeEvent[];warnings:string[]};
 export function selectFrame(frames:FrameInfo[]):FrameInfo|null {
   const main=frames.find(f=>f.frameId===0 && f.visible);
   if(!main) return null;

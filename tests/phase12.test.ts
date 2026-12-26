@@ -221,7 +221,7 @@ it('중간에 추가 메시지가 있던 같은 전환을 다음 스크롤로 �
 it('기준점 이후 최초 내용 불일치는 기존 직접 기준점에서만 허용한다',()=>{
   const c=cap(18,100,2500,4);c.rows.at(-1)!.textHash=hash(888);
   const t=start(new BranchObservation(),sample(cap(18,0,1000,4)),sig(1500,16));t.accept('chat',sample(c,'B'),2500);
-  expect(t.view(2500).attempt?.comparison).toMatchObject({candidate:true,decision:'direct-candidate',firstMismatchAfter:18});
+  expect(t.view(2500).attempt?.comparison).toMatchObject({candidate:true,decision:'direct-candidate',branchShape:'diverged',firstMismatchAfter:18});
 });
 it('우클릭 만료 후 유효 명령 시도만 30초까지 남으며 만료된 시도를 소급하지 않는다',()=>{
   const t=start(new BranchObservation(),sample(),right());
@@ -262,4 +262,55 @@ it('직접 기준점은 양쪽에서 확인한 선행 특수 행만 제외하고
   expect(compare()).toMatchObject({decision:'gap',candidate:false});
   a.rows[5].special=false;b.rows[5].special=false;b.rows[0].special=false;
   expect(compare()).toMatchObject({decision:'gap',candidate:false});
+});
+
+function tailPair(){return [cap(16,0,1000,2),cap(16,100,8000,2)] as const;}
+it('말단 정책은 검증된 간접 근거에서만 열리고 직접·미확인·충돌은 승격되지 않는다',()=>{
+  const [src,dst]=tailPair(),s=sample(src),a=sample(dst,'next');
+  expect(compareBranch(s,a,16,'indirect-contextmenu')).toMatchObject({decision:'indirect-tail-candidate',branchShape:'observed-tail',requiresConfirmation:true,candidate:true});
+  for(const e of ['direct','none','conflict'] as const)expect(compareBranch(s,a,16,e)).toMatchObject({candidate:false,branchShape:'unknown'});
+  const noCommand=new BranchObservation();noCommand.accept('chat',a,8000);expect(noCommand.view(8000).attempt).toBeNull();
+  const menu=start(new BranchObservation(),s,right(1500,16));menu.record({...outside(),command:false},'chat',s,1700);
+  menu.accept('chat',a,8000);expect(menu.view(8000).attempt).toBeNull();
+});
+
+const tailNegatives:[string,(s:FrameCapture,a:FrameCapture)=>void][]=[
+  ['모든 ID 유지',(_s,a)=>a.rows.forEach(r=>{r.idHash=hash(r.index);})],
+  ['말단 한 개만 재생성',(_s,a)=>a.rows.filter(r=>r.index<16).forEach(r=>{r.idHash=hash(r.index);})],
+  ['일부 ID만 유지',(_s,a)=>{a.rows[2].idHash=hash(a.rows[2].index);}],
+  ['서로 다른 행의 ID 교환',(_s,a)=>{a.rows[0].idHash=hash(3);}],
+  ['이후 표본 내부 ID 중복',(_s,a)=>{a.rows[1].idHash=a.rows[0].idHash;}],
+  ['출발 표본 내부 ID 중복',(s)=>{s.rows[1].idHash=s.rows[0].idHash;}],
+  ['중간 ID 미확인',(_s,a)=>{a.rows[2].normalized=false;}],
+  ['미확인 말단 ID가 나중에 정상화',(s)=>{s.rows.at(-1)!.normalized=false;}],
+  ['이후 말단 ID 미확인',(_s,a)=>{a.rows.at(-1)!.normalized=false;}],
+  ['기준점 내용 불일치',(_s,a)=>{a.rows.at(-1)!.textHash=hash(9999);}],
+  ['중간 내용 불일치',(_s,a)=>{a.rows[1].textHash=hash(9999);}],
+  ['반복 기준점',(s,a)=>{for(const c of [s,a])c.rows[0].textHash=c.rows.at(-1)!.textHash;}],
+  ['양쪽 모두 내부 미관찰',(s,a)=>{for(const c of [s,a])c.rows.splice(4,1);}],
+  ['선행 특수 행 양쪽 일치',(s,a)=>{for(const c of [s,a])c.rows[0].special=true;}],
+  ['마지막 행 특수',(_s,a)=>{a.rows.at(-1)!.special=true;}],
+  ['말단 뒤 특수 행',(_s,a)=>{a.rows.push({...row(17),special:true});}],
+  ['한쪽 시작점만 이동',(_s,a)=>{a.rows.shift();}],
+  ['양쪽 모두 후속 행 있음',(s,a)=>{s.rows.push(row(17));a.rows.push(row(17,117));}],
+  ['두 행밖에 관찰하지 못함',(s,a)=>{for(const c of [s,a])c.rows=c.rows.slice(-2);}],
+  ['서로 다른 내용 두 종류뿐',(s,a)=>{for(const c of [s,a])c.rows.slice(0,-1).forEach(r=>{r.textHash=hash(1000);});}]
+];
+it.each(tailNegatives)('관찰 말단의 모호한 입력은 보류: %s',(_label,edit)=>{
+  const [s,a]=tailPair();edit(s,a);
+  expect(compareBranch(sample(s),sample(a,'next'),16,'indirect-contextmenu')).toMatchObject({candidate:false,branchShape:'unknown',requiresConfirmation:false});
+});
+it('말단 집계가 완벽해도 루트 교체·단순 DOM 변화·목록 경유·상한 초과면 후보가 아니다',()=>{
+  const [src,dst]=tailPair(),s=sample(src),e='indirect-contextmenu';
+  for(const c of [compareBranch(s,sample(dst),16,e),compareBranch(s,sample(dst,'new','other'),16,e),
+    compareBranch(s,{...sample(dst,'new'),limited:true},16,e),compareBranch(s,sample(dst,'new'),16,e,true)]){
+    expect(c).toMatchObject({candidate:false,branchShape:'unknown'});
+  }
+});
+it('기존 v3에는 관찰 말단이나 확인 상태를 소급 부여하지 않으며 새 필드도 허용 목록만 내보낸다',()=>{
+  const v=indirectScenario().view(8000),c=v.attempt!.comparison!;
+  delete c.branchShape;delete c.requiresConfirmation;
+  expect(safeBranchExport(v).attempt?.comparison).toMatchObject({decision:'indirect-candidate',branchShape:'unknown',requiresConfirmation:null});
+  Object.assign(c,{branchShape:'PRIVATE_RAW',requiresConfirmation:'PRIVATE_FLAG'});
+  expect(JSON.stringify(safeBranchExport(v))).not.toContain('PRIVATE');
 });

@@ -1,6 +1,8 @@
+import {parseReview,REVIEW_TTL} from '../../domain/branch/review';
+import {needsRecheck,RECOVERY_CHECKS} from '../../application/observation';
 import {safeDiagnostic} from '../../domain/message/idDiagnostics';
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
-import {clearSnapshots, deleteSnapshot, listSnapshots, makeSafeExport, queryDashboard, resetBranch, resetDiagnostics, saveSnapshot, setObservation, type Dashboard} from '../../application/panel';
+import {clearReview,clearSnapshots, deleteSnapshot, listSnapshots, makeSafeExport, panelGate, queryDashboard, resetBranch, resetDiagnostics, saveSnapshot, setObservation, type Dashboard} from '../../application/panel';
 import {compareSnapshots, type Comparison} from '../../domain/branch/compare';
 import {emptyBranch,type BranchView} from '../../domain/branch/diagnostics';
 import type {FrameCapture, Screen, Snapshot} from '../../domain/message/model';
@@ -14,6 +16,8 @@ const span=(a:number|null,b:number|null)=>a===null||b===null?'미관찰':a===b?S
 const flag=(v:boolean|null)=>v===null?'미확인':v?'일치':'불일치';
 const status={matched:'내용 일치',different:'내용 다름',unobserved:'한쪽 미관찰',unknown:'판정 불가'};
 
+const observationLabels={active:'관찰 중',stopped:'사용자 관찰 중지',paused:'일시 정지 · 창 또는 탭 복귀 대기',
+  reconnecting:'자동 재개 중 · 현재 문서 검증',unavailable:'채팅 화면 확인 대기'};
 function Card({title,children}:{title:string;children:ReactNode}) {
   return <section className="card"><h2>{title}</h2>{children}</section>;
 }
@@ -60,6 +64,7 @@ function BranchDetails({value:v,reset,busy}:{value:BranchView;reset:()=>void;bus
   const reasons={
     'direct-candidate':'명령이 실제 행에 직접 연결됐고 공통 내용과 정상 ID 변화를 확인했습니다.',
     'indirect-candidate':'같은 채팅 문서의 우클릭과 행 외부 명령을 연결한 뒤, 교체된 채팅에서 기준점까지의 내용과 정상 ID 변화를 확인했습니다.',
+    'indirect-tail-candidate':'마지막으로 관찰한 메시지에서 분기한 정황입니다. 실제 대화의 끝과 부모 관계는 사용자 확인이 필요합니다.',
     'no-anchor':'직접 또는 검증된 간접 기준점이 없습니다. 최근 클릭 행과 자동 연결하지 않습니다.',
     'anchor-conflict':'직접 기준 행과 직전 우클릭 행이 달라 어느 쪽도 비교 기준으로 쓰지 않습니다.',
     'navigation':'이어하기 목록 또는 미리보기를 거쳤습니다.', 'root-changed':'상위 문서가 바뀌어 F5를 배제할 수 없습니다.',
@@ -76,14 +81,16 @@ function BranchDetails({value:v,reset,busy}:{value:BranchView;reset:()=>void;bus
     c?.decision?reasons[c.decision]:a.indirectRowIndex!=null?'직전 우클릭은 명령 자체의 직접 연결이 아닌 간접 근거일 뿐입니다. 이후 채팅 표본을 기다립니다.':
     a.anchorIndex===null?reasons['no-anchor']:'이후 채팅 표본을 기다립니다.';
   const kind=a?.anchorEvidence??(a?.link==='captured-id' && a.anchorIndex!=null?'direct':'none');
-  const verdict=c?.candidate?kind==='indirect-contextmenu'?'분기 후보 · 간접 근거':kind==='direct'?'분기 후보 · 직접 근거':'분기 후보 · 근거 유형 미확인':
+  const verdict=c?.candidate?c.branchShape==='observed-tail'?'분기 후보 · 마지막 관찰 메시지':
+    c.branchShape==='middle'?'분기 후보 · 중간 메시지':c.branchShape==='diverged'?'분기 후보 · 기준점 이후 내용 불일치':
+    kind==='indirect-contextmenu'?'분기 후보 · 간접 근거':kind==='direct'?'분기 후보 · 직접 근거':'분기 후보 · 근거 유형 미확인':
     kind==='conflict' || c?.repeatedAnchor?'근거 충돌 또는 모호':v.phase==='insufficient' && c?'비교 가능 · 근거 부족':branchPhase[v.phase];
-  return <Card title="분기 관찰"><KV values={[
+  return <Card title="실시간 분기 관찰"><KV values={[
     ['입력 진단',v.active?'관찰 활성':'관찰 비활성 / 프레임 확인 필요'],['현재 판정',verdict],
     ['최근 상호작용 행',lastRow?.rowIndex??'미확인'],['분기 명령 후보',a?'감지됨':v.events.some(e=>e.command)?'이전 후보 만료':'감지되지 않음'],
     ['우클릭 기준점 후보 (5초)',v.recentRightClick?.rowIndex??'없음'],['외부 명령의 간접 후보',a?.indirectRowIndex??'미확인'],
     ['기준 메시지',a?.anchorIndex??'미확인'],['실제 비교 기준점',(a?.effectiveAnchorIndex===undefined && kind==='direct'?a?.anchorIndex:a?.effectiveAnchorIndex)??'미확인'],
-    ['기준점 유형',kind==='direct'?'직접':kind==='indirect-contextmenu'?'검증된 간접':kind==='conflict'?'충돌':'미확인'],['직접 연결 근거',a?branchLink[a.link]:'—'],
+    ['기준점 유형',kind==='direct'?'직접':kind==='indirect-contextmenu'?'우클릭 간접 연결':kind==='conflict'?'충돌':'미확인'],['직접 연결 근거',a?branchLink[a.link]:'—'],
     ['출발 자료',a?{fresh:'확보',stale:'시점 오래됨',missing:'미확보'}[a.sourceStatus]:'미확보'],
     ['명령 프레임',a?branchScope[a.commandScope]:'미확인'],['화면 전환',a?.screenChanged?'관찰됨':'미확인']]}/>
     {a&&<KV values={[[ '임시 시도 / 시각','T'+a.alias+' · '+stamp(a.at)],['출발 화면',screens[a.sourceScreen]],['출발 인덱스',range(a.sourceRange)],
@@ -93,6 +100,7 @@ function BranchDetails({value:v,reset,busy}:{value:BranchView;reset:()=>void;bus
       ['공통 정상 ID 변경',c.commonPairs==null?'미확인':c.commonIdChanges+' / '+c.commonPairs],['전체 대응 내용 일치',c.textMatches],
       ['정규화 ID 일치 / 불일치',c.idMatches+' / '+c.idMismatches],['ID 미확인 전 / 후 (대응)',c.sourceUnknownIds+' / '+c.afterUnknownIds+' ('+c.pairedUnknownIds+')'],
       ['전 / 후 미대응 행',c.unobservedBefore+' / '+c.unobservedAfter],['기준점 이후 내용 불일치',c.firstMismatchAfter??'관찰되지 않음'],
+      ...(c.branchShape==='observed-tail'?[['관찰 행 수 감소','없음'],['관계 확인','사용자 확인 필요']] as [string,string][]:[]),
       ['프레임 / 문서 변경',(c.frameChanged?'변경':'동일')+' / '+(c.documentChanged?'변경':'동일')],['표본 상한',c.limited?'일부 행만 비교':'상한 이내']]}/>}
     <p className="subtle">{why} 관찰한 마지막 행이 대화의 끝을 뜻하지 않으며, 미관찰 행은 삭제의 증거가 아닙니다. 실제 부모·자식 관계는 미확정입니다. 임시 정보만 보관하며 성공이나 관계를 자동 등록하지 않습니다.</p>
     <button disabled={busy||(!v.events.length&&!a&&v.phase==='idle')} onClick={reset}>임시 분기 기록 초기화</button>
@@ -111,10 +119,11 @@ export function App() {
   const [a,selectA]=useState(''),[b,selectB]=useState(''),[result,showResult]=useState<{a:string;b:string;v:Comparison}|null>(null);
   const alive=useRef(false),epoch=useRef(0),storeEpoch=useRef(0),line=useRef<Promise<void>>(Promise.resolve());
   const active=useRef<Dashboard|null>(null), inFlight=useRef<number|null>(null),locked=useRef(false);
+  const retries=useRef(0),lastFocusProbe=useRef<number|null>(null);
   const manualScope=useRef<{documentId:string|null;contextHash:string|null;tabId:number|null}|null>(null);
   const refresh=useCallback((force=false)=>{
-    const e=epoch.current;if(!alive.current||document.hidden||inFlight.current===e)return;
-    inFlight.current=e;setReading(true);if(force)setNote('');
+    const e=epoch.current;if(!alive.current||document.hidden||inFlight.current===e||locked.current)return;
+    inFlight.current=e;setReading(true);if(force){setNote('');retries.current=0;}
     const run=async()=>{
       try {
         if(alive.current&&e===epoch.current&&!document.hidden){
@@ -125,7 +134,12 @@ export function App() {
             if(last && (last.tabId!==scope.tabId || last.documentId!==scope.documentId || last.contextHash!==scope.contextHash)){
               setNote('');manualScope.current=null;
             }
-            active.current=v;setView(v);setFault('');
+            // 배경 검증 당시의 비활성은 실패가 아니다. 현재 복귀 여부는 별도 창/탭 확인에서 판단한다.
+            const waitingForWindow=v.observationIntent===true && v.observationStatus==='paused' && v.observationReason==='window-not-focused';
+            if(v.observing || v.observationIntent===false)lastFocusProbe.current=null;
+            retries.current=needsRecheck(v) && !waitingForWindow?Math.min(RECOVERY_CHECKS,retries.current+1):0;
+            const next={...v,recoveryChecks:retries.current,waitingForWindow};
+            active.current=next;setView(next);setFault('');
             if(force){manualScope.current=scope;setNote(v.manualCollectedAt!=null?'수동 재수집 완료 · '+stamp(v.manualCollectedAt):'수동 재수집 실패 · 현재 프레임을 확인할 수 없습니다.');}
           }
         }
@@ -134,6 +148,14 @@ export function App() {
     };
     line.current=line.current.then(run,run);
   },[]);
+  // 미연결/일시 정지로 조회가 멎은 열린 패널에서도 만료된 과거 후보를 계속 표시하지 않는다.
+  const recent=parseReview(view?.recentCandidate);
+  useEffect(()=>{
+    if(!recent)return;
+    const timer=window.setTimeout(()=>setView(v=>v?.recentCandidate?.id===recent.id?{...v,recentCandidate:null}:v),
+      Math.max(1,recent.at+REVIEW_TTL-Date.now()));
+    return ()=>window.clearTimeout(timer);
+  },[recent?.id,recent?.at]);
   const reload=useCallback(async()=>{
     const e=++storeEpoch.current;
     try {const values=await listSnapshots();if(alive.current&&e===storeEpoch.current){setItems(values);setStoreFault('');}}
@@ -141,31 +163,74 @@ export function App() {
   },[]);
   useEffect(()=>{
     alive.current=true;refresh();void reload();
-    function changed(){epoch.current++;inFlight.current=null;active.current=null;setView(null);setFault('');setNote('');setReading(false);if(!document.hidden)refresh();}
+    function changed(){retries.current=0;epoch.current++;inFlight.current=null;active.current=null;setView(null);setFault('');setNote('');setReading(false);if(!document.hidden)refresh();}
     const updated=(id:number,info:chrome.tabs.TabChangeInfo)=>{if(id===active.current?.tabId&&(info.status||info.url))changed();};
-    chrome.tabs.onActivated.addListener(changed);chrome.tabs.onUpdated.addListener(updated);
-    document.addEventListener('visibilitychange',changed);
+    let ownerWindow:number|undefined,disposed=false,lastFocus:number|undefined;
+    void chrome.windows.getCurrent().then(w=>{if(!disposed)ownerWindow=w.id;}).catch(()=>{});
+    const activated=(info:chrome.tabs.TabActiveInfo)=>{if(ownerWindow===undefined || info.windowId===ownerWindow)changed();};
+    const removed=(id:number)=>{if(active.current?.tabId===id)changed();};
+    const visibility=()=>changed();
+    const surface=()=>{if(!document.hidden && !active.current?.observing)changed();};
+    const focus=(id:number)=>{const previous=lastFocus;lastFocus=id;
+      // 이탈 신호가 누락되면 복귀 ID가 직전과 같을 수 있다. 대기 중 소유 창 신호는 재확인한다.
+      if(id===previous && !(id===ownerWindow && needsRecheck(active.current)))return;
+      if(ownerWindow===undefined || id===ownerWindow || previous===ownerWindow || previous===undefined || id===chrome.windows.WINDOW_ID_NONE)changed();};
+    chrome.tabs.onRemoved.addListener(removed);window.addEventListener('focus',surface);window.addEventListener('pageshow',surface);
+    chrome.tabs.onActivated.addListener(activated);chrome.tabs.onUpdated.addListener(updated);
+    chrome.windows.onFocusChanged.addListener(focus);document.addEventListener('visibilitychange',visibility);
     const changedStorage=(changes:Record<string,unknown>,area:string)=>{if(area==='local'&&Object.keys(changes).some(k=>k.startsWith('zeta.spike.v1.snapshot.')))void reload();};
     chrome.storage.onChanged.addListener(changedStorage);
-    return ()=>{alive.current=false;epoch.current++;storeEpoch.current++;inFlight.current=null;
-      chrome.tabs.onActivated.removeListener(changed);chrome.tabs.onUpdated.removeListener(updated);
-      document.removeEventListener('visibilitychange',changed);chrome.storage.onChanged.removeListener(changedStorage);};
+    return ()=>{disposed=true;alive.current=false;epoch.current++;storeEpoch.current++;inFlight.current=null;
+      chrome.tabs.onRemoved.removeListener(removed);window.removeEventListener('focus',surface);window.removeEventListener('pageshow',surface);
+      chrome.tabs.onActivated.removeListener(activated);chrome.tabs.onUpdated.removeListener(updated);
+      chrome.windows.onFocusChanged.removeListener(focus);document.removeEventListener('visibilitychange',visibility);chrome.storage.onChanged.removeListener(changedStorage);};
   },[refresh,reload]);
   useEffect(()=>{
-    if(!view?.observing||busy||reading||document.hidden)return;
-    const timer=window.setTimeout(()=>refresh(),1800);return ()=>clearTimeout(timer);
+    const retry=needsRecheck(view) && retries.current>0 && retries.current<RECOVERY_CHECKS;
+    if((!view?.observing&&!retry)||busy||reading||document.hidden)return;
+    const e=epoch.current;
+    const timer=window.setTimeout(()=>{if(epoch.current===e && !locked.current)refresh();},1800);return ()=>clearTimeout(timer);
   },[view,busy,reading,refresh]);
-  async function action(fn:(e:number)=>Promise<void>,failure:string) {
+  // 이벤트 누락 대비: 보이는 대기 패널만 초기에 한 번, 이후 12초 간격으로 창/탭 메타데이터를 확인한다.
+  // 실패가 소진된 활성 프레임은 재시도하지 않는다. 이탈→복귀 또는 대상 탭 변경이 확인되어야 새 주기다.
+  useEffect(()=>{
+    if(!view?.observationIntent || !(view.waitingForWindow || view.recoveryChecks===RECOVERY_CHECKS) || busy || reading || document.hidden)return;
+    const e=epoch.current,target=view.tabId;
+    let disposed=false,timer:number,sawAway=!!view.waitingForWindow,unverified=0;
+    const valid=()=>!disposed && alive.current && e===epoch.current && !document.hidden && !locked.current;
+    const check=async()=>{
+      if(!valid() || inFlight.current!==null)return;
+      const gate=await panelGate(target);
+      if(!valid())return;
+      unverified=gate==='unverified'?unverified+1:0;
+      if(view.waitingForWindow && unverified>=3){
+        // 패널 쪽 창 API만 일시 실패했을 수 있다. 한 번의 독립된 배경 검사도 활성 검증을 우회하지 않는다.
+        lastFocusProbe.current=Date.now();refresh();return;
+      }
+      if(gate==='away'){
+        sawAway=true;lastFocusProbe.current=null;
+        // 소진 이후 정상 이탈을 새로 관측한 경우, 배경의 일시 정지와 의사를 다시 확인한다.
+        if(!view.waitingForWindow){retries.current=0;refresh();return;}
+      }else if(gate==='tab-changed' || (gate==='ready' && sawAway)){lastFocusProbe.current=Date.now();retries.current=0;refresh();return;}
+      timer=window.setTimeout(()=>{void check();},12_000);
+    };
+    // 두 API의 포커스 정보가 계속 엇갈려도 실수집 요청을 빠르게 반복하지 않는다.
+    const recentlyProbed=lastFocusProbe.current!==null && Date.now()-lastFocusProbe.current<12_000;
+    timer=window.setTimeout(()=>{void check();},view.waitingForWindow && !recentlyProbed?1800:12_000);
+    return ()=>{disposed=true;clearTimeout(timer);};
+  },[view,busy,reading,refresh]);
+  async function action(fn:(e:number)=>Promise<void>,failure:string,urgent=false) {
     if(locked.current)return;locked.current=true;setBusy(true);setNote('');
     const e=++epoch.current;inFlight.current=null;
     const run=async()=>{if(alive.current&&e===epoch.current)await fn(e);};
-    const next=line.current.then(run,run);line.current=next.catch(()=>{});
+    // 직접 중지는 이전 조회 완료를 기다리지 않는다. 늦은 결과는 세대로 폐기한다.
+    const next=urgent?run():line.current.then(run,run);if(!urgent)line.current=next.catch(()=>{});
     try{await next;}catch{if(alive.current&&epoch.current===e){active.current=null;setView(null);setNote(failure);}}
-    finally{locked.current=false;if(alive.current){setBusy(false);setReading(false);if(epoch.current===e)refresh();}}
+    finally{locked.current=false;if(alive.current){setBusy(false);setReading(false);refresh();}}
   }
-  function tabAction(kind:'toggle'|'reset'|'branch-reset'){
+  function tabAction(kind:'toggle'|'reset'|'branch-reset'|'review-clear'){
     const v=active.current;if(v?.tabId==null)return;
-    void action(async()=>{if(kind==='toggle')await setObservation(!v.observing,v.tabId!);else if(kind==='branch-reset')await resetBranch(v.tabId!);else await resetDiagnostics(v.tabId!);},'탭이 바뀌었거나 진단 명령이 실패했습니다. 현재 탭에서 다시 시도하세요.');
+    void action(async()=>{if(kind==='toggle')await setObservation(!(v.observationIntent??v.observing),v.tabId!);else if(kind==='branch-reset')await resetBranch(v.tabId!);else if(kind==='review-clear')await clearReview(v.tabId!);else await resetDiagnostics(v.tabId!);},'탭이 바뀌었거나 진단 명령이 실패했습니다. 현재 탭에서 다시 시도하세요.',kind==='toggle' && !!(v.observationIntent??v.observing));
   }
   const capture=view?.capture, saveable=!!capture&&capture.visible&&!['unknown','loading','not-connected'].includes(capture.screen);
   function save(){if(!saveable||!capture||!name.trim())return;
@@ -185,16 +250,25 @@ export function App() {
     <div role="status" aria-live="polite">{fault&&<p className="warn">{fault}</p>}{storeFault&&<p className="warn">{storeFault}</p>}{note&&<p className="note">{note}</p>}</div>
     <div role="tabpanel" id="content" aria-labelledby={'tab-'+tabs.indexOf(tab)}>
     {tab==='관찰'&&<><Card title="현재 연결"><KV values={[[ '연결 상태',!view?(reading?'확인 중':'확인 실패'):view.screen==='not-connected'?'제타에 연결되지 않음':view.capture?'연결됨':'프레임 확인 필요'],
-      ['화면',view?screens[view.screen]:'미확인'],['활성 탭 / 선택 프레임',(view?.tabId??'—')+' / '+(view?.selectedFrameId??'—')],['변화 관찰',view?.observing?'관찰 중':'중지됨']]}/>
+      ['화면',view?screens[view.screen]:'미확인'],['활성 탭 / 선택 프레임',(view?.tabId??'—')+' / '+(view?.selectedFrameId??'—')],['변화 관찰',needsRecheck(view) && view?.observationStatus==='unavailable' && retries.current<RECOVERY_CHECKS?observationLabels.reconnecting:view?.observationStatus?observationLabels[view.observationStatus]:view?.observing?'관찰 중':'중지됨']]}/>
       {view?.frames.length? <details><summary>프레임 {view.frames.length}개</summary>{view.frames.map(f=><p key={f.documentId}>#{f.frameId} · {screens[f.screen]} · {f.visible?'표시':'숨김'}{f.frameId===view.selectedFrameId?' · 선택됨':''}</p>)}</details>:null}
+      {view?.newSession&&<p className="subtle">문서와 프레임을 다시 검증했습니다. 이전 누적 범위와 분리해 새로 수집합니다.</p>}
+      {view?.waitingForWindow&&<p className="subtle">창 복귀 대기 · 제타 창으로 돌아오면 현재 탭을 다시 확인해 자동 재개합니다.</p>}
+      {needsRecheck(view)&&retries.current>0&&<p className={retries.current>=RECOVERY_CHECKS?'warn':'subtle'}>{retries.current>=RECOVERY_CHECKS?'자동 재개 실패 · 활성 탭과 창을 확인한 뒤 수동 새로고침을 누르세요.':'활성 창·탭·프레임 재확인 대기'} ({retries.current}/{RECOVERY_CHECKS}{view?.observationReason?' · '+view.observationReason:''})</p>}
       {view?.warnings.map(w=><p className="warn" key={w}>{w}</p>)}
-      <div className="actions"><button disabled={busy||!view||view.screen==='not-connected'} onClick={()=>tabAction('toggle')}>{view?.observing?'관찰 중지':'관찰 시작'}</button>
+      <div className="actions"><button disabled={busy||view?.tabId==null||(view.screen==='not-connected'&&!view.observationIntent)} onClick={()=>tabAction('toggle')}>{(view?.observationIntent??view?.observing)?'관찰 중지':'관찰 시작'}</button>
       <button disabled={busy||reading} onClick={()=>refresh(true)}>{reading?'수집 중…':'수동 새로고침'}</button></div></Card>
       <Card title="메시지 관찰 범위">{view&&capture?<><KV values={[[ '현재 일반 메시지',capture.rows.filter(r=>!r.special).length],['누적 고유 메시지',view.stats.unique],
         ['누적 인덱스',span(view.stats.min,view.stats.max)],['누적 범위 내 미관찰',view.stats.gaps.map(r=>span(...r)).join(', ')||(view.stats.min===null?'아직 집계 없음':'없음')]]}/>
         <CaptureDetails value={capture}/></>:<p>현재 확인된 수집 자료가 없습니다.</p>}
         <p className="subtle">현재 DOM과 누적 관찰은 다릅니다. 스크롤로 사라진 행을 삭제로 보지 않습니다.</p></Card>
       <BranchDetails value={view?.branch??emptyBranch()} reset={()=>tabAction('branch-reset')} busy={busy}/>
+      <Card title="최근 감지한 분기 후보">{recent?<><KV values={[
+        ['감지 시각',stamp(recent.at)],['분기 유형',{middle:'중간 메시지','observed-tail':'마지막 관찰 메시지',diverged:'기준점 이후 내용 변경'}[recent.shape]],
+        ['비교 기준 메시지',recent.anchor+'번'],['입력 근거',recent.evidence==='direct'?'직접 연결':'우클릭 간접 연결'],
+        ['공통 내용',recent.textMatches+' / '+recent.pairs],['정상 ID 변경',recent.idChanges+' / '+recent.pairs]]}/>
+        <p className="subtle">이 탭의 과거 기록입니다. 현재 시도가 아니며 사용자 확인이 필요합니다. 최대 10분간 보관합니다.</p>
+        <button disabled={busy} onClick={()=>tabAction('review-clear')}>최근 후보 지우기</button></>:<p>검토할 최근 후보가 없습니다.</p>}</Card>
       <Card title="현재 스냅샷 저장"><label className="field">이름<input maxLength={80} value={name} onChange={e=>setName(e.target.value)} placeholder="예: 첫 번째 분기"/></label>
         <button disabled={busy||!saveable||!name.trim()} onClick={save}>현재 스냅샷 저장</button></Card></>}
     {tab==='스냅샷'&&<Card title={'로컬 스냅샷 · '+items.length+'개'}><div className="actions"><button onClick={()=>void reload()}>목록 새로고침</button>

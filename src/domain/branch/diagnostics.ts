@@ -63,12 +63,14 @@ export interface BranchInteraction {
 }
 export const anchorKinds=['direct','indirect-contextmenu','none','conflict'] as const;
 export type AnchorEvidence=typeof anchorKinds[number];
-export const decisions=['direct-candidate','indirect-candidate','no-anchor','anchor-conflict','root-changed','navigation',
+export const branchShapes=['middle','observed-tail','diverged','unknown'] as const;
+export const decisions=['direct-candidate','indirect-candidate','indirect-tail-candidate','no-anchor','anchor-conflict','root-changed','navigation',
   'no-replacement','limited','ambiguous-anchor','anchor-missing','anchor-text','gap','prefix-text','few-texts','id-evidence','shape'] as const;
 export type Decision=typeof decisions[number];
 export interface BranchComparison {
   // v3 내보내기의 기존 전체 집계와 구분되는 기준점까지의 교집합 진단.
   commonRange:Range; commonPairs:number; commonTextMatches:number; commonIdChanges:number; decision:Decision;
+  branchShape?:typeof branchShapes[number]; requiresConfirmation?:boolean;
   anchorIncluded:boolean|null; anchorTextMatch:boolean|null; textMatches:number; idMatches:number; idMismatches:number;
   pairedUnknownIds:number; sourceUnknownIds:number; afterUnknownIds:number; unobservedBefore:number; unobservedAfter:number;
   rangeBefore:Range; rangeAfter:Range; firstMismatchAfter:number|null;
@@ -123,19 +125,29 @@ export function compareBranch(source:BranchSample,after:BranchSample,anchor:numb
   const shortening=anchor!==null && left.some(r=>r.index>anchor) && after.range?.[1]===anchor;
   const indirect=evidence==='indirect-contextmenu';
   const distinctIds=(rows:Row[])=>new Set(rows.filter(knownId).map(r=>r.idHash)).size;
+  // 잘린 중간 분기와 별개다. 관찰창 전체의 일대일 대응·독립적인 ID 교체만 말단 근거로 쓴다.
+  const sameTailWindow=indirect && anchor!==null && source.range!==null && after.range!==null &&
+    source.range[1]===anchor && after.range[1]===anchor && source.range[0]===after.range[0] &&
+    prefixComplete && commonPairs===source.total && commonPairs===after.total;
+  const oldIds=new Set(leftCommon.map(r=>r.idHash));
+  const tailIds=oldIds.size===commonPairs && distinctIds(rightCommon)===commonPairs && rightCommon.every(r=>!oldIds.has(r.idHash));
+  const distinctTexts=new Set(leftCommon.map(r=>r.textHash)).size;
   const decision:Decision=evidence==='conflict'?'anchor-conflict':anchor===null || evidence==='none'?'no-anchor':
     blocked?'navigation':rootChanged?'root-changed':limited?'limited':repeatedAnchor?'ambiguous-anchor':
     indirect && !documentChanged && !frameChanged?'no-replacement':!anchorIncluded?'anchor-missing':
     anchorTextMatch!==true?'anchor-text':!prefixComplete?'gap':commonTextMatches!==commonPairs?'prefix-text':
-    new Set(leftCommon.map(r=>r.textHash)).size<2?'few-texts':
+    distinctTexts<(sameTailWindow?3:2)?'few-texts':
     commonIdChanges<2 || commonIdChanges!==commonPairs || (indirect && (distinctIds(leftCommon)<2 || distinctIds(rightCommon)<2))?'id-evidence':
-    !shortening && (indirect || firstMismatchAfter===null)?'shape':indirect?'indirect-candidate':'direct-candidate';
-  const candidate=decision==='direct-candidate' || decision==='indirect-candidate';
+    shortening?(indirect?'indirect-candidate':'direct-candidate'):
+    sameTailWindow?(tailIds?'indirect-tail-candidate':'id-evidence'):
+    !indirect && firstMismatchAfter!==null?'direct-candidate':'shape';
+  const candidate=decision==='direct-candidate' || decision==='indirect-candidate' || decision==='indirect-tail-candidate';
+  const branchShape=!candidate?'unknown':shortening?'middle':decision==='indirect-tail-candidate'?'observed-tail':'diverged';
   const changed=rootChanged || documentChanged || frameChanged || contextChanged || idMismatches>0 ||
     comparison.details.some(d=>d.textMatch===false) || comparison.onlyA.length>0 || comparison.onlyB.length>0 ||
     (comparison.alignment==='undetermined' && (source.range?.[0]!==after.range?.[0] || source.range?.[1]!==after.range?.[1]));
   // 정렬 불가일 때 상대편의 삭제·누락이라고 세지 않고 각 표본의 미대응 행만 표시한다.
-  return {commonRange,commonPairs,commonTextMatches,commonIdChanges,decision,anchorIncluded,anchorTextMatch,textMatches:comparison.textMatches,idMatches:comparison.idMatches,idMismatches,pairedUnknownIds,
+  return {commonRange,commonPairs,commonTextMatches,commonIdChanges,decision,branchShape,requiresConfirmation:candidate,anchorIncluded,anchorTextMatch,textMatches:comparison.textMatches,idMatches:comparison.idMatches,idMismatches,pairedUnknownIds,
     sourceUnknownIds:left.filter(r=>!knownId(r)).length,afterUnknownIds:right.filter(r=>!knownId(r)).length,
     unobservedBefore:comparison.alignment==='undetermined'?left.length:comparison.onlyA.length,
     unobservedAfter:comparison.alignment==='undetermined'?right.length:comparison.onlyB.length,
@@ -261,6 +273,7 @@ export function safeBranchExport(view:BranchView|undefined){
       sourceRange:range(a.sourceRange),sourceCollectedAt:optional(a.sourceCollectedAt),sourceIdCount:n(a.sourceIdCount),
       screenChanged:a.screenChanged===true,blockedByNavigation:a.blockedByNavigation===true,comparison:c?{
         commonRange:range(c.commonRange),commonPairs:n(c.commonPairs),commonTextMatches:n(c.commonTextMatches),commonIdChanges:n(c.commonIdChanges),
+        branchShape:oneOf(branchShapes,c.branchShape)?c.branchShape:'unknown',requiresConfirmation:tri(c.requiresConfirmation),
         decision:oneOf(decisions,c.decision)?c.decision:null,anchorIncluded:tri(c.anchorIncluded),anchorTextMatch:tri(c.anchorTextMatch),textMatches:n(c.textMatches),idMatches:n(c.idMatches),
         idMismatches:n(c.idMismatches),pairedUnknownIds:n(c.pairedUnknownIds),sourceUnknownIds:n(c.sourceUnknownIds),afterUnknownIds:n(c.afterUnknownIds),
         unobservedBefore:n(c.unobservedBefore),unobservedAfter:n(c.unobservedAfter),rangeBefore:range(c.rangeBefore),rangeAfter:range(c.rangeAfter),

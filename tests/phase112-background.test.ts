@@ -22,9 +22,9 @@ async function syntheticBackground() {
     return {ok:true,value};
   });
   vi.stubGlobal('chrome',{tabs:{query:async()=>[{id:1}],sendMessage:sent,onActivated:{addListener:vi.fn()},onRemoved:{addListener:vi.fn()}},
-    runtime:{id:'extension',getURL:()=> 'chrome-extension://extension/',onMessage:{addListener:(f:Listener)=>{handler=f;}}},
+    windows:{get:async()=>({focused:true}),onFocusChanged:{addListener:vi.fn()}},runtime:{id:'extension',getURL:()=> 'chrome-extension://extension/',onMessage:{addListener:(f:Listener)=>{handler=f;}}},
     storage:{session:{get:async()=>({'zeta.observe.1':true})},local:{setAccessLevel:vi.fn()}},sidePanel:{setPanelBehavior:vi.fn()},
-    webNavigation:{getAllFrames:async()=>[top,child],getFrame:async({frameId}:{frameId:number})=>frameId===0?top:{...child,documentId:actual}}});
+    webNavigation:{onCommitted:{addListener:vi.fn()},getAllFrames:async()=>[top,child],getFrame:async({frameId}:{frameId:number})=>frameId===0?top:{...child,documentId:actual}}});
   await import('../src/entrypoints/background/index');
   const query=(force:boolean)=>new Promise<{ok:boolean;value?:{capture:unknown;manualCollectedAt?:number;selectedFrameId:number|null}}>(resolve=>{
     handler({kind:'query',windowId:1,expectedTabId:1,protocol:'zeta-branch-panel-1',force},
@@ -37,7 +37,7 @@ it('패널 요청이 선택 문서의 강제 수집에 도달하고 다시 확�
   expect((await rt.query(false)).value?.manualCollectedAt).toBeNull();
   expect((await rt.query(true)).value).toMatchObject({manualCollectedAt:101,selectedFrameId:2});
   const captures=rt.sent.mock.calls.filter(([,m])=>m.kind==='capture');
-  expect(captures.map(([,m,t])=>[m.force,t.documentId])).toEqual([[false,'child'],[true,'child']]);
+  expect(captures.map(([,m,t])=>[m.force,t.documentId])).toEqual([[true,'child'],[true,'child']]);
 });
 it('수집 도중 같은 frameId의 문서가 바뀌면 이전 응답과 강제 성공 표시를 버린다',async()=>{
   const rt=await syntheticBackground();rt.switchDuringCapture();

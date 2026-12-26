@@ -1,6 +1,8 @@
-import {appendEvent,emptyCounts,selectFrame,transition,type Dashboard,type FrameInfo,type RuntimeEvent,type Counts} from '../../application/observation';
+import {appendEvent,emptyCounts,selectFrame,transition,type Dashboard,type FrameInfo,type RuntimeEvent,type Counts,type ObservationReason} from '../../application/observation';
 import type {FrameCapture,Screen} from '../../domain/message/model';
 import {BranchObservation,BRANCH_LEASE,branchSample,emptyBranch,parseBranchSignal,type BranchSample,type BranchScope,type BranchSignal} from '../../domain/branch/diagnostics';
+
+import {parseReview,toReview,REVIEW_TTL,type Review} from '../../domain/branch/review';
 
 const TOP='https://zeta-ai.io',CHILD='https://frame.pingpong.ai';
 const protocol='zeta-branch-runtime-1';
@@ -23,11 +25,11 @@ async function send<T>(id:number,target:{frameId:number}|{documentId:string},kin
     return r?.ok?r.value as T:null;
   } catch {return null;}
 }
-async function stopDoc(id:number,doc:string|null) {if(doc) await send(id,{documentId:doc},'stop');}
+async function stopDoc(id:number,doc:string|null,owner?:string) {if(doc) await send(id,{documentId:doc},'stop',owner?{owner}:{});}
 async function activeId(windowId:number) {return (await chrome.tabs.query({active:true,windowId}))[0]?.id??null;}
 type Grant={token:string;documentId:string;frameId:number;scope:BranchScope;captureSession:string;probe:string|null;seq:number};
 type BranchTab={tracker:BranchObservation;grants:Map<string,Grant>;windowId:number;root:string;screen:Screen;source:BranchSample|null;
-  renewed:number;lastSignalAt:number;timer:ReturnType<typeof setTimeout>|null};
+  reviewed?:number;renewed:number;lastSignalAt:number;timer:ReturnType<typeof setTimeout>|null};
 const branches=new Map<number,BranchTab>();
 function revokeGrant(id:number,g:Grant){void send(id,{documentId:g.documentId},'branch-disarm',{token:g.token});}
 function clearBranch(id:number){
@@ -88,7 +90,7 @@ async function acceptSignal(sig:BranchSignal,sender:chrome.runtime.MessageSender
     const valid=()=>branches.get(id)===b && b.grants.get(grant.documentId)===grant && b.root===root && grant.probe===probe &&
       Date.now()-b.renewed<BRANCH_LEASE && sig.at<=Date.now() && Date.now()-sig.at<BRANCH_LEASE &&
       sig.seq>grant.seq && sig.at>=b.lastSignalAt;
-    if(!valid() || (await chrome.storage.session.get(key(id)))[key(id)]!==true || await activeId(b.windowId)!==id)return false;
+    if(!valid() || !await focused(b.windowId) || (await chrome.storage.session.get(key(id)))[key(id)]!==true || await activeId(b.windowId)!==id)return false;
     const [rootFrame,frame]=await Promise.all([chrome.webNavigation.getFrame({tabId:id,frameId:0}),
       chrome.webNavigation.getFrame({tabId:id,frameId:grant.frameId})]);
     if(!currentDoc(rootFrame,root,TOP,-1) || !currentDoc(frame,grant.documentId,expected,grant.scope==='top'?-1:0))return false;
@@ -104,18 +106,55 @@ async function acceptSignal(sig:BranchSignal,sender:chrome.runtime.MessageSender
     const again=await chrome.webNavigation.getFrame({tabId:id,frameId:grant.frameId});
     const rootAgain=await chrome.webNavigation.getFrame({tabId:id,frameId:0});
     if(!currentDoc(again,grant.documentId,expected,grant.scope==='top'?-1:0) || !currentDoc(rootAgain,root,TOP,-1) ||
-      await activeId(b.windowId)!==id || !valid())return false;
+      await activeId(b.windowId)!==id || !await focused(b.windowId) || !valid())return false;
     grant.seq=sig.seq;b.lastSignalAt=sig.at;
     b.tracker.record(sig,b.screen,b.source,Date.now(),liveBasisVerified);return true;
   });
 }
 
-async function query(id:number,windowId:number,force=false):Promise<Dashboard> {
+type Context={windowId:number;last:number;owner:string};
+const contexts=new Map<number,Context>();
+const reviewKey=(id:number)=>'zeta.review.'+id;
+const reviewTimers=new Map<number,ReturnType<typeof setTimeout>>();
+const intent=async(id:number)=>(await chrome.storage.session.get(key(id)))[key(id)]===true;
+async function focused(windowId:number){try{return (await chrome.windows.get(windowId)).focused===true;}catch{return false;}}
+async function gateReason(windowId:number,id:number):Promise<ObservationReason|null>{
+  try{if(!(await chrome.windows.get(windowId)).focused)return 'window-not-focused';}catch{return 'window-unverified';}
+  return await activeId(windowId)===id?null:'tab-not-active';
+}
+const staleDashboard=(reason:'stale-response'|'tab-not-active'='stale-response'):Dashboard=>({...empty(null,'unknown','전환 전 응답은 폐기했습니다.'),observationStatus:'paused',observationReason:reason});
+async function readReview(id:number):Promise<Review|null>{
+  const k=reviewKey(id),raw=(await chrome.storage.session.get(k))[k],v=parseReview(raw);
+  if(raw!==undefined && !v)await chrome.storage.session.remove(k);
+  if(v && !reviewTimers.has(id))armReviewExpiry(id,v);
+  return v;
+}
+function cancelExpiry(id:number){const t=reviewTimers.get(id);if(t!==undefined)clearTimeout(t);reviewTimers.delete(id);}
+function armReviewExpiry(id:number,v:Review){
+  cancelExpiry(id);
+  const timer=setTimeout(()=>{if(reviewTimers.get(id)!==timer)return;reviewTimers.delete(id);
+    void exclusive(id,()=>readReview(id)).catch(()=>{});},Math.max(1,v.at+REVIEW_TTL-Date.now()));
+  reviewTimers.set(id,timer);
+}
+// 세대는 비동기 응답의 선후가 뒤집혀도 되살아나지 않는다. 같은 탭·프레임 번호 재사용만으로 이어 붙이지 않는다.
+function pause(id:number,expected?:Context){
+  const old=contexts.get(id);
+  if(expected && old!==expected)return;
+  contexts.delete(id);clearBranch(id);
+  const h=history.get(id);history.delete(id);if(h?.selection && old)void stopDoc(id,h.selection,old.owner);
+}
+function forget(id:number){
+  pause(id);cancelExpiry(id);
+  void exclusive(id,()=>chrome.storage.session.remove([key(id),reviewKey(id)])).catch(()=>{});
+}
+async function collect(id:number,windowId:number,force:boolean,manual:boolean,observed:boolean,ctx:Context,fresh:boolean):Promise<Dashboard> {
+  const valid=async()=>contexts.get(id)===ctx && await activeId(windowId)===id && await focused(windowId) && contexts.get(id)===ctx;
   // 일반 탭의 프레임 목록과 주소는 조회하지 않는다.
   const hello=await send<{top:boolean}>(id,{frameId:0},'hello');
   if(!hello?.top) {
     const tab=await chrome.tabs.get(id).catch(()=>null);
     history.delete(id);clearBranch(id);
+    if(tab?.url && origin(tab.url)!==TOP && await valid()){await chrome.storage.session.remove([key(id),reviewKey(id)]);cancelExpiry(id);}
     return tab?.url && origin(tab.url)===TOP ? empty(id,'unknown','제타 탭의 콘텐츠 스크립트가 응답하지 않습니다. 페이지를 새로고침하세요.') : empty(id);
   }
   const nav=await chrome.webNavigation.getAllFrames({tabId:id});
@@ -134,7 +173,7 @@ async function query(id:number,windowId:number,force=false):Promise<Dashboard> {
   };
   const frames=await Promise.all([info(top,true),...records.map(r=>info(r.f,!!bound?.hits.includes(r.token)))]);
   const choice=!bound || bound.unbound?null:selectFrame(frames);
-  const observed=(await chrome.storage.session.get(key(id)))[key(id)]===true;
+  if(!await valid())return empty(id,'unknown','대상 탭이나 창이 바뀌었습니다.');
   let h=history.get(id);
   if(!h || h.root!==top.documentId) {
     h={root:top.documentId,docs:children.map(f=>f.documentId),selection:null,events:[]};history.set(id,h);
@@ -149,31 +188,33 @@ async function query(id:number,windowId:number,force=false):Promise<Dashboard> {
   h.docs=current;h.screen=screen;
   if(h.selection!==choice?.documentId) await stopDoc(id,h.selection);
   h.selection=choice?.documentId??null;
-  const reply=choice?await send<{session:string;forced?:boolean;capture:FrameCapture;stats:Counts;events:RuntimeEvent[]}>(id,{documentId:choice.documentId},'capture',{observe:observed,force}):null;
-  if(await activeId(windowId)!==id) {
-    await stopDoc(id,h.selection); history.delete(id);clearBranch(id);return empty(null,'unknown','활성 탭이 바뀌었습니다. 다시 수집하세요.');
+  const canObserve=observed && !!choice && !['unknown','loading','not-connected'].includes(choice.screen);
+  if(!await valid())return empty(null,'unknown','활성 문서 확인을 다시 요청하세요.');
+  const reply=choice?await send<{session:string;forced?:boolean;capture:FrameCapture;stats:Counts;events:RuntimeEvent[]}>(id,{documentId:choice.documentId},'capture',{observe:canObserve,force,restart:canObserve && fresh,owner:ctx.owner}):null;
+  if(!await valid()) {
+    await stopDoc(id,h.selection,ctx.owner);pause(id,ctx);return empty(null,'unknown','활성 탭이 바뀌었습니다. 다시 수집하세요.');
   }
   const capture=reply?.capture??null;
   // 비동기 수집 도중 화면이 바뀐 경우 이전 후보를 현재 화면으로 보고하지 않는다.
   const [latest,confirmed]=await Promise.all([chrome.webNavigation.getFrame({tabId:id,frameId:0}),send<{hits:string[];unbound:boolean}>(id,root,'bound')]);
   const sameHits=!!confirmed && !!bound && !confirmed.unbound && confirmed.hits.length===bound.hits.length && confirmed.hits.every(token=>bound.hits.includes(token));
   const finalChoice=choice?await chrome.webNavigation.getFrame({tabId:id,frameId:choice.frameId}):null;
-  if(await activeId(windowId)!==id) {
-    await stopDoc(id,h.selection);history.delete(id);clearBranch(id);return empty(null,'unknown','활성 탭이 바뀌었습니다. 다시 수집하세요.');
+  if(!await valid()) {
+    await stopDoc(id,h.selection,ctx.owner);pause(id,ctx);return empty(null,'unknown','활성 탭이 바뀌었습니다. 다시 수집하세요.');
   }
   let verified=(!force || reply?.forced===true) && !!choice && finalChoice?.documentId===choice.documentId && capture?.visible===true && capture.screen===choice.screen && sameHits && latest?.documentId===top.documentId;
   if(!verified) {screen='unknown';
     // 같은 문서의 일시적 재수집 실패는 누적 관찰을 지우지 않는다.
     const sameScope=!!choice && finalChoice?.documentId===choice.documentId && latest?.documentId===top.documentId && sameHits;
     if(observed && !(force && sameScope && !reply)){await stopDoc(id,h.selection);h.selection=null;}}
-  const renewed=await renewBranch(id,windowId,top,choice,capture,reply?.session??'',screen,observed,verified,records.find(r=>r.f.documentId===choice?.documentId)?.token??null,async()=>{
+  const renewed=await renewBranch(id,windowId,top,choice,capture,reply?.session??'',screen,observed,verified && (!observed || canObserve),records.find(r=>r.f.documentId===choice?.documentId)?.token??null,async()=>{
     if(!choice || !bound)return false;
     const [currentTop,currentChoice,hits]=await Promise.all([chrome.webNavigation.getFrame({tabId:id,frameId:0}),
       chrome.webNavigation.getFrame({tabId:id,frameId:choice.frameId}),send<{hits:string[];unbound:boolean}>(id,root,'bound')]);
     return currentDoc(currentTop,top.documentId,TOP,-1) && currentDoc(currentChoice,choice.documentId,choice.frameId===0?TOP:CHILD,choice.frameId===0?-1:0) &&
-      !!hits && !hits.unbound && hits.hits.length===bound.hits.length && hits.hits.every(token=>bound.hits.includes(token)) && await activeId(windowId)===id;
+      !!hits && !hits.unbound && hits.hits.length===bound.hits.length && hits.hits.every(token=>bound.hits.includes(token)) && await valid();
   });
-  if(await activeId(windowId)!==id){clearBranch(id);history.delete(id);await stopDoc(id,h.selection);return empty(null,'unknown','활성 탭이 바뀌었습니다. 다시 수집하세요.');}
+  if(!await valid()){await stopDoc(id,h.selection,ctx.owner);pause(id,ctx);return empty(null,'unknown','활성 탭이 바뀌었습니다. 다시 수집하세요.');}
   if(verified && !renewed.valid){verified=false;screen='unknown';await stopDoc(id,h.selection);h.selection=null;}
   const branch=renewed.view;
   if(verified && reply && observed) {
@@ -183,19 +224,62 @@ async function query(id:number,windowId:number,force=false):Promise<Dashboard> {
       h.seenSeq=e.seq;
     }
   }
-  return {branch,manualCollectedAt:force && verified ? capture!.collectedAt : null,tabId:id,screen,frames,selectedFrameId:verified && choice?choice.frameId:null,capture:verified?capture:null,observing:observed,
+  return {branch,manualCollectedAt:manual && verified ? capture!.collectedAt : null,tabId:id,screen,frames,selectedFrameId:verified && choice?choice.frameId:null,capture:verified?capture:null,observing:observed && verified,
     stats:verified && reply?reply.stats:emptyCounts(),events:[...h.events].sort((a,b)=>a.at-b.at).slice(-160),
     warnings:verified?capture?.warnings??[]:['표시된 프레임을 확정할 수 없습니다. 겹친 창을 닫거나 다시 수집하세요.']};
 }
+async function query(id:number,windowId:number,manual=false):Promise<Dashboard>{
+  const requested=await intent(id);
+  const gate=await gateReason(windowId,id);
+  if(gate){
+    pause(id);
+    if(gate==='tab-not-active')return staleDashboard(gate);
+    return {...empty(id,'unknown','이 패널의 창 또는 탭이 활성 상태가 아닙니다.'),observationIntent:requested,
+      observationStatus:requested?'paused':'stopped',observationReason:gate,recentCandidate:await readReview(id)};
+  }
+  let ctx=contexts.get(id);
+  if(!ctx || ctx.windowId!==windowId || Date.now()-ctx.last>=BRANCH_LEASE){
+    pause(id);ctx={windowId,last:0,owner:crypto.randomUUID()};contexts.set(id,ctx);
+  }
+  const fresh=requested && !ctx.last;
+  const v=await collect(id,windowId,manual||fresh,manual,requested,ctx,fresh);
+  if(contexts.get(id)!==ctx || await activeId(windowId)!==id || !await focused(windowId) || contexts.get(id)!==ctx){
+    pause(id,ctx);return staleDashboard();
+  }
+  const stillRequested=requested && await intent(id);
+  const usable=!!v.capture && !['unknown','loading','not-connected'].includes(v.screen);
+  if(stillRequested && !usable){
+    // 일시적인 프레임 누락에는 입력 리스를 유지하지 않는다. 이어하기 목록/미리보기의 확인된 전환은 기존 판정기가 처리한다.
+    const h=history.get(id);if(h?.selection){await stopDoc(id,h.selection);h.selection=null;}
+    ctx.last=0;clearBranch(id);v.branch=emptyBranch();v.observing=false;
+  }else ctx.last=usable?Date.now():0;
+  let recent=await readReview(id);
+  const b=branches.get(id),attempt=v.branch?.attempt;
+  if(stillRequested && usable && contexts.get(id)===ctx && b && v.branch && attempt?.comparison?.candidate && b.reviewed!==attempt.alias){
+    const value=toReview(v.branch);
+    if(value){await chrome.storage.session.set({[reviewKey(id)]:value});b.reviewed=attempt.alias;recent=value;armReviewExpiry(id,value);}
+  }
+  if(contexts.get(id)!==ctx)return staleDashboard();
+  return {...v,observationIntent:stillRequested,observationStatus:!stillRequested?'stopped':v.observing?'active':'unavailable',
+    observationReason:stillRequested && !usable?'frame-unavailable':undefined,newSession:fresh && v.observing,recentCandidate:recent};
+}
 async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTabId?:number;force?:boolean}) {
   const id=await activeId(m.windowId);
-  if(id===null){if(m.kind==='query')return empty(null);throw Error();}
+  if(m.kind==='toggle' && m.enabled===false && typeof m.expectedTabId==='number'){
+    // 클릭 시점에 확인한 대상만 중지한다. 그 사이에 바뀐 활성 탭으로 중지를 돌리지 않는다.
+    const target=m.expectedTabId;
+    if(target!==id && (await chrome.tabs.get(target)).windowId!==m.windowId)throw Error();
+    pause(target);
+    return exclusive(target,async()=>{pause(target);cancelExpiry(target);await chrome.storage.session.remove([key(target),reviewKey(target)]);return null;});
+  }
+  if(id===null){if(m.kind==='query')return staleDashboard('tab-not-active');throw Error();}
   return exclusive(id,async()=>{
     if(m.kind==='query') {
       if(m.force && m.expectedTabId!=null && id!==m.expectedTabId) throw Error();
       return query(id,m.windowId,m.force===true);
     }
     if(id!==m.expectedTabId || (await activeId(m.windowId))!==id) throw Error();
+    if(m.kind==='review-clear'){cancelExpiry(id);await chrome.storage.session.remove(reviewKey(id));return null;}
     if(m.kind==='branch-reset'){clearBranch(id);return null;}
     if(m.kind==='reset'){
       const h=history.get(id);
@@ -205,14 +289,10 @@ async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTa
     }
     if(m.kind==='toggle') {
       if(typeof m.enabled!=='boolean') throw Error();
-      const h=history.get(id);
-      clearBranch(id);
-      await stopDoc(id,h?.selection??null);
-      await chrome.storage.session.remove(key(id));
-      if(m.enabled===true) {
-        history.delete(id);
-        if(!(await send<{top:boolean}>(id,{frameId:0},'hello'))?.top) throw Error();
-        await chrome.storage.session.set({[key(id)]:true});await query(id,m.windowId);
+      if(m.enabled){
+        if(!await focused(m.windowId) || !(await send<{top:boolean}>(id,{frameId:0},'hello'))?.top || await activeId(m.windowId)!==id)throw Error();
+        if(!await intent(id)){pause(id);await chrome.storage.session.set({[key(id)]:true});}
+        await query(id,m.windowId);
       }
       return null;
     }
@@ -229,12 +309,17 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
      m?.protocol!=='zeta-branch-panel-1' || !Number.isInteger(m.windowId)) return false;
   void handle(m).then(value=>respond({ok:true,value}),()=>respond({ok:false}));return true;
 });
-chrome.tabs.onRemoved.addListener(id=>{history.delete(id);clearBranch(id);void chrome.storage.session.remove(key(id));});
+chrome.tabs.onRemoved.addListener(id=>forget(id));
 chrome.tabs.onActivated.addListener(({tabId,windowId})=>{
-  for(const [id,b] of branches)if(id!==tabId && b.windowId===windowId)clearBranch(id);
-  for(const [id,h] of history) if(id!==tabId) void chrome.tabs.get(id).then(t=>{
-    if(t.windowId===windowId && !t.active){void stopDoc(id,h.selection);history.delete(id);void chrome.storage.session.remove(key(id));}
-  }).catch(()=>{});
+  for(const [id,ctx] of contexts)if(ctx.windowId===windowId && id!==tabId)pause(id);
+});
+chrome.windows.onFocusChanged.addListener(windowId=>{
+  for(const [id,ctx] of contexts)if(ctx.windowId!==windowId)pause(id);
+});
+chrome.webNavigation.onCommitted.addListener(({tabId,frameId,url})=>{
+  if(frameId!==0)return;
+  // 외부 문서는 수집하지 않고 탭별 두 키만 지운다. 브라우저가 공개한 이동 주소는 저장하지 않는다.
+  if(origin(url)!==TOP)forget(tabId);else pause(tabId);
 });
 void chrome.storage.local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
 void chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true});
