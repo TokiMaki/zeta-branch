@@ -1,0 +1,93 @@
+import {isProof,locate,type Proof,type Scene} from './scenes';
+import {compareMarks,digest,enrich,identify,MAX_MARKS,type Mark} from './identity';
+export const KEY='zeta.product.v1';
+export type Node={id:string;title:string;created:number;updated:number;seen:number;high:number;marks:Mark[]};
+export type Origin={parent:string;anchor:number;basis:'direct'|'indirect-contextmenu';shape:'middle'|'observed-tail'|'unknown';candidate:string};
+export type Edge={origin:Origin|null;id:string;parent:string;child:string;checkpoint:string|null;anchor:number|null;shape:'middle'|'observed-tail'|'unknown';basis:'direct'|'indirect-contextmenu'|'manual';method:'confirmed'|'manual';choice:string;created:number;candidate:string|null};
+export type Plot={id:string;name:string;created:number;updated:number;nodes:Node[];edges:Edge[];scenes:Scene[]};
+export type Book={version:2;revision:number;plots:Plot[]};
+export type Binding={id:string;sourceAt:number;source:Mark[];dest:Mark[];anchor:number;shape:Edge['shape'];basis:'direct'|'indirect-contextmenu'};
+const err=(s:string):never=>{throw Error(s);};
+const num=(n:unknown):n is number=>Number.isSafeInteger(n)&&Number(n)>=0;
+const uid=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(v);
+const str=(v:unknown,max:number,empty=false):v is string=>typeof v==='string'&&v.length<=max&&v.trim()===v&&(empty||v.length>0);
+const keys=(v:unknown,k:string):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(' ')===k.split(' ').sort().join(' ');
+const unique=(xs:unknown[])=>new Set(xs).size===xs.length;
+function marks(v:unknown):v is Mark[]{return Array.isArray(v)&&v.length>=3&&v.length<=MAX_MARKS&&v.every(m=>keys(m,'i h')&&num(m.i)&&digest(m.h))&&unique(v.map(m=>m.h))&&unique(v.map(m=>m.i))&&v.every((m,i)=>!i||m.i>v[i-1].i);}
+function node(v:unknown):v is Node{return keys(v,'id title created updated seen marks high')&&num(v.high)&&uid(v.id)&&str(v.title,80)&&num(v.created)&&num(v.updated)&&num(v.seen)&&marks(v.marks);}
+function origin(v:unknown):v is Origin{return keys(v,'parent anchor basis shape candidate')&&uid(v.parent)&&num(v.anchor)&&uid(v.candidate)&&(v.basis==='direct'||v.basis==='indirect-contextmenu')&&['middle','observed-tail','unknown'].includes(String(v.shape));}
+function edge(v:unknown):v is Edge{return keys(v,'origin id parent child checkpoint anchor shape basis method choice created candidate')&&(v.origin===null||origin(v.origin))&&(v.checkpoint===null||uid(v.checkpoint))&&uid(v.id)&&uid(v.parent)&&uid(v.child)&&(v.anchor===null||num(v.anchor))&&['middle','observed-tail','unknown'].includes(String(v.shape))&&str(v.choice,240,true)&&num(v.created)&&(v.method==='manual'?v.basis==='manual'&&v.candidate===null&&v.shape==='unknown':v.method==='confirmed'&&uid(v.candidate)&&num(v.anchor)&&(v.basis==='direct'||v.basis==='indirect-contextmenu'));}
+function scene(v:unknown):v is Scene{return keys(v,'id node title memo created index idHash textHash witness')&&uid(v.id)&&uid(v.node)&&str(v.title,80)&&str(v.memo,240,true)&&num(v.created)&&marks(v.witness)&&v.witness.length<=6&&isProof(v);}
+function plot(v:unknown):v is Plot{
+  if(!keys(v,'id name created updated nodes edges scenes')||!Array.isArray(v.scenes)||v.scenes.length>5000||!v.scenes.every(scene)||!uid(v.id)||!str(v.name,80)||!num(v.created)||!num(v.updated)||!Array.isArray(v.nodes)||!v.nodes.length||v.nodes.length>500||!v.nodes.every(node)||!Array.isArray(v.edges)||!v.edges.every(edge)||v.edges.length!==v.nodes.length-1)return false;
+  const ids=new Set(v.nodes.map(n=>n.id)),parents=new Map(v.edges.map(e=>[e.child,e.parent]));
+  const scenes=v.scenes;
+  if(v.edges.some(e=>e.origin&&(!ids.has(e.origin.parent)||e.origin.parent===e.child))||scenes.some(s=>!ids.has(s.node))||v.edges.some(e=>e.checkpoint!==null&&!scenes.some(s=>s.id===e.checkpoint&&s.node===e.parent&&s.index===e.anchor)))return false;
+  if(ids.size!==v.nodes.length||parents.size!==v.edges.length||v.edges.some(e=>!ids.has(e.child)||!ids.has(e.parent)))return false;
+  for(const n of ids){let k=n;const seen=new Set<string>();while(parents.has(k)){if(seen.has(k))return false;seen.add(k);k=parents.get(k)!;}}
+  return true;
+}
+export function parseBook(v:unknown):Book{
+  if(v===undefined)return {version:2,revision:0,plots:[]};
+  // 기존 키를 삭제하거나 초기화하지 않는다. 구버전 필드가 정확할 때만 복사본을 확장한다.
+  if(keys(v,'version revision plots')&&v.version===1&&Array.isArray(v.plots)){
+    const migrated=v.plots.map((p:unknown)=>{
+      if(!keys(p,'id name created updated nodes edges')||!Array.isArray(p.nodes)||!Array.isArray(p.edges))return null;
+      const nodes=p.nodes.map((n:unknown)=>keys(n,'id title created updated seen marks')&&marks(n.marks)?{...n,high:n.marks[n.marks.length-1].i}:null);
+      const edges=p.edges.map((e:unknown)=>keys(e,'id parent child anchor shape basis method choice created candidate')?{...e,checkpoint:null,origin:e.method==='confirmed'?{parent:e.parent,anchor:e.anchor,basis:e.basis,shape:e.shape,candidate:e.candidate}:null}:null);
+      return {...p,nodes,edges,scenes:[]};
+    });
+    return parseBook({version:2,revision:v.revision,plots:migrated});
+  }
+  if(keys(v,'version revision plots')&&v.version===2&&num(v.revision)&&Array.isArray(v.plots)&&v.plots.length<=100&&v.plots.every(plot)){
+    const plots=v.plots; if(unique(plots.flatMap(p=>[p.id,...p.nodes.map(n=>n.id),...p.edges.map(e=>e.id),...p.scenes.map(s=>s.id)]))&&unique(plots.flatMap(p=>p.edges.flatMap(e=>[...new Set([e.candidate,e.origin?.candidate].filter((x):x is string=>!!x))]))))return {version:2,revision:v.revision,plots};
+  }
+  return err('저장 형식을 읽을 수 없습니다. 기존 자료는 그대로 보존했습니다.');
+}
+const label=(s:string,n:number,allow=false)=>str(s.trim(),n,allow)?s.trim():err('입력한 이름 또는 선택 기록의 길이를 확인해 주세요.');
+export function nextTitle(p:Plot){let i=1;while(p.nodes.some(n=>n.title==='분기 '+i))i++;return '분기 '+i;}
+export type Op={kind:'root';name:string;title:string;marks:Mark[]}|{kind:'branch';plot:string;parent:string;title:string;choice:string;marks:Mark[];binding?:Binding;checkpoint?:string}|{kind:'rename';plot:string;node?:string;title:string;choice?:string}|{kind:'remove';plot:string;node?:string}|{kind:'learn';plot:string;node:string;marks:Mark[];high?:number}|{kind:'scene';plot:string;node:string;title:string;memo:string;proof:Proof;witness:Mark[]}|{kind:'scene-edit';plot:string;id:string;title:string;memo:string}|{kind:'scene-drop';plot:string;id:string}|{kind:'relink';plot:string;child:string;checkpoint:string};
+export function apply(old:Book,op:Op,at=Date.now()):Book{
+  const b:Book=structuredClone(old),nodes=b.plots.flatMap(p=>p.nodes);
+  const makeNode=(title:string,m:Mark[]):Node=>{
+    if(!marks(m))return err('대화를 구별할 안정적인 메시지가 3개 이상 필요합니다.');
+    const which=locate(b.plots,m);
+    if(which.id||which.ambiguous||which.insufficient)return err('이미 등록된 이야기이거나 다른 이야기와 구별할 수 없습니다.');
+    return {id:crypto.randomUUID(),title:label(title,80),created:at,updated:at,seen:at,high:m[m.length-1].i,marks:m};
+  };
+  if(op.kind==='root'){const n=makeNode(op.title||'원본',op.marks);b.plots.push({id:crypto.randomUUID(),name:label(op.name||'새 이야기',80),created:at,updated:at,nodes:[n],edges:[],scenes:[]});}
+  else{
+    const p=b.plots.find(p=>p.id===op.plot);if(!p)return err('플롯이 변경되었습니다.');
+    if(op.kind==='scene'){
+      if(!p.nodes.some(n=>n.id===op.node)||!isProof(op.proof)||!marks(op.witness)||op.witness.length>6||locate(b.plots,op.witness).id!==op.node)return err('행 또는 대화를 확인할 수 없습니다.');
+      const {index,idHash,textHash}=op.proof;
+      p.scenes.push({id:crypto.randomUUID(),node:op.node,title:label(op.title,80),memo:label(op.memo,240,true),created:at,index,idHash,textHash,witness:op.witness});
+    }else if(op.kind==='scene-edit'||op.kind==='scene-drop'){
+      const s=p.scenes.find(s=>s.id===op.id);if(!s)return err('체크포인트가 없습니다.');
+      if(op.kind==='scene-edit'){s.title=label(op.title,80);s.memo=label(op.memo,240,true);}
+      else{p.scenes=p.scenes.filter(x=>x!==s);for(const e of p.edges)if(e.checkpoint===s.id)e.checkpoint=null;}
+    }else if(op.kind==='relink'){
+      const s=p.scenes.find(x=>x.id===op.checkpoint),e=p.edges.find(x=>x.child===op.child);
+      if(!s||!e||e.child===s.node||e.checkpoint===s.id)return err('시작 갈래, 자기 자신, 중복 또는 다른 플롯은 연결할 수 없습니다.');
+      for(let n:string|undefined=s.node;n;n=p.edges.find(x=>x.child===n)?.parent)if(n===op.child)return err('순환하는 연결은 저장할 수 없습니다.');
+      Object.assign(e,{parent:s.node,anchor:s.index,checkpoint:s.id,method:'manual',basis:'manual',shape:'unknown',candidate:null});
+    }else if(op.kind==='branch'){
+      if(!p.nodes.some(n=>n.id===op.parent))return err('출발 이야기를 다시 선택해 주세요.');
+      const x=op.binding,cp=op.checkpoint?p.scenes.find(s=>s.id===op.checkpoint&&s.node===op.parent):null;
+      if(op.checkpoint&&(!cp||x&&cp.index!==x.anchor))return err('출발 체크포인트가 달라졌습니다.');
+      if(x&&(!num(x.sourceAt)||p.nodes.find(n=>n.id===op.parent)!.created>x.sourceAt||identify(nodes,x.source).id!==op.parent||compareMarks(x.dest,op.marks)!=='same'||b.plots.some(p=>p.edges.some(e=>e.candidate===x.id||e.origin?.candidate===x.id))))return err('후보가 달라졌거나 이미 등록되었습니다.');
+      const n=makeNode(op.title||nextTitle(p),op.marks);p.nodes.push(n);p.edges.push({id:crypto.randomUUID(),parent:op.parent,child:n.id,origin:x?{parent:op.parent,anchor:x.anchor,basis:x.basis,shape:x.shape,candidate:x.id}:null,created:at,anchor:cp?.index??x?.anchor??null,checkpoint:cp?.id??null,shape:x?.shape??'unknown',basis:x?.basis??'manual',method:x?'confirmed':'manual',choice:label(op.choice,240,true),candidate:x?.id??null});
+    }else if(op.kind==='rename'){
+      if(op.node){const n=p.nodes.find(n=>n.id===op.node);if(!n)return err('이야기가 없습니다.');n.title=label(op.title,80);n.updated=at;const e=p.edges.find(e=>e.child===n.id);if(e&&op.choice!==undefined)e.choice=label(op.choice,240,true);}
+      else p.name=label(op.title,80);
+    }else if(op.kind==='remove'){
+      if(!op.node)b.plots=b.plots.filter(x=>x!==p);
+      else{if(!p.edges.some(e=>e.child===op.node)||p.edges.some(e=>e.parent===op.node||e.origin?.parent===op.node))return err('시작 이야기 또는 자식이 있는 이야기는 단독 삭제할 수 없습니다.');p.nodes=p.nodes.filter(n=>n.id!==op.node);p.scenes=p.scenes.filter(s=>s.node!==op.node);p.edges=p.edges.filter(e=>e.child!==op.node);}
+    }else{
+      const n=p.nodes.find(n=>n.id===op.node);if(!n||locate(b.plots,op.marks).id!==n.id)return err('현재 대화를 확인할 수 없습니다.');
+      n.marks=enrich(n.marks,op.marks);n.seen=at;n.high=Math.max(n.high,op.high??0,...op.marks.map(m=>m.i));
+    }
+    p.updated=at;
+  }
+  b.revision++;return parseBook(b);
+}

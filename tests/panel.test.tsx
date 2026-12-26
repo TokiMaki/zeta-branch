@@ -5,11 +5,13 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {App} from '../src/ui/diagnostics/App';
 import * as panel from '../src/application/panel';
 import {emptyCounts,type Dashboard} from '../src/application/observation';
+import {KEY,apply,parseBook,type Book} from '../src/product/model';
+import {evidence} from '../src/product/identity';
 import type {Snapshot} from '../src/domain/message/model';
 
 vi.mock('../src/application/panel',async(importOriginal)=>{
   const actual=await importOriginal<typeof import('../src/application/panel')>();
-  return {...actual, queryDashboard:vi.fn(),setObservation:vi.fn(),resetBranch:vi.fn(),clearReview:vi.fn(),listSnapshots:vi.fn(),clearSnapshots:vi.fn(),deleteSnapshot:vi.fn()};
+  return {...actual, savedTravel:vi.fn(), jumpScene:vi.fn(),queryDashboard:vi.fn(),setObservation:vi.fn(),resetBranch:vi.fn(),clearReview:vi.fn(),listSnapshots:vi.fn(),clearSnapshots:vi.fn(),deleteSnapshot:vi.fn()};
 });
 const hash=(n:number)=>n.toString(16).padStart(64,'0');
 const cap=(n:number)=>({screen:'chat' as const,rows:[{index:1,idHash:hash(1),textHash:hash(n),textLength:4,slideCount:0,activeSlide:false,normalized:true,special:false}],
@@ -295,4 +297,162 @@ it('세 번의 보조 상태 확인이 불가해도 배경의 독립된 재검�
   for(let i=0;i<3;i++)g.get.mockRejectedValueOnce(Error('synthetic-window-probe'));g.focus(true);view=dashboard();
   await waitMs(20_000);expect(query).toHaveBeenCalledTimes(n);
   await waitMs(7_000);expect(query).toHaveBeenCalledTimes(n+1);expect(host.textContent).toContain('2 / 7');
+});
+
+function productScene(seed:number,screen:Dashboard['screen']='chat',shift=0){
+  const base=dashboard();base.screen=screen;base.frames=[{frameId:7,screen,visible:true,documentId:'test-document-'+seed}];
+  base.capture={...cap(1),screen,rows:Array.from({length:8},(_,j)=>({...cap(1).rows[0],index:j+1+shift,idHash:hash(seed*100+j+1)}))};return base;
+}
+function productStorage(seed?:Book){
+  const data:Record<string,unknown>=seed?{[KEY]:seed}:{},session:Record<string,unknown>={};
+  const area=(state:Record<string,unknown>)=>({get:async(k:string)=>({[k]:structuredClone(state[k])}),set:async(v:Record<string,unknown>)=>{Object.assign(state,structuredClone(v));}});
+  Object.assign(chrome.storage,{local:area(data),session:area(session)});
+  vi.stubGlobal('navigator',{locks:{request:async(_k:string,f:()=>unknown)=>f()}});
+  sessionStorage.clear();return data;
+}
+async function productMount(){host.style.width='320px';await act(async()=>root.render(<App product/>));}
+const treeNode=async(label:string)=>{const el=host.querySelector('svg [aria-label="'+label+'"]');expect(el).toBeTruthy();await act(async()=>el!.dispatchEvent(new MouseEvent('click',{bubbles:true})));};
+it('제품 기본 진입에서 원본·명시적 분기 확인·선택·목적지 재확인·패널 복원을 연결한다',async()=>{
+  const data=productStorage();view=productScene(1);await productMount();
+  expect(host.querySelector('[role=tab]')).toBeNull();expect(host.textContent).toContain('첫 번째 이야기');
+  await click('현재 대화 등록');expect(data[KEY]).toBeUndefined();await click('저장');
+  const before=parseBook(data[KEY]),source=before.plots[0].nodes[0];expect(before.revision).toBe(1);
+  view=productScene(2);view.productBinding={sourceAt:Date.now(),id:crypto.randomUUID(),source:source.marks,dest:evidence(view.capture),anchor:8,shape:'observed-tail',basis:'indirect-contextmenu'};
+  await click('다시 확인');expect(host.textContent).toContain('새로운 분기를 감지했어요');expect(parseBook(data[KEY]).revision).toBe(1);
+  await click('분기 확인');expect(host.textContent).toContain('감지한 분기 등록');expect(parseBook(data[KEY]).revision).toBe(1);
+  await click('분기 등록');const graph=parseBook(data[KEY]).plots[0];expect(graph.edges[0]).toMatchObject({parent:source.id,anchor:8,shape:'observed-tail',method:'confirmed'});expect(graph.nodes).toHaveLength(2);
+  expect(host.querySelectorAll('svg .node')).toHaveLength(2);expect(host.querySelectorAll('svg .route.live')).toHaveLength(1);
+  await treeNode('원본');expect(host.querySelector('.node.live')?.getAttribute('aria-label')).toContain('분기 1');
+  await click('이 대화로 이동');if(host.querySelector('[aria-label="체크포인트 저장 대화 찾기"]'))await click('수동 찾기');expect(host.textContent).toContain('보존 상태');expect(host.textContent).not.toContain('목적지 대화를 다시 확인했어요');
+  view=productScene(2,'saved-rooms');await click('다시 확인');expect(host.textContent).toContain('저장 항목을 선택해');
+  view=productScene(3,'preview');await click('다시 확인');expect(host.textContent).toContain('다른 이야기입니다');
+  view=productScene(1,'preview',1);await click('다시 확인');expect(host.textContent).toContain('선택한 대화가 일치합니다');
+  view=productScene(2);await click('다시 확인');expect(host.textContent).toContain('보존 상태');
+  view=productScene(1,'preview',1);await click('다시 확인');
+  view=productScene(1);await click('다시 확인');expect(host.textContent).toContain('목적지 대화를 다시 확인했어요');
+  await click('설정');await click('개발자 진단 열기');expect(host.querySelectorAll('[role=tab]')).toHaveLength(4);
+  await click('이야기 트리로 돌아가기');expect(host.querySelectorAll('svg .node')).toHaveLength(2);
+  await act(async()=>root.unmount());root=createRoot(host);await productMount();expect(host.textContent).toContain('현재 · 원본');expect(host.querySelectorAll('svg .route')).toHaveLength(1);
+});
+it('제품의 오래된 등록 폼은 쓰지 않고, 취소와 무시는 기존 트리를 바꾸지 않는다',async()=>{
+  const data=productStorage();view=productScene(1);await productMount();await click('현재 대화 등록');
+  view=productScene(2);await click('저장');expect(data[KEY]).toBeUndefined();expect(host.textContent).toContain('현재 대화가 바뀌었거나');await click('취소');
+  view=productScene(1);await click('다시 확인');await click('현재 대화 등록');await click('저장');
+  const p=parseBook(data[KEY]).plots[0];view=productScene(2);view.productBinding={sourceAt:Date.now(),id:crypto.randomUUID(),source:p.nodes[0].marks,dest:evidence(view.capture),anchor:6,shape:'middle',basis:'direct'};
+  await click('다시 확인');await click('무시');expect(host.textContent).not.toContain('새로운 분기를 감지했어요');expect(parseBook(data[KEY]).revision).toBe(1);
+  await click('현재 대화 수동 연결');await click('분기 등록');expect(host.textContent).toContain('출발 이야기를 직접 지정');expect(parseBook(data[KEY]).revision).toBe(1);
+  const select=host.querySelector('section[aria-label="등록 및 편집"] select') as HTMLSelectElement;await act(async()=>{select.value=p.nodes[0].id;select.dispatchEvent(new Event('change',{bubbles:true}));});
+  await click('분기 등록');expect(parseBook(data[KEY]).plots[0].edges[0]).toMatchObject({method:'manual',anchor:null});
+  await treeNode('원본');await click('이 대화로 이동');await click('찾기 취소');expect(host.textContent).not.toContain('원본 찾는 중');
+  await click('플롯 삭제');await click('취소');expect(parseBook(data[KEY]).plots).toHaveLength(1);
+});
+it('제품의 실제 SVG에 A–G 구조와 긴 이름을 렌더하고 선택·확대·패닝·현재 위치·전체 맞춤을 구분한다',async()=>{
+  let book=apply(parseBook(undefined),{kind:'root',name:'A–G',title:'A',marks:evidence(productScene(1).capture)});
+  for(const [parent,seed] of [[0,2],[0,3],[2,4],[3,5],[4,6],[5,7]]){
+    const p=book.plots[0];book=apply(book,{kind:'branch',plot:p.id,parent:p.nodes[parent].id,title:seed===7?'아주 긴 이름의 일곱 번째 이야기':String.fromCharCode(64+seed),choice:'',marks:evidence(productScene(seed).capture)});
+  }
+  productStorage(book);view=productScene(7);await productMount();const svg=host.querySelector('svg')!,camera=svg.firstElementChild!;
+  expect(svg.querySelectorAll('g.node')).toHaveLength(7);expect(svg.querySelectorAll('path.route')).toHaveLength(6);expect(svg.querySelectorAll('.route.live')).toHaveLength(5);
+  const initial=camera.getAttribute('transform');await treeNode('B');expect(camera.getAttribute('transform')).toBe(initial);
+  await click('＋');expect(camera.getAttribute('transform')).not.toBe(initial);const zoom=camera.getAttribute('transform');
+  for(const [event,x] of [['pointerdown',10],['pointermove',45],['pointerup',45]] as const)await act(async()=>{svg.dispatchEvent(Object.assign(new Event(event,{bubbles:true}),{pointerId:4,button:0,clientX:x,clientY:x}));});
+  expect(camera.getAttribute('transform')).not.toBe(zoom);await click('현재 위치');await click('전체 맞춤');
+  expect(host.textContent).toContain('아주 긴 이름의 일곱 번째 이야기');expect(svg.querySelector('.node.live')?.getAttribute('aria-pressed')).toBe('false');
+});
+
+it('미리보기가 겹치지 않거나 정보가 부족하면 일치로 표시하지 않고 타 탭 결과는 목적지를 완료하지 않는다',async()=>{
+  let b=apply(parseBook(undefined),{kind:'root',name:'플롯',title:'A',marks:evidence(productScene(1).capture)});const p=b.plots[0];
+  b=apply(b,{kind:'branch',plot:p.id,parent:p.nodes[0].id,title:'B',choice:'',marks:evidence(productScene(2).capture)});
+  const data=productStorage(b);view=productScene(2);await productMount();await treeNode('A');await click('이 대화로 이동');if(host.querySelector('[aria-label="체크포인트 저장 대화 찾기"]'))await click('수동 찾기');
+  view=productScene(1,'preview');view.capture!.rows=view.capture!.rows.slice(0,2);await click('다시 확인');expect(host.textContent).toContain('현재 미리보기만으로는 확인할 수 없습니다.');
+  view=productScene(1,'preview');await click('다시 확인');expect(host.textContent).toContain('일치합니다');
+  view={...productScene(1),tabId:9};await act(async()=>activations.emit({tabId:9,windowId:1}));
+  expect(host.textContent).not.toContain('목적지 대화를 다시 확인했어요');expect(host.textContent).not.toContain('찾는 중');expect(parseBook(data[KEY])).toEqual(b);
+});
+it('명령 이후에 등록한 출발 노드나 10분 진단 요약만으로는 후보를 등록하지 않는다',async()=>{
+  const data=productStorage();view=productScene(1);await productMount();await click('현재 대화 등록');await click('저장');const p=parseBook(data[KEY]).plots[0];
+  view=productScene(2);view.productBinding={id:crypto.randomUUID(),sourceAt:p.nodes[0].created-1,source:p.nodes[0].marks,dest:evidence(view.capture),anchor:5,shape:'middle',basis:'direct'};
+  await click('다시 확인');expect(host.textContent).not.toContain('새로운 분기를 감지했어요');
+  view={...view,productBinding:undefined};await click('다시 확인');expect(host.textContent).not.toContain('분기 확인');expect(parseBook(data[KEY]).revision).toBe(1);
+});
+it('서로 다른 플롯의 현재 표시와 선택을 구분하고, 범위가 겹치지 않으면 다시 볼 구간을 안내한다',async()=>{
+  let b=apply(parseBook(undefined),{kind:'root',name:'첫 플롯',title:'A',marks:evidence(productScene(1).capture)});
+  b=apply(b,{kind:'root',name:'둘째 플롯',title:'B',marks:evidence(productScene(2).capture)});productStorage(b);
+  view=productScene(1);await productMount();const sel=host.querySelector('[aria-label="플롯 선택"]') as HTMLSelectElement;
+  await act(async()=>{sel.value=b.plots[1].id;sel.dispatchEvent(new Event('change',{bubbles:true}));});
+  expect(host.textContent).toContain('현재 대화는 다른 플롯');expect(host.querySelector('svg .node.live')).toBeNull();expect(button('현재 위치').disabled).toBe(true);
+  await click('현재 플롯 보기');expect(host.querySelector('svg .node.live')?.textContent).toContain('A');
+  view=productScene(3,'chat',50);await click('다시 확인');expect(button('새 플롯').disabled).toBe(true);expect(button('현재 대화 수동 연결').disabled).toBe(true);
+  expect(host.textContent).toContain('근거가 겹치지 않으면');expect(host.querySelector('svg .node.live')).toBeNull();
+});
+it('320px 실제 제품 패널에서 마지막·과거 우클릭 장면을 기록하고 장면 선택은 이동하지 않는다',async()=>{
+  const data=productStorage();view=productScene(1);await productMount();await click('현재 대화 등록');await click('저장');
+  expect(host.textContent).toContain('기억하고 싶은 순간');expect(host.textContent).not.toContain('STORY ATLAS');
+  await click('+ 체크포인트');expect(host.textContent).toContain('현재 관찰된 마지막 메시지');await click('체크포인트 저장');
+  const row=view.capture!.rows[2];view.sceneSelection={at:0,proof:{index:row.index,idHash:row.idHash!,textHash:row.textHash!}};await click('다시 확인');
+  await click('이 메시지를 체크포인트로 저장');await act(async()=>{await vi.advanceTimersByTimeAsync(6500);});await click('체크포인트 저장');
+  const p=parseBook(data[KEY]).plots[0];expect(p.scenes.map(s=>s.index)).toEqual([8,3]);expect(p.scenes[1].title).toBe('체크포인트 2');
+  await treeNode('체크포인트 2 · #3');expect(panel.jumpScene).not.toHaveBeenCalled();
+  vi.mocked(panel.jumpScene).mockResolvedValue('offscreen');await click('이 장면으로 이동');expect(host.textContent).toContain('목표 #3');
+  expect(panel.jumpScene).toHaveBeenCalledWith(p.scenes[1].id,2,'test-document-1');expect(host.querySelectorAll('svg .scene')).toHaveLength(2);
+  await click('체크포인트 삭제');await click('체크포인트 삭제 확인');expect(parseBook(data[KEY]).plots[0].scenes).toHaveLength(1);
+});
+it('체크포인트 저장 직전 행 재생성, 미확인 마지막 ID, 타 대화에서 같은 인덱스 재사용을 거부한다',async()=>{
+  const data=productStorage();view=productScene(1);await productMount();await click('현재 대화 등록');await click('저장');await click('+ 체크포인트');
+  view.capture!.rows[7].textHash=hash(9888);await click('체크포인트 저장');expect(host.textContent).toContain('답변 또는 ID');expect(parseBook(data[KEY]).plots[0].scenes).toHaveLength(0);
+  await click('취소');view.capture!.rows[7].normalized=false;await click('다시 확인');await click('+ 체크포인트');expect(host.textContent).toContain('확인된 일반 메시지');
+  view=productScene(1);await click('다시 확인');await click('+ 체크포인트');view=productScene(2);await click('체크포인트 저장');
+  expect(parseBook(data[KEY]).plots[0].scenes).toHaveLength(0);
+});
+it('자동 후보 없이 실제 패널에서 목적 채팅을 확인하고 체크포인트 자식으로 등록한다',async()=>{
+  const data=productStorage();view=productScene(1);await productMount();await click('현재 대화 등록');await click('저장');await click('+ 체크포인트');await click('체크포인트 저장');
+  await treeNode('체크포인트 1 · #8');await click('기존 이야기 연결');view=productScene(2);await click('다시 확인');await click('열린 대화를 목적지로 확인');
+  expect(parseBook(data[KEY]).plots[0].nodes).toHaveLength(1);await click('이 관계로 연결 확인');const p=parseBook(data[KEY]).plots[0];
+  expect(p.edges[0]).toMatchObject({checkpoint:p.scenes[0].id,method:'manual',anchor:8});expect(p.nodes).toHaveLength(2);
+  await treeNode('체크포인트 1 · #8');await click('이 장면으로 이동');expect(host.textContent).toContain('저장 대화 찾기');expect(panel.jumpScene).not.toHaveBeenCalled();
+  view=productScene(1,'preview');await click('다시 확인');view=productScene(1);await click('다시 확인');expect(host.textContent).toContain('목적지 대화를 다시 확인했어요');
+  vi.mocked(panel.jumpScene).mockResolvedValue('moved');await click('이 장면으로 이동');expect(panel.jumpScene).toHaveBeenCalledTimes(1);
+});
+
+it('관찰 진행 최고점이 패널 재열기 후에도 유지되고 과거 스크롤로 내려가지 않는다',async()=>{
+  const data=productStorage();view=productScene(1);await productMount();await click('현재 대화 등록');await click('저장');
+  view.capture!.rows.push({...view.capture!.rows[7],index:9,idHash:hash(109)});await click('다시 확인');await act(async()=>{await vi.advanceTimersByTimeAsync(350);});
+  expect(parseBook(data[KEY]).plots[0].nodes[0].high).toBe(9);
+  view.capture!.rows=view.capture!.rows.slice(0,5);await click('다시 확인');await act(async()=>{await vi.advanceTimersByTimeAsync(350);});
+  await act(async()=>root.unmount());root=createRoot(host);await productMount();expect(host.querySelector('.node.live')?.textContent).toContain('#9');
+});
+
+it('실제 제품 패널에서 단순 선택은 탐색하지 않고 이동을 한 번만 누르면 같은 요청·체크포인트로 단계 진행한다',async()=>{
+  const data=productStorage();view=productScene(1);await productMount();await click('현재 대화 등록');await click('저장');await click('+ 체크포인트');await click('체크포인트 저장');
+  await treeNode('체크포인트 1 · #8');await click('기존 이야기 연결');view=productScene(2);await click('다시 확인');await click('열린 대화를 목적지로 확인');await click('이 관계로 연결 확인');
+  view.frames.unshift({frameId:0,documentId:'verified-top',screen:'main',visible:true});await click('다시 확인');
+  await treeNode('체크포인트 1 · #8');expect(panel.savedTravel).not.toHaveBeenCalled();
+  vi.mocked(panel.savedTravel).mockResolvedValueOnce({stage:'preview',count:1}).mockResolvedValueOnce({stage:'found',count:1}).mockResolvedValueOnce({stage:'moved',count:1}).mockResolvedValue(null);
+  await click('이 장면으로 이동');await act(async()=>{await vi.advanceTimersByTimeAsync(1);});expect(host.textContent).not.toContain('현재 대화 보존 확인 · 열린 목록에서 찾기');const req=vi.mocked(panel.savedTravel).mock.calls[0][1],before=JSON.stringify(data[KEY]);
+  expect(req).toMatchObject({checkpoint:parseBook(data[KEY]).plots[0].scenes[0].id,expectedDoc:'verified-top'});
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1200);});expect(host.textContent).toContain('제타에서 대화 이어하기를 직접');
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1200);});expect(host.textContent).toContain('체크포인트 이동 완료');
+  expect(vi.mocked(panel.savedTravel).mock.calls.map(c=>c[0])).toEqual(['saved-start','saved-step','saved-step']);
+  expect(vi.mocked(panel.savedTravel).mock.calls.every(c=>c[1].run===req.run)).toBe(true);expect(JSON.stringify(data[KEY])).toBe(before);
+});
+
+it('방 노드의 이동은 단일 saved-start로 시작하고 중단된 화면의 비식별 진단을 계속 표시한다',async()=>{
+  let b=apply(parseBook(undefined),{kind:'root',name:'시험',title:'A',marks:evidence(productScene(1).capture)});const p=b.plots[0];
+  b=apply(b,{kind:'branch',plot:p.id,parent:p.nodes[0].id,title:'B',choice:'',marks:evidence(productScene(2).capture)});
+  productStorage(b);view=productScene(2);view.frames.unshift({frameId:0,visible:true,screen:'main',documentId:'top-proof'});await productMount();await treeNode('A');
+  vi.mocked(panel.savedTravel).mockResolvedValueOnce({stage:'manual-menu',count:0,diagnostic:{dialogs:1,actions:3,menus:0,list:false,clicks:[],notice:'clear'}}).mockResolvedValueOnce({stage:'stopped',count:0,reason:'검증 중단'}).mockResolvedValue(null);
+  await click('이 대화로 이동');await act(async()=>{await vi.advanceTimersByTimeAsync(1);});expect(vi.mocked(panel.savedTravel).mock.calls[0]).toMatchObject(['saved-start',{node:p.nodes[0].id,checkpoint:undefined}]);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1250);});expect(host.textContent).toContain('검증 중단');expect(host.textContent).toContain('비식별 화면 진단');expect(host.textContent).toContain('추가 알림 1');
+  expect(panel.jumpScene).not.toHaveBeenCalled();
+});
+it('☰ 판정 사유는 후속 목록 진단이 도착한 뒤 중단되어도 닫기 전까지 남는다',async()=>{
+  let b=apply(parseBook(undefined),{kind:'root',name:'시험',title:'A',marks:evidence(productScene(1).capture)});const plot=b.plots[0];
+  b=apply(b,{kind:'branch',plot:plot.id,parent:plot.nodes[0].id,title:'B',choice:'',marks:evidence(productScene(2).capture)});
+  productStorage(b);view=productScene(2);view.frames.unshift({frameId:0,visible:true,screen:'main',documentId:'top-proof'});
+  await productMount();await treeNode('A');const clear={dialogs:0 as const,actions:0 as const,menus:0 as const,list:true,clicks:[],notice:'clear' as const};
+  vi.mocked(panel.savedTravel).mockResolvedValueOnce({stage:'opening',count:0,diagnostic:{...clear,list:false,dialogs:1,structure:{
+    items:[null,null,null,null,null],wholeCategories:[0,1,0,1,1],categories:[1,1,1,1,1],leafNames:[1,1,1,1,1],surface:'dialog',total:8,distinctParents:5,reason:'verified-leaf-menu',verified:true}}})
+    .mockResolvedValueOnce({stage:'stopped',count:1,reason:'목록 변경',diagnostic:clear}).mockResolvedValue(null);
+  await click('이 대화로 이동');await act(async()=>{await vi.advanceTimersByTimeAsync(1);});await act(async()=>{await vi.advanceTimersByTimeAsync(1250);});
+  expect(host.textContent).toContain('목록 변경');expect(host.textContent).toContain('최근 메뉴 판정: verified-leaf-menu');
 });

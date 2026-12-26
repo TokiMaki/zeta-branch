@@ -1,0 +1,42 @@
+import {useEffect,useRef,useState} from 'react';
+import {savedTravel,type SavedRequest} from '../../application/panel';
+import type {Status} from '../../product/savedJourney';
+
+const labels={opening:'메뉴 여는 중', 'manual-menu':'제타의 이어하기 목록을 직접 열어 주세요', 'manual-return':'저장 목록으로 직접 돌아가 주세요',
+  'save-check':'제타 확인창 · 사용자 선택 대기',transition:'대화 전환 중',finding:'저장 대화 찾는 중',preview:'미리보기 확인 중',found:'일치하는 대화를 찾았습니다. 제타에서 대화 이어하기를 직접 눌러 주세요.',
+  waiting:'대화 전환 확인 중',arrived:'목적지 대화 도착 확인',moved:'체크포인트 이동 완료',offscreen:'목적지는 확인했지만 목표 행이 가상 목록에 없어요. 직접 스크롤해 주세요.',
+  changed:'목표 메시지나 활성 답변이 바뀌어 스크롤하지 않았어요.',stopped:'대상 미확인 · 수동 찾기를 이용할 수 있어요.'};
+const done=(s:Status)=>['moved','arrived','stopped','offscreen','changed'].includes(s.stage);
+export function CheckpointSearch({request,close,manual}:{request:SavedRequest;close:()=>void;manual:()=>void}){
+  const [status,show]=useState<Status|null>(null),alive=useRef(true),started=useRef(false),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  const [lastMenu,keepMenu]=useState<Status['diagnostic']>();
+  function cancel(){alive.current=false;clearTimeout(timer.current);if(started.current)void savedTravel('saved-cancel',request).catch(()=>{});}
+  useEffect(()=>{alive.current=true;const boot=setTimeout(()=>void tick(true),0);const leave=()=>{if(!started.current)return;cancel();show(old=>({stage:'stopped',count:old?.count??0,diagnostic:old?.diagnostic,reason:'패널이 숨겨져 탐색을 취소했어요.'}));};
+    const visibility=()=>{if(document.hidden)leave();};window.addEventListener('pagehide',leave);document.addEventListener('visibilitychange',visibility);
+    return ()=>{clearTimeout(boot);window.removeEventListener('pagehide',leave);document.removeEventListener('visibilitychange',visibility);cancel();};},[request.run]);
+  async function tick(first=false){
+    if(!alive.current||first&&started.current)return;
+    if(first){started.current=true;keepMenu(undefined);show({stage:'finding',count:0});}
+    let deadline:ReturnType<typeof setTimeout>|undefined;
+    try{
+      const out=await Promise.race([savedTravel(first?'saved-start':'saved-step',request),new Promise<never>((_,reject)=>{deadline=setTimeout(()=>reject(Error()),9000);})]);
+      if(!alive.current)return;
+      if(!out)throw Error();
+      if(out.diagnostic?.structure&&['dialog','menu','multiple','alert'].includes(out.diagnostic.structure.surface))keepMenu(out.diagnostic);
+      show(old=>({...out,diagnostic:out.diagnostic??old?.diagnostic}));if(!done(out))timer.current=setTimeout(()=>void tick(),1200);
+    }catch{if(alive.current){cancel();show(old=>({stage:'stopped',count:old?.count??0,diagnostic:old?.diagnostic,reason:'탭 연결이 끊겼거나 응답 제한 시간을 넘겼어요.'}));}}
+    finally{clearTimeout(deadline);}
+  }
+  return <section className="surface" aria-label="체크포인트 저장 대화 찾기"><h2>{status?labels[status.stage]:'메뉴 여는 중'}</h2>
+    {status&&<p role="status">{status.reason??(status.stage==='found'?'이어하기 후 목적지 대화를 재확인해요. 체크포인트가 있는 경우에만 해당 장면으로 이동해요.':'')} {status.count}개 항목 확인</p>}
+    {status?.stage==='manual-menu'&&<p>{status.diagnostic?.dialogs||status.diagnostic?.menus?'메뉴가 열려 있어요. 자동 선택되지 않으면 제타 메뉴의 이어하기를 직접 눌러 주세요.':'우측 상단 ☰를 열어 주세요. 확인된 메뉴에서는 이어하기만 한 번 선택해요.'}</p>}
+    {status?.stage==='manual-return'&&<p>미리보기가 목적지와 달라요. 원래 목록을 확인할 수 있을 때만 계속해요.</p>}
+    {status?.diagnostic&&<details><summary>비식별 화면 진단</summary><p>열린 메뉴 {status.diagnostic.menus} · 추가 알림 {status.diagnostic.dialogs} · 알림의 버튼 {status.diagnostic.actions} · 저장 목록 {status.diagnostic.list?'있음':'없음'}. 최대값은 그 이상을 포함해요.</p><pre>{JSON.stringify({top:{structure:status.diagnostic.structure,clicks:status.diagnostic.clicks},frame:status.diagnostic.child??null},null,2)}</pre><p>누르기 전·후의 구조만 표시해요. 항목 개수 순서: 새로하기, 이어하기, 대화 프로필, 책갈피 목록, 대화 삭제. reason은 판정 코드, wholeCategories는 전체 이름 일치, categories는 말단까지 고려한 컨트롤 수, leafNames는 말단 표식 수예요. 대화 내용이나 식별자는 수집하지 않아요.</p></details>}
+    {lastMenu?.structure&&<details><summary>최근 메뉴 판정: {lastMenu.structure.reason}</summary><pre>{JSON.stringify(lastMenu.structure,null,2)}</pre><p>이 이동 요청에서 최근 본 메뉴나 알림의 판정이에요. 패널을 닫기 전까지 남아 있어요.</p></details>}
+    {status?.stage==='found'&&<details><summary>왜 직접 이어가야 하나요?</summary>
+      <p>현재 대화의 보존 완료 신호와 실제 이어하기 버튼의 구조를 아직 검증하지 못했어요. 버튼 이름만으로 보존 여부나 실행 대상을 판단하지 않아요.</p>
+      {status.shape&&<p>표시 이름 일치: {status.shape.labels===2?'2개 이상':status.shape.labels+'개'} · 기본 버튼: {status.shape.nativeButton?'예':'아니요'} · 목록 내부: {status.shape.insideList?'예':'아니요'} · 목록 대화상자 내부: {status.shape.insideDialog?'예':'아니요'} · 비활성: {status.shape.disabled?'예':'아니요'} · 폼: {status.shape.form?'예':'아니요'} · 추가 알림: {status.shape.unexpectedNotice?'있음':'미감지'}</p>}</details>}
+    {(!status||status.stage==='stopped'||status.stage==='manual-menu'||status.stage==='manual-return'||status.stage==='save-check')&&<button onClick={()=>{cancel();manual();}}>수동 찾기</button>}
+    <button onClick={()=>{cancel();close();}}>{status&&done(status)?'닫기':'찾기 취소'}</button>
+  </section>;
+}

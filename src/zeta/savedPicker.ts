@@ -1,0 +1,76 @@
+// 저장 목록에서 실제 관찰한 본문/메뉴 쌍만 허용한다. 화면 순서는 방문 순서일 뿐 방 식별자가 아니다.
+export const MAX_PICKS=24, MIN_GAP=1500, SCAN_MS=120000, MAX_SCROLLS=24;
+function visible(el:Element):boolean{
+  for(let n:Element|null=el;n;n=n.parentElement){
+    const s=n.ownerDocument.defaultView?.getComputedStyle(n);
+    if(n.matches('[inert],[hidden],[aria-hidden="true"]')||s?.display==='none'||s?.visibility==='hidden'||s?.visibility==='collapse'||s?.opacity==='0')return false;
+  }return true;
+}
+function blocked(d:Document,list:Element){
+  const host=list.closest('dialog,[role="dialog"],[aria-modal="true"]');
+  return [...d.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"],[role="alert"],[aria-modal="true"],[role="menu"],[aria-haspopup][aria-expanded="true"]')].some(e=>visible(e)&&e!==host)||
+    !!list.closest('[aria-busy="true"]')||!!list.querySelector('button[aria-expanded="true"]');
+}
+function snapshot(d:Document){
+  if(d.hidden||d.readyState==='loading')return null;
+  const lists=[...d.querySelectorAll('[data-testid="saved-room-list-scroll"]')].filter(visible);
+  if(lists.length!==1||blocked(d,lists[0]))return null;
+  const list=lists[0],rows:{button:HTMLButtonElement;menu:Element}[]=[];
+  if(list.children.length>128)return null;
+  for(const row of list.children){
+    if(!visible(row))continue;
+    const buttons=[...row.querySelectorAll('button')].filter(visible);if(!buttons.length)continue;
+    const body=buttons.filter(e=>e.parentElement===row&&!e.hasAttribute('aria-expanded')),menus=buttons.filter(e=>e.parentElement===row&&e.getAttribute('aria-expanded')==='false');
+    if(buttons.length!==2||body.length!==1||menus.length!==1)return null;
+    const b=body[0],sp=[...b.children],detail=sp[1],sep=detail?.firstElementChild;
+    if(sp.length!==2||sp.some(e=>e.localName!=='span'||!visible(e))||!sp[0].textContent?.trim()||!sep||sep.localName!=='span'||
+      !sep.nextSibling||![...detail.childNodes].slice([...detail.childNodes].indexOf(sep)+1).some(n=>n.textContent?.trim())||
+      b.matches(':disabled,[aria-disabled="true"],[aria-haspopup],[aria-label],[formaction],[role]:not([role="button"])')||b.form||
+      b.querySelector('button,a,input,select,textarea,[role="button"],[contenteditable]'))return null;
+    rows.push({button:b,menu:menus[0]});
+  }
+  return rows.length?{list,rows}:null;
+}
+export class SavedPicker{
+  private batch:ReturnType<typeof snapshot>=null;
+  private mutations:MutationObserver|null=null;
+  private expanded=false;private scrolls=0;private shifted=0;private seen=new WeakSet<Element>();
+  private token='';private started=0;private picked=0;private last=-Infinity;private expiry:ReturnType<typeof setTimeout>|undefined;
+  constructor(private d:Document,private now=Date.now){}
+  cancel(){this.mutations?.disconnect();this.mutations=null;clearTimeout(this.expiry);this.batch=null;this.token='';}
+  begin(token:string,expanded=false){this.cancel();this.expanded=expanded;const batch=snapshot(this.d);if(!batch)return false;
+    this.batch=batch;this.token=token;this.scrolls=0;this.shifted=0;this.seen=new WeakSet();
+    // 표시 문구를 복사해 유지하지 않는다. 본문 재사용·변경은 보수적으로 탐색을 끝낸다.
+    this.mutations=new MutationObserver(()=>this.cancel());this.mutations.observe(batch.list,{childList:true,characterData:true,subtree:true});this.started=this.now();this.picked=0;this.last=-Infinity;this.expiry=setTimeout(()=>this.cancel(),this.expanded?SCAN_MS:60000);return true;}
+  owned(token:string){if(this.mutations?.takeRecords().length){this.cancel();return false;}return !!this.batch&&this.token===token&&this.now()-this.started<(this.expanded?SCAN_MS:60000);}
+  valid(token:string){
+    const old=this.batch;if(this.mutations?.takeRecords().length){this.cancel();return false;}
+    if(!old||token!==this.token||this.now()-this.started>=(this.expanded?SCAN_MS:60000))return false;
+    const cur=snapshot(this.d);return !!cur&&cur.list===old.list&&cur.rows.length===old.rows.length&&
+      old.rows.every((r,i)=>r.button===cur.rows[i].button&&r.menu===cur.rows[i].menu);
+  }
+  next(token:string,ordinal:number):'picked'|'end'|'unsafe'|'scrolling'{
+    if(!this.valid(token)||ordinal!==this.picked||this.picked>=(this.expanded?MAX_PICKS:6)||this.now()-this.last<MIN_GAP)return 'unsafe';
+    const row=this.batch!.rows[ordinal];if(!row)return 'end';
+    const b=row.button;if(this.seen.has(b))return 'unsafe';
+    const box=b.getBoundingClientRect(),w=this.d.defaultView;
+    if(!w||!b.isConnected||!visible(b)||!this.d.elementFromPoint)return 'unsafe';
+    const list=this.batch!.list,frame=list.getBoundingClientRect();
+    const bounded=list.clientHeight>0&&list.scrollHeight>list.clientHeight;
+    const l=Math.max(0,box.left,bounded?frame.left:0),r=Math.min(w.innerWidth,box.right,bounded?frame.right:w.innerWidth);
+    const t=Math.max(0,box.top,bounded?frame.top:0),d=Math.min(w.innerHeight,box.bottom,bounded?frame.bottom:w.innerHeight);
+    if(bounded&&d-t<2&&r-l>=2){
+      // 관찰된 바로 그 목록 안에서만 한 화면 이하씩 이동. 페이지나 부모는 스크롤하지 않는다.
+      if(!this.expanded||this.scrolls>=MAX_SCROLLS||this.shifted>=4||frame.height<4||w.getComputedStyle(list).overflowY.match(/^(auto|scroll|overlay)$/)===null)return 'unsafe';
+      const delta=box.top>=frame.bottom?1:box.bottom<=frame.top?-1:0,before=list.scrollTop;
+      const next=Math.max(0,Math.min(list.scrollHeight-list.clientHeight,before+delta*Math.max(1,Math.floor(list.clientHeight*.8))));
+      if(!delta||next===before)return 'unsafe';
+      list.scrollTop=next;if(list.scrollTop===before)return 'unsafe';
+      this.shifted++;this.scrolls++;this.last=this.now();return 'scrolling';
+    }
+    if(r-l<2||d-t<2)return 'unsafe';
+    const actual=this.d.elementFromPoint((l+r)/2,(t+d)/2);
+    if(!actual||!b.contains(actual))return 'unsafe';
+    this.seen.add(b);this.shifted=0;this.picked++;this.last=this.now();b.click();return 'picked';
+  }
+}

@@ -7,7 +7,7 @@ import {eventNames, type Dashboard} from './observation';
 import {sanitized,snapshots} from '../storage/snapshots';
 export type { Dashboard } from './observation';
 
-type PanelRequest={kind:'query';force?:boolean;expectedTabId?:number}|{kind:'reset'|'branch-reset'|'review-clear';expectedTabId:number}|{kind:'toggle';enabled:boolean;expectedTabId:number};
+type PanelRequest={kind:'saved-start'|'saved-step'|'saved-cancel';expectedTabId:number;expectedDoc:string;checkpoint?:string;node?:string;run:string;preserved?:boolean;automatic?:boolean}|{kind:'scene-jump';checkpoint:string;expectedTabId:number;expectedDoc:string}|{kind:'query';force?:boolean;expectedTabId?:number}|{kind:'reset'|'branch-reset'|'review-clear';expectedTabId:number}|{kind:'toggle';enabled:boolean;expectedTabId:number};
 async function request<T>(msg:PanelRequest):Promise<T> {
   const windowId=(await chrome.windows.getCurrent()).id;
   const reply=await chrome.runtime.sendMessage({protocol:'zeta-branch-panel-1',windowId,...msg});
@@ -26,6 +26,10 @@ export async function panelGate(expected:number|null):Promise<'ready'|'away'|'ta
   }catch{return 'unverified';}
 }
 export const queryDashboard=(force=false,expectedTabId?:number)=>request<Dashboard>({kind:'query',force,expectedTabId});
+export type SavedRequest={expectedTabId:number;expectedDoc:string;checkpoint?:string;node?:string;run:string};
+export const savedTravel=(kind:'saved-start'|'saved-step'|'saved-cancel',r:SavedRequest)=>
+  request<import('../product/savedJourney').Status|null>({kind,...r,...(kind==='saved-start'?{automatic:true}:{})});
+export const jumpScene=(checkpoint:string,expectedTabId:number,expectedDoc:string)=>request<import('../zeta/capture').Jump>({kind:'scene-jump',checkpoint,expectedTabId,expectedDoc});
 export const setObservation=(enabled:boolean,expectedTabId:number)=>request<void>({kind:'toggle',enabled,expectedTabId});
 export const resetBranch=(expectedTabId:number)=>request<void>({kind:'branch-reset',expectedTabId});
 export const clearReview=(expectedTabId:number)=>request<void>({kind:'review-clear',expectedTabId});

@@ -1,5 +1,8 @@
+import {inspectContinue,ContinueOnce} from '../../zeta/continueGate';
+import {NavGate,SurfaceProbe,verifiedNavigation} from '../../zeta/nativeNavigation';
+import {SavedPicker} from '../../zeta/savedPicker';
 import {CaptureReader} from '../../zeta/captureReader';
-import {captureFrame,isRelevantMutation,activatedSlide} from '../../zeta/capture';
+import {captureFrame,scrollVerified,isRelevantMutation,activatedSlide} from '../../zeta/capture';
 import {Observation,appendEvent} from '../../application/observation';
 import type {FrameCapture} from '../../domain/message/model';
 import {BRANCH_LEASE} from '../../domain/branch/diagnostics';
@@ -75,10 +78,63 @@ if(topHere) window.addEventListener('message',e=>{
   const frame=Array.from(document.querySelectorAll('iframe')).find(f=>f.contentWindow===e.source);
   if(frame && !arm.bindings.has(e.data.zetaFrameProbe)) arm.bindings.set(e.data.zetaFrameProbe,frame);
 });
+// 입력 종류나 내용은 보관하지 않는다. 비활성일 때는 마지막 직접 입력 시각만 메모리에 남는다.
+const picker=new SavedPicker(document);let finalGate=new ContinueOnce();
+// 실서비스 컨트롤은 실측 전까지 공급하지 않는다. 진단은 실행 능력을 만들지 않는다.
+const native=()=>topHere?verifiedNavigation(document):null,probe=new SurfaceProbe(document);
+let nav=new NavGate(),navRun='',finalRun='';
+document.addEventListener('click',e=>probe.capture(e),{capture:true,passive:true});
+let guard='',until=0,lastInput=0;
+let arrival=false;
+function clearGuard(keepPicker=false){if(!keepPicker)picker.cancel();guard='';until=0;arrival=false;}
+function interrupted(){lastInput=Date.now();if(guard&&lastInput<until){const run=guard;clearGuard();
+  void chrome.runtime.sendMessage({protocol:'zeta-saved-interrupt-1',run}).catch(()=>{});}}
+for(const name of ['pointerdown','keydown','wheel','touchstart','click','contextmenu','submit','input'])
+  document.addEventListener(name,e=>{if(e.isTrusted&&!(arrival&&probe.expectedManual(e)))interrupted();},{capture:true,passive:true});
+window.addEventListener('pagehide',()=>{if(topHere){interrupted();clearGuard();}});
+window.addEventListener('hashchange',()=>{if(topHere){interrupted();clearGuard();}});
+window.addEventListener('popstate',()=>{if(topHere){interrupted();clearGuard();}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&topHere){interrupted();clearGuard();}});
 chrome.runtime.onMessage.addListener((m,sender,respond)=>{
   if(sender.id!==chrome.runtime.id || m?.protocol!==protocol || (!topHere && !directChild)) return false;
   async function run() {
     switch(m.kind) {
+      case 'saved-guard':{
+        if(document.hidden||typeof m.run!=='string'||!Number.isSafeInteger(m.since)||!Number.isSafeInteger(m.until)||m.until<=Date.now()||
+          m.until>Date.now()+125000||lastInput>=m.since)return false;
+        guard=m.run;until=m.until;return true;
+      }
+      case 'saved-clear':if(guard===m.run)clearGuard();probe.clear(m.run);if(navRun===m.run)navRun='';return true;
+      case 'saved-release':if(guard===m.run)clearGuard(m.keepPicker===true);return true;
+      case 'saved-arrival':if(guard!==m.run||!Number.isSafeInteger(m.until)||m.until<=Date.now()||m.until>Date.now()+65000)return false;picker.cancel();until=m.until;arrival=true;return true;
+      case 'saved-owned':return topHere&&guard===m.run&&Date.now()<until&&picker.owned(m.run);
+      case 'saved-surface':{
+        if(document.hidden||typeof m.run!=='string'||!Number.isSafeInteger(m.until)||m.until<=Date.now()||m.until>Date.now()+125000)return null;
+        if(navRun!==m.run){navRun=m.run;nav=new NavGate();}
+        probe.watch(m.run,m.until);return probe.read(native());
+      }
+      case 'saved-open':{
+        const live=()=>topHere&&!document.hidden&&navRun===m.run&&guard===m.run&&Date.now()<until;
+        if(!live()||!(m.back===null||Number.isInteger(m.back)&&m.back>=1&&m.back<=24))return 'manual';
+        return nav.attempt(native(),m.back,live);
+      }
+      case 'saved-landing':{
+        if(!topHere||document.hidden||guard!==m.run||Date.now()>=until||!arm||Date.now()>=arm.until)return false;
+        const candidates=[...arm.bindings.values()].filter(hit);
+        const shown=(e:Element)=>{for(let n:Element|null=e;n;n=n.parentElement){const css=getComputedStyle(n);
+          if(n.matches('[hidden],[aria-hidden="true"],[inert]')||css.display==='none'||css.visibility==='hidden')return false;}return true;};
+        return candidates.length===1&&![...document.querySelectorAll('[data-testid="saved-room-list-scroll"],dialog[open],[role="dialog"],[role="alertdialog"],[role="alert"],[aria-modal="true"],[role="menu"]')].some(shown);
+      }
+      case 'saved-final':{
+        if(!topHere||guard!==m.run||Date.now()>=until||!picker.valid(m.run))return null;
+        const shape=inspectContinue(document);
+        // 현재 실제 서비스에서는 대화 보존 신호와 최종 버튼 어댑터 모두 미검증이다.
+        const decision=finalGate.try(native()?.finalProof?.()??null,()=>m.matched===true&&!shape.unexpectedNotice&&!native()?.savePrompt(),()=>guard===m.run&&Date.now()<until&&!document.hidden);
+        return {decision,shape};
+      }
+      case 'saved-begin':if(finalRun!==m.run){finalRun=m.run;finalGate=new ContinueOnce();}return topHere&&guard===m.run&&Date.now()<until&&picker.begin(m.run,m.expanded===true);
+      case 'saved-valid':return topHere&&guard===m.run&&Date.now()<until&&picker.valid(m.run);
+      case 'saved-next':return topHere&&guard===m.run&&Date.now()<until?picker.next(m.run,m.ordinal):'unsafe';
       case 'hello': return {top:topHere};
       case 'arm':
         if(!topHere || !Array.isArray(m.tokens)) return null;
@@ -115,6 +171,10 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         if(typeof m.token!=='string' || !/^[a-z0-9-]{1,64}$/i.test(m.token) || document.hidden ||
           m.scope!==(topHere?'top':'chat') || (directChild && !observer))return null;
         branchSignals.arm(m.token,BRANCH_LEASE);return true;
+      case 'scene-jump': {
+        const epoch=session;
+        return scrollVerified(document,location,m.marks,m.proof,()=>directChild&&!document.hidden&&session===epoch&&(!m.run||(guard===m.run&&Date.now()<until)));
+      }
       case 'branch-verify-row': {
         // 클릭 직후 화면이 이미 전환됐거나 행이 사라졌다면 간접 근거를 버린다. 수집 자료 자체는 회신하지 않는다.
         const basis=m.basis;

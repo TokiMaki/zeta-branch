@@ -1,3 +1,4 @@
+import {Product} from '../product/Product';
 import {parseReview,REVIEW_TTL} from '../../domain/branch/review';
 import {needsRecheck,RECOVERY_CHECKS} from '../../application/observation';
 import {safeDiagnostic} from '../../domain/message/idDiagnostics';
@@ -112,7 +113,8 @@ function BranchDetails({value:v,reset,busy}:{value:BranchView;reset:()=>void;bus
     <p className="subtle">최대 24개 입력, 시도 30초. 안전 JSON에는 입력 문구·실제 문서/탭 식별자·분기 지문 값을 넣지 않습니다.</p></Card>;
 }
 
-export function App() {
+export function App({product=false}:{product?:boolean}={}) {
+  const [developer,setDeveloper]=useState(false);
   const [tab,choose]=useState<Tab>('관찰'), [view,setView]=useState<Dashboard|null>(null), [items,setItems]=useState<Snapshot[]>([]);
   const [fault,setFault]=useState(''), [storeFault,setStoreFault]=useState(''), [note,setNote]=useState(''), [name,setName]=useState('');
   const [busy,setBusy]=useState(false),[reading,setReading]=useState(false),[pending,confirm]=useState<{id:string|null}|null>(null);
@@ -243,7 +245,8 @@ export function App() {
     <select value={id} onChange={e=>{setId(e.target.value);showResult(null);}}><option value="">스냅샷 선택</option>
       {items.map(s=><option value={s.id} key={s.id}>{s.name} · {stamp(s.createdAt)}</option>)}</select></label>;
   const details=result&&items.some(s=>s.id===result.a)&&items.some(s=>s.id===result.b)?result.v:null;
-  return <main><header><small>ZETA BRANCH / LOCAL</small><h1>분기 관찰 도구</h1></header>
+  if(product&&!developer)return <Product view={view} busy={busy||reading} refresh={()=>refresh(true)} toggle={()=>tabAction('toggle')} diagnostics={()=>setDeveloper(true)} warning={fault||note}/>;
+  return <main>{product&&<button onClick={()=>setDeveloper(false)}>이야기 트리로 돌아가기</button>}<header><small>ZETA BRANCH / LOCAL</small><h1>분기 관찰 도구</h1></header>
     <nav role="tablist" aria-label="진단 화면">{tabs.map((t,i)=><button key={t} role="tab" id={'tab-'+i} aria-controls="content" aria-selected={tab===t} tabIndex={t===tab?0:-1}
       onClick={()=>{choose(t);confirm(null);setNote('');}} onKeyDown={e=>{const j=e.key==='ArrowRight'?(i+1)%4:e.key==='ArrowLeft'?(i+3)%4:e.key==='Home'?0:e.key==='End'?3:-1;
         if(j>=0){e.preventDefault();choose(tabs[j]);confirm(null);document.getElementById('tab-'+j)?.focus();}}}>{t}</button>)}</nav>

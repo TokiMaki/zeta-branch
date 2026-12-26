@@ -1,3 +1,9 @@
+import type {SafeSurface} from '../../zeta/nativeNavigation';
+import {advance,docOf,rootOf,SCAN_TIME,type Run,type Status} from '../../product/savedJourney';
+import {atRow,sameRow,locate,type Proof} from '../../product/scenes';
+import {readBook} from '../../product/repository';
+import {evidence,compareMarks} from '../../product/identity';
+import type {Binding} from '../../product/model';
 import {appendEvent,emptyCounts,selectFrame,transition,type Dashboard,type FrameInfo,type RuntimeEvent,type Counts,type ObservationReason} from '../../application/observation';
 import type {FrameCapture,Screen} from '../../domain/message/model';
 import {BranchObservation,BRANCH_LEASE,branchSample,emptyBranch,parseBranchSignal,type BranchSample,type BranchScope,type BranchSignal} from '../../domain/branch/diagnostics';
@@ -29,7 +35,7 @@ async function stopDoc(id:number,doc:string|null,owner?:string) {if(doc) await s
 async function activeId(windowId:number) {return (await chrome.tabs.query({active:true,windowId}))[0]?.id??null;}
 type Grant={token:string;documentId:string;frameId:number;scope:BranchScope;captureSession:string;probe:string|null;seq:number};
 type BranchTab={tracker:BranchObservation;grants:Map<string,Grant>;windowId:number;root:string;screen:Screen;source:BranchSample|null;
-  reviewed?:number;renewed:number;lastSignalAt:number;timer:ReturnType<typeof setTimeout>|null};
+  selection?:{context:string|null;doc:string;session:string;proof:Proof|null;index:number;at:number};product?:{binding:Binding;root:string;doc:string;alias:number};reviewed?:number;renewed:number;lastSignalAt:number;timer:ReturnType<typeof setTimeout>|null};
 const branches=new Map<number,BranchTab>();
 function revokeGrant(id:number,g:Grant){void send(id,{documentId:g.documentId},'branch-disarm',{token:g.token});}
 function clearBranch(id:number){
@@ -108,6 +114,10 @@ async function acceptSignal(sig:BranchSignal,sender:chrome.runtime.MessageSender
     if(!currentDoc(again,grant.documentId,expected,grant.scope==='top'?-1:0) || !currentDoc(rootAgain,root,TOP,-1) ||
       await activeId(b.windowId)!==id || !await focused(b.windowId) || !valid())return false;
     grant.seq=sig.seq;b.lastSignalAt=sig.at;
+    if(sig.kind==='contextmenu'&&sig.scope==='chat'){
+      const row=sig.row&&atRow(b.source?.capture,sig.row.index);
+      b.selection=b.source&&sig.row?{context:b.source.capture.contextHash,doc:grant.documentId,session:grant.captureSession,index:sig.row.index,proof:row&&sig.row.idHash===row.idHash?row:null,at:sig.at}:undefined;
+    }
     b.tracker.record(sig,b.screen,b.source,Date.now(),liveBasisVerified);return true;
   });
 }
@@ -257,13 +267,138 @@ async function query(id:number,windowId:number,manual=false):Promise<Dashboard>{
   const b=branches.get(id),attempt=v.branch?.attempt;
   if(stillRequested && usable && contexts.get(id)===ctx && b && v.branch && attempt?.comparison?.candidate && b.reviewed!==attempt.alias){
     const value=toReview(v.branch);
-    if(value){await chrome.storage.session.set({[reviewKey(id)]:value});b.reviewed=attempt.alias;recent=value;armReviewExpiry(id,value);}
+    if(value){await chrome.storage.session.set({[reviewKey(id)]:value});b.reviewed=attempt.alias;recent=value;
+      const source=evidence(b.tracker.confirmedOrigin()),dest=evidence(v.capture);
+      const doc=v.frames.find(f=>f.frameId===v.selectedFrameId)?.documentId;
+      b.product=doc && source.length>=3 && dest.length>=3 ? {root:b.root,doc,alias:attempt.alias,binding:{id:value.id,sourceAt:attempt.at,source,dest,anchor:value.anchor,shape:value.shape==='diverged'?'unknown':value.shape,basis:value.evidence}}:undefined;armReviewExpiry(id,value);}
   }
   if(contexts.get(id)!==ctx)return staleDashboard();
-  return {...v,observationIntent:stillRequested,observationStatus:!stillRequested?'stopped':v.observing?'active':'unavailable',
+  const bound=b?.product;
+  const productBinding=stillRequested && v.observing && v.screen==='chat' && bound && b?.root===bound.root &&
+    bound.doc===v.frames.find(f=>f.frameId===v.selectedFrameId)?.documentId && bound.alias===attempt?.alias &&
+    attempt.comparison?.candidate && recent?.id===bound.binding.id && compareMarks(bound.binding.dest,evidence(v.capture))==='same'?bound.binding:undefined;
+  if(b?.product && !productBinding)b.product=undefined;
+  const sel=b?.selection;
+  const activeSel=!!sel&&stillRequested&&v.observing&&v.screen==='chat'&&sel.doc===b?.source?.scope.documentId&&sel.session===b.source.scope.session&&sel.context===v.capture?.contextHash;
+  if(b&&!activeSel)b.selection=undefined;
+  return {...v,sceneSelection:activeSel&&sel?.proof?{proof:sel.proof,at:sel.at}:undefined,sceneRejectedIndex:activeSel&&sel&&!sel.proof?sel.index:undefined,productBinding,observationIntent:stillRequested,observationStatus:!stillRequested?'stopped':v.observing?'active':'unavailable',
     observationReason:stillRequested && !usable?'frame-unavailable':undefined,newSession:fresh && v.observing,recentCandidate:recent};
 }
-async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTabId?:number;force?:boolean}) {
+// 각 패널 요청은 한 단계만 진행한다. 작업자 재시작·패널 닫힘 이후에는 자동 반복하지 않는다.
+const runs=new Map<number,Run>();
+const deadlines=new Map<number,ReturnType<typeof setTimeout>>();
+function expireSaved(id:number,r:Run){const old=deadlines.get(id);if(old!==undefined)clearTimeout(old);deadlines.set(id,setTimeout(()=>{if(runs.get(id)===r)revoke(id,r.token);},Math.max(1,r.until-Date.now())));}
+const cleared=new Set<string>();
+function clearSaved(id:number,token?:string){
+  const r=runs.get(id);if(!r||token&&r.token!==token)return;
+  runs.delete(id);const timer=deadlines.get(id);if(timer!==undefined)clearTimeout(timer);deadlines.delete(id);void send(id,{documentId:r.root},'saved-clear',{run:r.token});
+  void chrome.webNavigation.getAllFrames({tabId:id}).then(ds=>Promise.all((ds??[]).filter(f=>f.parentFrameId===0&&origin(f.url)===CHILD).map(f=>send(id,{documentId:f.documentId},'saved-clear',{run:r.token})))).catch(()=>{});
+}
+function revoke(id:number,token:string){
+  cleared.add(token);if(cleared.size>64)cleared.delete(cleared.values().next().value!);clearSaved(id,token);
+}
+type SavedMsg={kind:string;windowId:number;expectedTabId?:number;expectedDoc?:string;checkpoint?:string;node?:string;run?:string;preserved?:boolean;automatic?:boolean};
+async function savedStep(id:number,m:SavedMsg):Promise<Status>{
+  const token=m.run;
+  const fail=(reason:string):Status=>({stage:'stopped',count:0,reason});
+  if(!token||!/^[a-f0-9-]{36}$/i.test(token)||cleared.has(token)||await gateReason(m.windowId,id))return fail('요청이나 활성 탭을 확인할 수 없어요.');
+  const checkStarted=Date.now(),book=await readBook();const v=await query(id,m.windowId,true);
+  const root=rootOf(v);if(!root||cleared.has(token))return fail('상위 문서를 확인할 수 없어요.');
+  if(m.kind==='saved-start'){
+    if(runs.has(id)||root!==m.expectedDoc||!(m.automatic===true?['chat','saved-rooms','preview'].includes(v.screen):
+      m.preserved===true&&v.frames.some(f=>f.frameId===0&&f.screen==='saved-rooms')&&['saved-rooms','preview'].includes(v.screen)))return fail('활성 대화와 이동 요청을 확인할 수 없어요.');
+    const sc=book.plots.flatMap(p=>p.scenes).find(x=>x.id===m.checkpoint);
+    const node=book.plots.flatMap(p=>p.nodes).find(n=>n.id===(m.checkpoint===undefined?m.node:sc?.node));
+    if(!node||m.checkpoint!==undefined&&!sc||m.node!==undefined&&m.node!==node.id)return fail('목적지 기록을 확인할 수 없어요.');
+    const now=Date.now();
+    runs.set(id,{token,window:m.windowId,root,checkpoint:sc?.id??null,target:node.id,since:now,until:now+SCAN_TIME,
+      preflight:m.automatic===true,originDoc:v.screen==='chat'?docOf(v):undefined,phase:'pick',base:null,sample:null,found:null,pickedAt:0,count:0});expireSaved(id,runs.get(id)!);
+  }
+  const r=runs.get(id);
+  if(!r||r.token!==token||r.window!==m.windowId||r.root!==root){if(r?.token===token)clearSaved(id,token);return fail('이전 탐색은 종료됐어요.');}
+  const live=()=>runs.get(id)===r&&!cleared.has(token)&&Date.now()<r.until;
+  async function guard(since:number){
+    const docs=v.frames.filter(f=>f.visible||f.frameId===0);
+    const ok=await Promise.all(docs.map(f=>send(id,{documentId:f.documentId},'saved-guard',{run:token,since,until:r!.until})));
+    return ok.length>0&&ok.every(x=>x===true)&&live()&&!(await gateReason(m.windowId,id))&&live();
+  }
+  const top=(kind:string,extra={})=>send(id,{documentId:root},kind,{run:token,...extra});
+  try{
+    if(!live())return fail('요청 시간이 지났어요.');
+    const openList=v.frames.some(f=>f.frameId===0&&f.visible&&f.screen==='saved-rooms');
+    let diagnostic:SafeSurface|undefined;
+    if(r.preflight){
+      const surface=await send<SafeSurface>(id,{documentId:root},'saved-surface',{run:token,until:r.until});
+      if(!surface||!['clear','unclassified','save'].includes(surface.notice)||!Array.isArray(surface.clicks)||!live()){revoke(id,token);return fail('화면 진단을 확인할 수 없어요.');}
+      const child=docOf(v),sub=child?await send<SafeSurface>(id,{documentId:child},'saved-surface',{run:token,until:r.until}):null;
+      if(child&&(!sub||!['clear','unclassified','save'].includes(sub.notice)||!Array.isArray(sub.clicks))||!live()){revoke(id,token);return fail('현재 표시된 프레임의 안전 상태를 확인할 수 없어요.');}
+      diagnostic=sub?{...surface,child:sub}:surface;
+      const notices=[surface.notice,sub?.notice],notice=notices.includes('unclassified')?'unclassified':notices.includes('save')?'save':'clear';
+      const right=surface.rightMenu===true;
+      if((right&&(r.armed||openList||r.phase!=='pick'||!r.originDoc)||sub?.rightMenu)){revoke(id,token);return {...fail('이 단계에서 예상하지 않은 메뉴예요.'),diagnostic};}
+      const sourceVisible=!!r.originDoc&&v.screen==='chat'&&child===r.originDoc;
+      const sourceCovered=!!r.originDoc&&!child&&v.frames.filter(f=>f.frameId!==0).length===1&&v.frames.some(f=>f.frameId!==0&&f.documentId===r.originDoc&&!f.visible);
+      if(notice==='unclassified'&&surface.manualMenuHint===true&&surface.notice==='unclassified'&&(!sub||sub.notice==='clear')&&
+        r.manualOpen&&r.phase==='pick'&&!r.armed&&!openList&&(sourceVisible||sourceCovered)){
+        return {stage:'manual-menu',count:r.count,diagnostic,reason:'메뉴 문구는 확인했지만 누를 버튼 구조는 미검증이에요. 제타 메뉴의 이어하기를 직접 누르면 같은 요청을 계속해요.'};
+      }
+      if(r.phase==='arrive'&&notice!=='clear'){
+        if(notice==='unclassified')r.unknownDialog=true;
+        if(!r.pausedForDialog){r.pausedForDialog=true;r.until=Date.now()+60000;expireSaved(id,r);}
+        return {stage:'save-check',count:r.count,diagnostic,reason:notice==='save'?'제타 저장 확인을 직접 처리해 주세요. 확장은 어느 항목도 선택하지 않아요.':'확인창의 종류는 미검증이에요. 직접 확인해 주세요. 창이 닫혀도 이 요청은 자동으로 재개하지 않아요.'};
+      }
+      if(r.unknownDialog){revoke(id,token);return {...fail('미확인 창이 닫혀 자동 탐색을 종료했어요. 수동 찾기를 이용해 주세요.'),diagnostic};}
+      if(notice!=='clear'){revoke(id,token);return {...fail('예상 밖 확인창이 있어 중단했어요.'),diagnostic};}
+      if(!r.armed&&!openList||r.pendingReturn&&!openList){
+        const back=r.pendingReturn?r.count:null;
+        // 메뉴가 원래 iframe을 가리면 선택 프레임이 null일 수 있다. 같은 실제 문서가 여전히 유일하게 존재해야 한다.
+        const covered=right&&sourceCovered;
+        if(back===null&&(!r.originDoc||!covered&&(v.screen!=='chat'||child!==r.originDoc))||back!==null&&v.screen!=='preview'){revoke(id,token);return {...fail('출발 대화 또는 미리보기 문서가 바뀌었어요.'),diagnostic};}
+        // 아직 검증된 동작이 없으면 사용자가 필요한 메뉴만 직접 조작하도록 가드를 해제한다.
+        if(back===null?r.manualOpen&&!right:r.manualBack)return {stage:back===null?'manual-menu':'manual-return',count:r.count,diagnostic};
+        const since=Date.now();if(!await guard(since)){revoke(id,token);return fail('직접 조작 또는 화면 변화가 감지됐어요.');}
+        const step=await top('saved-open',{back});if(!live()||!['started','manual','waiting'].includes(String(step))){revoke(id,token);return fail('메뉴 응답을 확인하지 못했어요.');}
+        if(step==='manual'){if(back===null)r.manualOpen=true;else r.manualBack=true;
+          await Promise.all(v.frames.map(f=>send(id,{documentId:f.documentId},'saved-release',{run:token,keepPicker:back!==null})));}
+        return {stage:step==='manual'?(back===null?'manual-menu':'manual-return'):'opening',count:r.count,diagnostic};
+      }
+    }
+    if(!r.armed&&(m.kind==='saved-start'||r.preflight)){
+      if(r.preflight)r.since=Date.now();
+      if(!await guard(r.since)||await top('saved-begin',{expanded:r.preflight===true})!==true){revoke(id,token);return {...fail('표시된 본문과 별도 메뉴를 확인할 수 없어요.'),diagnostic};}
+      r.armed=true;
+    }
+    if(r.pendingReturn&&openList){if(r.manualBack)r.since=Date.now();r.pendingReturn=false;r.manualBack=false;}
+    const result=await advance(r,v,book,{
+      live,now:Date.now,valid:async()=>await guard(r.since)&&await top(!openList&&r.phase==='preview'?'saved-owned':'saved-valid')===true,
+      pick:async ordinal=>live()&&!(await gateReason(m.windowId,id))&&live()?await send<string>(id,{documentId:root},'saved-next',{run:token,ordinal}):null,
+      release:async()=>{expireSaved(id,r);
+        const fresh=await query(id,m.windowId,true);if(!live()||fresh.screen!=='preview'||rootOf(fresh)!==root||docOf(fresh)!==r.found?.doc||locate(book.plots,evidence(fresh.capture),true).id!==r.target||!await guard(r.since))return false;
+        const check=await send<{shape:import('../../zeta/continueGate').ContinueShape;decision:string}>(id,{documentId:root},'saved-final',{run:token,matched:true});
+        if(!check?.shape||check.shape.unexpectedNotice||!live())return false;
+        r.shape=check.shape;r.finalStarted=check.decision==='started';
+        const armed=await Promise.all(v.frames.filter(f=>f.visible||f.frameId===0).map(f=>send(id,{documentId:f.documentId},'saved-arrival',{run:token,until:r.until})));return armed.every(x=>x===true)&&live();},
+      jump:async doc=>{
+        const sc=book.plots.flatMap(p=>p.scenes).find(s=>s.id===r.checkpoint&&s.node===r.target);
+        const n=book.plots.flatMap(p=>p.nodes).find(n=>n.id===r.target);
+        if(!n||!v.capture||!await guard(checkStarted)||await top('saved-landing')!==true||!live())return 'unverified';
+        if(r.checkpoint===null){
+          const landed=await query(id,m.windowId,true);
+          return live()&&rootOf(landed)===root&&docOf(landed)===doc&&landed.screen==='chat'&&locate(book.plots,evidence(landed.capture)).id===r.target&&await top('saved-landing')===true&&live()?'arrived':'unverified';
+        }
+        if(!sc)return 'unverified';
+        if(!v.capture.rows.some(row=>row.index===sc.index))return 'offscreen';
+        if(!sameRow(atRow(v.capture,sc.index),sc))return 'changed';
+        return (await send<'moved'|'offscreen'|'changed'|'unverified'>(id,{documentId:doc},'scene-jump',
+          {run:token,marks:compareMarks(sc.witness,evidence(v.capture))==='same'?sc.witness:n.marks,proof:{index:sc.index,idHash:sc.idHash,textHash:sc.textHash}}))??'unverified';
+      }
+    });
+    if(['stopped','moved','arrived','changed','offscreen'].includes(result.stage))revoke(id,token);
+    return {...result,...(r.finalStarted&&result.stage==='found'?{stage:'transition' as const}:{}),...(diagnostic?{diagnostic}:{})};
+  }catch{clearSaved(id,token);return fail('화면 검증에 실패해 자동 탐색을 중단했어요.');}
+}
+async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTabId?:number;force?:boolean;checkpoint?:string;node?:string;expectedDoc?:string;run?:string;preserved?:boolean;automatic?:boolean}) {
+  if(m.kind==='saved-cancel'&&typeof m.run==='string'&&typeof m.expectedTabId==='number'){revoke(m.expectedTabId,m.run);return null;}
   const id=await activeId(m.windowId);
   if(m.kind==='toggle' && m.enabled===false && typeof m.expectedTabId==='number'){
     // 클릭 시점에 확인한 대상만 중지한다. 그 사이에 바뀐 활성 탭으로 중지를 돌리지 않는다.
@@ -279,6 +414,19 @@ async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTa
       return query(id,m.windowId,m.force===true);
     }
     if(id!==m.expectedTabId || (await activeId(m.windowId))!==id) throw Error();
+    if(m.kind==='saved-start'||m.kind==='saved-step')return savedStep(id,m);
+    if(m.kind==='scene-jump'){
+      const book=await readBook(),plot=book.plots.find(p=>p.scenes.some(s=>s.id===m.checkpoint)),s=plot?.scenes.find(s=>s.id===m.checkpoint);
+      if(!s||!plot)return 'unverified';
+      const fresh=await query(id,m.windowId,true),doc=fresh.frames.find(f=>f.frameId===fresh.selectedFrameId);
+      const owner=plot.nodes.find(n=>n.id===s.node);
+      if(!doc||doc.frameId===0||doc.documentId!==m.expectedDoc||fresh.screen!=='chat'||!owner||
+        locate(book.plots,evidence(fresh.capture)).id!==owner.id)return 'unverified';
+      if(!fresh.capture?.rows.some(r=>r.index===s.index))return 'offscreen';
+      if(!sameRow(atRow(fresh.capture,s.index),s))return 'changed';
+      if(await gateReason(m.windowId,id))return 'unverified';
+      return (await send(id,{documentId:doc.documentId},'scene-jump',{marks:compareMarks(s.witness,evidence(fresh.capture))==='same'?s.witness:owner.marks,proof:{index:s.index,idHash:s.idHash,textHash:s.textHash}}))??'unverified';
+    }
     if(m.kind==='review-clear'){cancelExpiry(id);await chrome.storage.session.remove(reviewKey(id));return null;}
     if(m.kind==='branch-reset'){clearBranch(id);return null;}
     if(m.kind==='reset'){
@@ -300,6 +448,10 @@ async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTa
   });
 }
 chrome.runtime.onMessage.addListener((m,sender,respond)=>{
+  if(sender.id===chrome.runtime.id&&sender.tab?.id!=null&&m?.protocol==='zeta-saved-interrupt-1'&&typeof m.run==='string'){
+    const r=runs.get(sender.tab.id);if(r?.token===m.run&&sender.url&&[TOP,CHILD].includes(origin(sender.url)))revoke(sender.tab.id,m.run);
+    respond({ok:true});return false;
+  }
   if(sender.id===chrome.runtime.id && sender.tab && m?.protocol==='zeta-branch-signal-1'){
     const signal=Object.keys(m).length===2?parseBranchSignal(m.signal):null;
     if(!signal)return false;
@@ -307,17 +459,21 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
   }
   if(sender.id!==chrome.runtime.id || sender.tab || !sender.url?.startsWith(chrome.runtime.getURL('')) ||
      m?.protocol!=='zeta-branch-panel-1' || !Number.isInteger(m.windowId)) return false;
+  if(typeof m.kind==='string'&&m.kind.startsWith('saved-')&&sender.url!==chrome.runtime.getURL('sidepanel.html'))return false;
   void handle(m).then(value=>respond({ok:true,value}),()=>respond({ok:false}));return true;
 });
-chrome.tabs.onRemoved.addListener(id=>forget(id));
+chrome.tabs.onRemoved.addListener(id=>{clearSaved(id);forget(id);});
 chrome.tabs.onActivated.addListener(({tabId,windowId})=>{
+  for(const [id,r] of runs)if(r.window===windowId&&id!==tabId)revoke(id,r.token);
   for(const [id,ctx] of contexts)if(ctx.windowId===windowId && id!==tabId)pause(id);
 });
 chrome.windows.onFocusChanged.addListener(windowId=>{
+  for(const [id,r] of runs)if(r.window!==windowId)revoke(id,r.token);
   for(const [id,ctx] of contexts)if(ctx.windowId!==windowId)pause(id);
 });
 chrome.webNavigation.onCommitted.addListener(({tabId,frameId,url})=>{
   if(frameId!==0)return;
+  clearSaved(tabId);
   // 외부 문서는 수집하지 않고 탭별 두 키만 지운다. 브라우저가 공개한 이동 주소는 저장하지 않는다.
   if(origin(url)!==TOP)forget(tabId);else pause(tabId);
 });

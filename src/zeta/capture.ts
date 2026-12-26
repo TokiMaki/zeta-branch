@@ -1,3 +1,5 @@
+import {atRow,isProof,sameRow,type Proof} from '../product/scenes';
+import {compareMarks,evidence,type Mark} from '../product/identity';
 import {diagnoseUnknownId, DIAGNOSTIC_ROW_LIMIT} from '../domain/message/idDiagnostics';
 import { normalizeId, normalizeText, fingerprint, type FrameCapture, type Room, type Row } from '../domain/message/model';
 
@@ -106,6 +108,7 @@ export async function captureFrame(doc: Document, loc: Pick<Location, 'origin' |
     const live = Array.from(doc.querySelectorAll(LIVE)).filter(shown);
     const preview = Array.from(doc.querySelectorAll(PREVIEW)).filter(shown);
     if (live.length && preview.length) { out.warnings.push('채팅과 미리보기 행이 동시에 표시됩니다.'); return out; }
+    if(preview.some(row=>row.closest('[aria-busy="true"]'))){out.screen='loading';return out;}
     const mode = live.length ? 'chat' : 'preview';
     const els = live.length ? live : preview;
     if (!els.length) { out.screen = doc.readyState === 'loading' ? 'loading' : 'unknown'; return out; }
@@ -184,4 +187,27 @@ export function isRelevantMutation(m: MutationRecord): boolean {
   if (m.type !== 'childList') return false;
   return [...m.addedNodes, ...m.removedNodes].some(node =>
     node.nodeType === 1 && ((node as Element).matches(anchors) || !!(node as Element).querySelector(anchors)));
+}
+
+export type Jump='moved'|'offscreen'|'changed'|'unverified';
+// 가상 목록을 밀어 가며 찾지 않는다. 화면에 실제로 남은 같은 행과 답변만 한 번 이동한다.
+export async function scrollVerified(doc:Document,loc:Pick<Location,'origin'|'hash'>,marks:Mark[],proof:Proof,live:()=>boolean):Promise<Jump>{
+  if(!live()||doc.hidden||!isProof(proof))return 'unverified';
+  const route=loc.hash,shown=visibility();
+  const candidates=()=>Array.from(doc.querySelectorAll(LIVE)).filter(e=>e.getAttribute('data-index')===String(proof.index)&&visibility()(e));
+  const before=candidates(),el=before[0],key=el?.getAttribute('data-key'),original=el?rowContent(el,shown):null;
+  const identity=()=>Array.from(doc.querySelectorAll(LIVE)).filter(visibility()).map(e=>[e,e.getAttribute('data-index'),e.getAttribute('data-key')] as const);
+  const beforeIdentity=identity();
+  const c=await captureFrame(doc,loc);
+  if(!live()||doc.hidden||loc.hash!==route||!c.visible||c.screen!=='chat'||compareMarks(marks,evidence(c))!=='same')return 'unverified';
+  if(!c.rows.some(r=>r.index===proof.index))return 'offscreen';
+  if(!sameRow(atRow(c,proof.index),proof)||!original||original.uncertain||!el||before.length!==1)return 'changed';
+  const normalized=normalizeId(key,'chat');
+  if(!normalized.id||!original.text)return 'changed';
+  const [idHash,textHash]=await Promise.all([fingerprint(normalized.id),fingerprint(original.text)]);
+  const again=candidates(),last=rowContent(el,visibility()),afterIdentity=identity();
+  if(afterIdentity.length!==beforeIdentity.length||beforeIdentity.some((x,i)=>x.some((v,j)=>v!==afterIdentity[i][j])))return 'unverified';
+  if(!live()||doc.hidden||loc.hash!==route||again.length!==1||again[0]!==el||!el.isConnected||el.getAttribute('data-key')!==key||
+     idHash!==proof.idHash||textHash!==proof.textHash||last.uncertain||last.text!==original.text||typeof el.scrollIntoView!=='function')return 'changed';
+  el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});return 'moved';
 }

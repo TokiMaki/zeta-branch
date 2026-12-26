@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
-import { captureFrame, isRelevantMutation, activatedSlide } from '../src/zeta/capture';
+import { captureFrame, scrollVerified, isRelevantMutation, activatedSlide } from '../src/zeta/capture';
 import { fingerprint } from '../src/domain/message/model';
 
 const topSite = new URL('https://zeta-ai.io/');
@@ -139,4 +139,28 @@ it('일반 미확인 행 32개로 진단 개수를 제한하고 마지막 행을
   const result=await captureFrame(doc,childSite);
   expect(result.rows.filter(r=>r.idDiagnostic)).toHaveLength(32);
   expect(result.rows[7].idDiagnostic).toBeUndefined();expect(result.rows[39].idDiagnostic).toBeDefined();
+});
+
+describe('사용자가 선택한 체크포인트 행으로 단발 스크롤',()=>{
+  async function fixture(){
+    const d=origin(Array.from({length:6},(_,i)=>'<div data-index="'+i+'" data-key="message-example-170000000000'+i+'-Ab12">장면 '+i+'</div>').join(''));
+    const c=await captureFrame(d,childSite),row=c.rows[5];const m=c.rows.map(r=>({i:r.index,h:r.idHash!}));
+    const el=d.querySelector('[data-index="5"]') as HTMLElement,scroll=vi.fn();el.scrollIntoView=scroll;
+    return {d,el,scroll,m,p:{index:5,idHash:row.idHash!,textHash:row.textHash!}};
+  }
+  it('인덱스+ID+선택 답변+대화 근거가 맞을 때 그 요소만 한 번 이동',async()=>{
+    const x=await fixture();expect(await scrollVerified(x.d,childSite,x.m,x.p,()=>true)).toBe('moved');expect(x.scroll).toHaveBeenCalledTimes(1);
+  });
+  it('가상 목록 밖, 재생성 답변, ID 재발급, 다른 방은 탐색/선택하지 않는다',async()=>{
+    const x=await fixture();expect(await scrollVerified(x.d,childSite,x.m.map(r=>({...r,h:'a'.repeat(64)})),x.p,()=>true)).toBe('unverified');
+    x.el.textContent='다른 답변';expect(await scrollVerified(x.d,childSite,x.m,x.p,()=>true)).toBe('changed');
+    x.el.setAttribute('data-key','message-example-1700000000009-Ab12');expect(await scrollVerified(x.d,childSite,x.m,x.p,()=>true)).toBe('changed');
+    x.el.remove();expect(await scrollVerified(x.d,childSite,x.m,x.p,()=>true)).toBe('offscreen');expect(x.scroll).not.toHaveBeenCalled();
+  });
+  it('비동기 지문 대조 중 문서 전환 또는 캡처한 행 교체를 거부한다',async()=>{
+    const x=await fixture();let checks=0;
+    expect(await scrollVerified(x.d,childSite,x.m,x.p,()=>++checks===1)).toBe('unverified');
+    let n=0;const out=await scrollVerified(x.d,childSite,x.m,x.p,()=>{if(++n===2)x.el.replaceWith(x.el.cloneNode(true));return true;});
+    expect(out).not.toBe('moved');expect(x.scroll).not.toHaveBeenCalled();
+  });
 });

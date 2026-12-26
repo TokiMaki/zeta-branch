@@ -244,6 +244,8 @@ export class BranchObservation {
       if(v.anchorEvidence==='indirect-contextmenu' && (c.rootChanged || c.documentChanged || c.frameChanged))a.sealed=true;
     }
   }
+  // 명령 시점 표본은 현재 후보의 일시적인 등록 근거로만 제공한다.
+  confirmedOrigin(){return this.attempt?.sealed && this.attempt.view.comparison?.candidate?this.attempt.source?.capture:null;}
   view(now:number):BranchView {
     this.expire(now);return {active:true,phase:this.phase,recentRightClick:this.recent?{rowIndex:this.recent.rowIndex,at:this.recent.at}:null,events:this.events.map(e=>({...e})),attempt:this.attempt?{...this.attempt.view}:null};
   }
