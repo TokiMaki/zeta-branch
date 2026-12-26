@@ -1,4 +1,6 @@
-import {inspectContinue,ContinueOnce} from '../../zeta/continueGate';
+import {ChatMenuOpener} from '../../zeta/chatMenuOpener';
+import {PreviewReturn} from '../../zeta/previewReturn';
+import {ContinueOnce,verifiedFinal} from '../../zeta/continueGate';
 import {NavGate,SurfaceProbe,verifiedNavigation} from '../../zeta/nativeNavigation';
 import {SavedPicker} from '../../zeta/savedPicker';
 import {CaptureReader} from '../../zeta/captureReader';
@@ -83,17 +85,26 @@ const picker=new SavedPicker(document);let finalGate=new ContinueOnce();
 // 실서비스 컨트롤은 실측 전까지 공급하지 않는다. 진단은 실행 능력을 만들지 않는다.
 const native=()=>topHere?verifiedNavigation(document):null,probe=new SurfaceProbe(document);
 let nav=new NavGate(),navRun='',finalRun='';
-document.addEventListener('click',e=>probe.capture(e),{capture:true,passive:true});
+const opener=new ChatMenuOpener(document);
+document.addEventListener('click',e=>{probe.capture(e);opener.capture(e);},{capture:true,passive:true});
+for(const k of ['pointerdown','touchstart','keydown','wheel','input','submit','contextmenu'])
+  document.addEventListener(k,e=>{if(e.isTrusted)opener.intervened();},{capture:true,passive:true});
+function boundOnly(){const fs=arm&&arm.until>Date.now()?[...arm.bindings.values()].filter(hit):[];
+  return fs.length===1&&[...document.querySelectorAll('iframe')].filter(hit).length===1?fs[0]:null;}
 let guard='',until=0,lastInput=0;
-let arrival=false;
-function clearGuard(keepPicker=false){if(!keepPicker)picker.cancel();guard='';until=0;arrival=false;}
+let arrival=false;const returning=new PreviewReturn(document,topHere?'top':'frame');let backAttempt=0;let backFrame:HTMLIFrameElement|null=null;
+function clearGuard(keepPicker=false){if(!keepPicker){picker.cancel();returning.clear();}backAttempt=0;backFrame=null;guard='';until=0;arrival=false;}
 function interrupted(){lastInput=Date.now();if(guard&&lastInput<until){const run=guard;clearGuard();
   void chrome.runtime.sendMessage({protocol:'zeta-saved-interrupt-1',run}).catch(()=>{});}}
 for(const name of ['pointerdown','keydown','wheel','touchstart','click','contextmenu','submit','input'])
-  document.addEventListener(name,e=>{if(e.isTrusted&&!(arrival&&probe.expectedManual(e)))interrupted();},{capture:true,passive:true});
+  document.addEventListener(name,e=>{if(!e.isTrusted||arrival&&probe.expectedManual(e))return;
+    if(guard&&Date.now()<until&&backAttempt&&returning.observe(e,guard)){
+      const click=returning.capture();if(click&&e.type==='click')void chrome.runtime.sendMessage({protocol:'zeta-return-click-1',run:guard,attempt:backAttempt,click}).catch(()=>{});
+      return;
+    }
+    interrupted();},{capture:true,passive:true});
 window.addEventListener('pagehide',()=>{if(topHere){interrupted();clearGuard();}});
-window.addEventListener('hashchange',()=>{if(topHere){interrupted();clearGuard();}});
-window.addEventListener('popstate',()=>{if(topHere){interrupted();clearGuard();}});
+for(const kind of ['hashchange','popstate'])window.addEventListener(kind,()=>{if(topHere&&!returning.historyReturn(guard,backAttempt,kind)){interrupted();clearGuard();}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&topHere){interrupted();clearGuard();}});
 chrome.runtime.onMessage.addListener((m,sender,respond)=>{
   if(sender.id!==chrome.runtime.id || m?.protocol!==protocol || (!topHere && !directChild)) return false;
@@ -104,7 +115,7 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
           m.until>Date.now()+125000||lastInput>=m.since)return false;
         guard=m.run;until=m.until;return true;
       }
-      case 'saved-clear':if(guard===m.run)clearGuard();probe.clear(m.run);if(navRun===m.run)navRun='';return true;
+      case 'saved-clear':opener.reset(m.run);if(guard===m.run)clearGuard();probe.clear(m.run);if(navRun===m.run)navRun='';return true;
       case 'saved-release':if(guard===m.run)clearGuard(m.keepPicker===true);return true;
       case 'saved-arrival':if(guard!==m.run||!Number.isSafeInteger(m.until)||m.until<=Date.now()||m.until>Date.now()+65000)return false;picker.cancel();until=m.until;arrival=true;return true;
       case 'saved-owned':return topHere&&guard===m.run&&Date.now()<until&&picker.owned(m.run);
@@ -113,10 +124,23 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         if(navRun!==m.run){navRun=m.run;nav=new NavGate();}
         probe.watch(m.run,m.until);return probe.read(native());
       }
+      case 'saved-back-arm':{
+        if(guard!==m.run||Date.now()>=until||!Number.isInteger(m.attempt)||m.attempt<1||m.attempt>24)return false;
+        const bound=topHere&&arm&&arm.until>Date.now()?[...arm.bindings.values()].filter(hit):[];
+        backFrame=bound.length===1?bound[0]:null;backAttempt=m.attempt;returning.arm(m.run,m.attempt);return true;
+      }
+      case 'saved-back-auto':return topHere&&guard===m.run&&backAttempt===m.attempt&&returning.auto(m.run,m.attempt,()=>Date.now()<until&&!document.hidden&&!!backFrame&&!!arm&&arm.until>Date.now()&&hit(backFrame)&&
+        [...document.querySelectorAll('iframe')].filter(hit).length===1&&probe.read(native()).notice==='clear',el=>picker.wasList(m.run,el));
+      case 'saved-rebind':return topHere&&guard===m.run&&backAttempt===m.attempt&&Date.now()<until?await picker.returned(m.run):'return-expired';
+      case 'saved-back-done':if(guard!==m.run||backAttempt!==m.attempt)return false;returning.finished(m.run,m.attempt,m.ok===true);backAttempt=0;backFrame=null;return true;
       case 'saved-open':{
         const live=()=>topHere&&!document.hidden&&navRun===m.run&&guard===m.run&&Date.now()<until;
         if(!live()||!(m.back===null||Number.isInteger(m.back)&&m.back>=1&&m.back<=24))return 'manual';
-        return nav.attempt(native(),m.back,live);
+        const verified=native();if(verified?.where()==='menu'&&m.originChecked===true)opener.confirm(m.run,true);
+        const source=m.sourceChat===true&&m.back===null?boundOnly():null;
+        const chat=()=>!!source&&boundOnly()===source&&!document.hidden;
+        const step=nav.attempt(verified??opener.driver(()=>live()&&chat()),m.back,live);
+        if(step==='manual'&&chat())opener.manual(m.run,until,chat);return step;
       }
       case 'saved-landing':{
         if(!topHere||document.hidden||guard!==m.run||Date.now()>=until||!arm||Date.now()>=arm.until)return false;
@@ -126,10 +150,13 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         return candidates.length===1&&![...document.querySelectorAll('[data-testid="saved-room-list-scroll"],dialog[open],[role="dialog"],[role="alertdialog"],[role="alert"],[aria-modal="true"],[role="menu"]')].some(shown);
       }
       case 'saved-final':{
-        if(!topHere||guard!==m.run||Date.now()>=until||!picker.valid(m.run))return null;
-        const shape=inspectContinue(document);
-        // 현재 실제 서비스에서는 대화 보존 신호와 최종 버튼 어댑터 모두 미검증이다.
-        const decision=finalGate.try(native()?.finalProof?.()??null,()=>m.matched===true&&!shape.unexpectedNotice&&!native()?.savePrompt(),()=>guard===m.run&&Date.now()<until&&!document.hidden);
+        if(!topHere||guard!==m.run||Date.now()>=until||!(picker.valid(m.run)||m.detached===true&&picker.owned(m.run)))return null;
+        const detached=m.detached===true&&picker.owned(m.run)&&!probe.read(native()).list&&probe.read(native()).notice==='clear';
+        const frame=boundOnly(),live=()=>!!frame&&boundOnly()===frame&&guard===m.run&&Date.now()<until&&!document.hidden&&m.matched===true;
+        const candidate=verifiedFinal(document,detached,live),shape=candidate.shape;
+        // 실서비스에는 아직 검증된 보존/저장 보호 공급자가 없다. 목적지 일치나 사용자 조작 추정으로 대체하지 않는다.
+        const adapter=m.detached===true?null:native()?.finalProof?.()??null;
+        const decision=finalGate.try(adapter??candidate.proof,()=>m.matched===true&&!shape.unexpectedNotice&&!native()?.savePrompt(),()=>guard===m.run&&Date.now()<until&&!document.hidden);
         return {decision,shape};
       }
       case 'saved-begin':if(finalRun!==m.run){finalRun=m.run;finalGate=new ContinueOnce();}return topHere&&guard===m.run&&Date.now()<until&&picker.begin(m.run,m.expanded===true);

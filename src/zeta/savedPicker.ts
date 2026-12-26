@@ -31,20 +31,60 @@ function snapshot(d:Document){
   }
   return rows.length?{list,rows}:null;
 }
+type Batch=NonNullable<ReturnType<typeof snapshot>>;
+export type Rebind='same-list'|'rebuilt-list'|'return-expired'|'unsafe-list'|'ambiguous-rows'|'changed-rows'|'reordered-rows';
+// 같은 요청에서 표시 항목을 재방문하지 않기 위한 임시 표식일 뿐 대화 식별에는 절대 쓰지 않는다.
+async function stamps(batch:Batch,salt:string):Promise<string[]|null>{
+  try{return await Promise.all(batch.rows.map(({button})=>{
+    const [title,detail]=[...button.children],marker=detail.firstElementChild!;
+    const parts=[title.textContent,Array.from(detail.childNodes).slice(0,Array.from(detail.childNodes).indexOf(marker)).map(n=>n.textContent).join(''),marker.textContent,
+      Array.from(detail.childNodes).slice(Array.from(detail.childNodes).indexOf(marker)+1).map(n=>n.textContent).join('')].map(x=>x?.trim()??'');
+    if(!parts[0]||!parts[3]||parts.some(x=>x.length>4096))throw Error();
+    return crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([salt,...parts]))).then(buf=>Array.from(new Uint8Array(buf),x=>x.toString(16).padStart(2,'0')).join(''));
+  }));}catch{return null;}
+}
 export class SavedPicker{
+  private dirty=false;private inPreview=false;private signatures:Promise<string[]|null>|null=null;
+  private observe(batch:Batch){
+    this.mutations?.disconnect();this.dirty=false;
+    this.mutations=new MutationObserver(()=>{this.dirty=true;});
+    this.mutations.observe(batch.list,{childList:true,characterData:true,subtree:true});
+  }
+  private drain(){if(this.mutations?.takeRecords().length)this.dirty=true;}
+  async returned(token:string):Promise<Rebind>{
+    const old=this.batch;if(!old||!this.inPreview||!this.expanded||!this.owned(token))return 'return-expired';
+    const cur=snapshot(this.d);if(!cur)return 'unsafe-list';
+    if(this.valid(token)){this.inPreview=false;return 'same-list';}
+    const current=stamps(cur,token),[before,after]=await Promise.all([this.signatures,current]);
+    if(this.batch!==old||!this.owned(token))return 'return-expired';
+    if(!before||!after||new Set(before).size!==before.length||new Set(after).size!==after.length)return 'ambiguous-rows';
+    if(before.length!==after.length||after.some(key=>!before.includes(key)))return 'changed-rows';
+    if(after.some((key,i)=>key!==before[i]))return 'reordered-rows';
+    // await 사이의 텍스트/요소 교체도 감시한다. 재연결 전에 즉시 최신 서명을 다시 캡처한다.
+    const observer=new MutationObserver(()=>{changed=true;});let changed=false;
+    observer.observe(cur.list,{childList:true,characterData:true,attributes:true,subtree:true});
+    try{
+      const final=await stamps(cur,token),latest=snapshot(this.d);
+      if(!this.owned(token)||this.batch!==old||changed||observer.takeRecords().length||!latest||latest.list!==cur.list||
+        latest.rows.length!==cur.rows.length||latest.rows.some((x,i)=>x.button!==cur.rows[i].button||x.menu!==cur.rows[i].menu)||
+        !final||final.some((key,i)=>key!==after[i]))return 'changed-rows';
+      this.batch=latest;this.signatures=current;this.observe(latest);this.inPreview=false;return 'rebuilt-list';
+    }finally{observer.disconnect();}
+  }
   private batch:ReturnType<typeof snapshot>=null;
   private mutations:MutationObserver|null=null;
   private expanded=false;private scrolls=0;private shifted=0;private seen=new WeakSet<Element>();
   private token='';private started=0;private picked=0;private last=-Infinity;private expiry:ReturnType<typeof setTimeout>|undefined;
   constructor(private d:Document,private now=Date.now){}
-  cancel(){this.mutations?.disconnect();this.mutations=null;clearTimeout(this.expiry);this.batch=null;this.token='';}
+  wasList(token:string,e:Element){return this.owned(token)&&this.inPreview&&this.batch?.list===e;}
+  cancel(){this.mutations?.disconnect();this.mutations=null;clearTimeout(this.expiry);this.batch=null;this.token='';this.signatures=null;this.inPreview=false;this.dirty=false;}
   begin(token:string,expanded=false){this.cancel();this.expanded=expanded;const batch=snapshot(this.d);if(!batch)return false;
     this.batch=batch;this.token=token;this.scrolls=0;this.shifted=0;this.seen=new WeakSet();
     // 표시 문구를 복사해 유지하지 않는다. 본문 재사용·변경은 보수적으로 탐색을 끝낸다.
-    this.mutations=new MutationObserver(()=>this.cancel());this.mutations.observe(batch.list,{childList:true,characterData:true,subtree:true});this.started=this.now();this.picked=0;this.last=-Infinity;this.expiry=setTimeout(()=>this.cancel(),this.expanded?SCAN_MS:60000);return true;}
-  owned(token:string){if(this.mutations?.takeRecords().length){this.cancel();return false;}return !!this.batch&&this.token===token&&this.now()-this.started<(this.expanded?SCAN_MS:60000);}
+    this.observe(batch);this.signatures=expanded?stamps(batch,token):null;this.started=this.now();this.picked=0;this.last=-Infinity;this.expiry=setTimeout(()=>this.cancel(),this.expanded?SCAN_MS:60000);return true;}
+  owned(token:string){this.drain();return (!this.dirty||this.inPreview)&&!!this.batch&&this.token===token&&this.now()-this.started<(this.expanded?SCAN_MS:60000);}
   valid(token:string){
-    const old=this.batch;if(this.mutations?.takeRecords().length){this.cancel();return false;}
+    const old=this.batch;this.drain();if(this.dirty)return false;
     if(!old||token!==this.token||this.now()-this.started>=(this.expanded?SCAN_MS:60000))return false;
     const cur=snapshot(this.d);return !!cur&&cur.list===old.list&&cur.rows.length===old.rows.length&&
       old.rows.every((r,i)=>r.button===cur.rows[i].button&&r.menu===cur.rows[i].menu);
@@ -71,6 +111,6 @@ export class SavedPicker{
     if(r-l<2||d-t<2)return 'unsafe';
     const actual=this.d.elementFromPoint((l+r)/2,(t+d)/2);
     if(!actual||!b.contains(actual))return 'unsafe';
-    this.seen.add(b);this.shifted=0;this.picked++;this.last=this.now();b.click();return 'picked';
+    this.inPreview=this.expanded;this.seen.add(b);this.shifted=0;this.picked++;this.last=this.now();b.click();return 'picked';
   }
 }

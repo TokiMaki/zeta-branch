@@ -139,7 +139,7 @@ export class SurfaceProbe{
     const target=e.target;if(!(target instanceof Element)||!['pointerdown','touchstart','click','keydown','input','submit'].includes(e.type))return false;
     const box=target.closest(attention),lists=[...this.doc.querySelectorAll(list)].filter(shown);
     if(box&&shown(box)&&!lists.some(l=>l.closest(modal)===box))return true;
-    const control=target.closest('button,[role="button"]');if(lists.length!==1||!control||control.closest(list)||control.closest('form'))return false;
+    const control=target.closest('button,[role="button"]');if(lists.length>1||!control||control.closest(list)||control.closest('form'))return false;
     const candidates=[...this.doc.querySelectorAll('button,[role="button"]')].filter(b=>shown(b)&&hitShape(b)?.name==='final');
     return candidates.length===1&&candidates[0]===control;
   }

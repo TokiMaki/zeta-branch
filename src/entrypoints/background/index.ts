@@ -289,6 +289,12 @@ const runs=new Map<number,Run>();
 const deadlines=new Map<number,ReturnType<typeof setTimeout>>();
 function expireSaved(id:number,r:Run){const old=deadlines.get(id);if(old!==undefined)clearTimeout(old);deadlines.set(id,setTimeout(()=>{if(runs.get(id)===r)revoke(id,r.token);},Math.max(1,r.until-Date.now())));}
 const cleared=new Set<string>();
+const returnStops=new Map<string,{id:number;until:number;out:Status}>();
+function rememberStop(id:number,r:Run,reason:string){
+  const now=Date.now();for(const [k,v] of returnStops)if(v.until<=now)returnStops.delete(k);
+  if(returnStops.size>=16)returnStops.delete(returnStops.keys().next().value!);
+  returnStops.set(r.token,{id,until:now+120000,out:{stage:'stopped',count:r.count,reason,returnTrace:r.returnTrace}});
+}
 function clearSaved(id:number,token?:string){
   const r=runs.get(id);if(!r||token&&r.token!==token)return;
   runs.delete(id);const timer=deadlines.get(id);if(timer!==undefined)clearTimeout(timer);deadlines.delete(id);void send(id,{documentId:r.root},'saved-clear',{run:r.token});
@@ -300,7 +306,8 @@ function revoke(id:number,token:string){
 type SavedMsg={kind:string;windowId:number;expectedTabId?:number;expectedDoc?:string;checkpoint?:string;node?:string;run?:string;preserved?:boolean;automatic?:boolean};
 async function savedStep(id:number,m:SavedMsg):Promise<Status>{
   const token=m.run;
-  const fail=(reason:string):Status=>({stage:'stopped',count:0,reason});
+  const previous=runs.get(id);const fail=(reason:string):Status=>({stage:'stopped',count:previous?.count??0,reason,...(previous?.returnTrace?{returnTrace:previous.returnTrace}:{})});
+  const ended=token?returnStops.get(token):null;if(ended&&ended.id===id&&ended.until>Date.now())return ended.out;
   if(!token||!/^[a-f0-9-]{36}$/i.test(token)||cleared.has(token)||await gateReason(m.windowId,id))return fail('요청이나 활성 탭을 확인할 수 없어요.');
   const checkStarted=Date.now(),book=await readBook();const v=await query(id,m.windowId,true);
   const root=rootOf(v);if(!root||cleared.has(token))return fail('상위 문서를 확인할 수 없어요.');
@@ -349,18 +356,19 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
       }
       if(r.unknownDialog){revoke(id,token);return {...fail('미확인 창이 닫혀 자동 탐색을 종료했어요. 수동 찾기를 이용해 주세요.'),diagnostic};}
       if(notice!=='clear'){revoke(id,token);return {...fail('예상 밖 확인창이 있어 중단했어요.'),diagnostic};}
-      if(!r.armed&&!openList||r.pendingReturn&&!openList){
-        const back=r.pendingReturn?r.count:null;
-        // 메뉴가 원래 iframe을 가리면 선택 프레임이 null일 수 있다. 같은 실제 문서가 여전히 유일하게 존재해야 한다.
+      if(!r.armed&&!openList){
         const covered=right&&sourceCovered;
-        if(back===null&&(!r.originDoc||!covered&&(v.screen!=='chat'||child!==r.originDoc))||back!==null&&v.screen!=='preview'){revoke(id,token);return {...fail('출발 대화 또는 미리보기 문서가 바뀌었어요.'),diagnostic};}
-        // 아직 검증된 동작이 없으면 사용자가 필요한 메뉴만 직접 조작하도록 가드를 해제한다.
-        if(back===null?r.manualOpen&&!right:r.manualBack)return {stage:back===null?'manual-menu':'manual-return',count:r.count,diagnostic};
-        const since=Date.now();if(!await guard(since)){revoke(id,token);return fail('직접 조작 또는 화면 변화가 감지됐어요.');}
-        const step=await top('saved-open',{back});if(!live()||!['started','manual','waiting'].includes(String(step))){revoke(id,token);return fail('메뉴 응답을 확인하지 못했어요.');}
-        if(step==='manual'){if(back===null)r.manualOpen=true;else r.manualBack=true;
-          await Promise.all(v.frames.map(f=>send(id,{documentId:f.documentId},'saved-release',{run:token,keepPicker:back!==null})));}
-        return {stage:step==='manual'?(back===null?'manual-menu':'manual-return'):'opening',count:r.count,diagnostic};
+        if(!r.originDoc||!covered&&(v.screen!=='chat'||child!==r.originDoc)){revoke(id,token);return {...fail('출발 대화 문서가 바뀌었어요.'),diagnostic};}
+        if(r.menuClickedAt!==undefined&&!right){
+          if(Date.now()-r.menuClickedAt>=6000){revoke(id,token);return {...fail('메뉴 열기 후 예상한 우측 메뉴가 나타나지 않았어요. 다시 누르지 않아요.'),diagnostic};}
+          return {stage:'opening',count:r.count,diagnostic,reason:'메뉴 버튼을 한 번 눌렀어요. 우측 메뉴 구성을 확인하고 있어요.'};
+        }
+        if(r.manualOpen&&!right)return {stage:'manual-menu',count:r.count,diagnostic};
+        if(!await guard(Date.now())){revoke(id,token);return fail('직접 조작 또는 화면 변화가 감지됐어요.');}
+        const step=await top('saved-open',{back:null,sourceChat:sourceVisible&&!right,originChecked:sourceVisible||covered});if(!live()||!['started','manual','waiting'].includes(String(step))){revoke(id,token);return fail('메뉴 응답을 확인하지 못했어요.');}
+        if(step==='started'&&!right)r.menuClickedAt=Date.now();
+        if(step==='manual'){r.manualOpen=true;await Promise.all(v.frames.map(f=>send(id,{documentId:f.documentId},'saved-release',{run:token})));} 
+        return {stage:step==='manual'?'manual-menu':'opening',count:r.count,diagnostic};
       }
     }
     if(!r.armed&&(m.kind==='saved-start'||r.preflight)){
@@ -368,13 +376,46 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
       if(!await guard(r.since)||await top('saved-begin',{expanded:r.preflight===true})!==true){revoke(id,token);return {...fail('표시된 본문과 별도 메뉴를 확인할 수 없어요.'),diagnostic};}
       r.armed=true;
     }
-    if(r.pendingReturn&&openList){if(r.manualBack)r.since=Date.now();r.pendingReturn=false;r.manualBack=false;}
+    const backStatus=(stage:Status['stage'],reason?:string):Status=>({stage,count:r.count,reason,diagnostic,returnTrace:r.returnTrace});
+    const stopBack=(code:string)=>{if(r.returnTrace)r.returnTrace={...r.returnTrace,result:code};
+      const out=backStatus('stopped','복귀를 확인할 수 없어 중단했어요: '+code);revoke(id,token);return out;};
+    async function returnStep():Promise<Status|null>{
+      const trace=r!.returnTrace,attempt=r!.count,doc=docOf(v);
+      if(!trace||!live())return stopBack('return-expired');
+      if(!await guard(r!.since))return stopBack('return-guard-rejected');
+      if(openList&&v.screen==='saved-rooms'&&!doc){
+        const result=await top('saved-rebind',{attempt});
+        if(!live()||result!=='same-list'&&result!=='rebuilt-list'){
+          const known=['return-expired','unsafe-list','ambiguous-rows','changed-rows','reordered-rows'];
+          return stopBack(known.includes(String(result))?String(result):'return-rebind-rejected');}
+        r!.returnTrace={...trace,result};await top('saved-back-done',{attempt,ok:true});
+        if(!live())return stopBack('return-expired');
+        r!.pendingReturn=false;r!.backStarted=false;r!.manualBack=false;r!.backClickedAt=undefined;
+        return backStatus('finding','저장 목록 복귀를 확인했어요. 다음 항목으로 계속해요.');
+      }
+      if(r!.backClickedAt!==undefined&&Date.now()-r!.backClickedAt>=7500)return stopBack('return-transition-timeout');
+      if(v.screen==='loading'||v.screen==='unknown')return backStatus('opening','목록 복귀 화면을 확인하고 있어요.');
+      if(v.screen!=='preview'||!doc||doc!==r!.sample?.doc||!r!.sample||
+        compareMarks(r!.sample.marks,evidence(v.capture))!=='same')return stopBack('preview-changed');
+      if(!r!.backStarted){
+        const armed=await Promise.all(v.frames.filter(f=>f.visible||f.frameId===0).map(f=>send(id,{documentId:f.documentId},'saved-back-arm',{run:token,attempt})));
+        if(!armed.every(k=>k===true)||!live())return stopBack('return-arm-rejected');
+        r!.backStarted=true;
+        const auto=await top('saved-back-auto',{attempt});
+        if(typeof auto!=='boolean'||!live())return stopBack('return-control-unavailable');
+        r!.manualBack=!auto;if(auto)r!.backClickedAt=Date.now();
+        r!.returnTrace={...r!.returnTrace!,mode:auto?'auto':'manual',result:auto?'auto-invoked':'await-manual'};
+      }
+      return backStatus(r!.manualBack?'manual-return':'opening',r!.manualBack?'미리보기가 달라요. 제타에서 목록으로 한 번 돌아가면 같은 요청을 계속해요.':'검증된 복귀 버튼을 한 번 눌렀어요. 목록을 기다려요.');
+    }
+    if(r.pendingReturn&&r.preflight){const back=await returnStep();if(back)return back;}
+    else if(r.pendingReturn&&openList){r.pendingReturn=false;}
     const result=await advance(r,v,book,{
-      live,now:Date.now,valid:async()=>await guard(r.since)&&await top(!openList&&r.phase==='preview'?'saved-owned':'saved-valid')===true,
+      live,now:Date.now,valid:async()=>await guard(r.since)&&await top(r.phase==='preview'&&(!openList||r.preflight)?'saved-owned':'saved-valid')===true,
       pick:async ordinal=>live()&&!(await gateReason(m.windowId,id))&&live()?await send<string>(id,{documentId:root},'saved-next',{run:token,ordinal}):null,
       release:async()=>{expireSaved(id,r);
         const fresh=await query(id,m.windowId,true);if(!live()||fresh.screen!=='preview'||rootOf(fresh)!==root||docOf(fresh)!==r.found?.doc||locate(book.plots,evidence(fresh.capture),true).id!==r.target||!await guard(r.since))return false;
-        const check=await send<{shape:import('../../zeta/continueGate').ContinueShape;decision:string}>(id,{documentId:root},'saved-final',{run:token,matched:true});
+        const check=await send<{shape:import('../../zeta/continueGate').ContinueShape;decision:string}>(id,{documentId:root},'saved-final',{run:token,matched:true,detached:!openList});
         if(!check?.shape||check.shape.unexpectedNotice||!live())return false;
         r.shape=check.shape;r.finalStarted=check.decision==='started';
         const armed=await Promise.all(v.frames.filter(f=>f.visible||f.frameId===0).map(f=>send(id,{documentId:f.documentId},'saved-arrival',{run:token,until:r.until})));return armed.every(x=>x===true)&&live();},
@@ -393,8 +434,12 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
           {run:token,marks:compareMarks(sc.witness,evidence(v.capture))==='same'?sc.witness:n.marks,proof:{index:sc.index,idHash:sc.idHash,textHash:sc.textHash}}))??'unverified';
       }
     });
+    if(r.preflight&&r.pendingReturn&&result.stage==='finding'){
+      r.returnTrace={attempt:r.count,mode:'manual',result:'mismatch-confirmed'};
+      return await returnStep()??backStatus('finding');
+    }
     if(['stopped','moved','arrived','changed','offscreen'].includes(result.stage))revoke(id,token);
-    return {...result,...(r.finalStarted&&result.stage==='found'?{stage:'transition' as const}:{}),...(diagnostic?{diagnostic}:{})};
+    return {...result,...(r.returnTrace?{returnTrace:r.returnTrace}:{}),...(r.finalStarted&&result.stage==='found'?{stage:'transition' as const}:{}),...(diagnostic?{diagnostic}:{})};
   }catch{clearSaved(id,token);return fail('화면 검증에 실패해 자동 탐색을 중단했어요.');}
 }
 async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTabId?:number;force?:boolean;checkpoint?:string;node?:string;expectedDoc?:string;run?:string;preserved?:boolean;automatic?:boolean}) {
@@ -448,8 +493,19 @@ async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTa
   });
 }
 chrome.runtime.onMessage.addListener((m,sender,respond)=>{
+  if(sender.id===chrome.runtime.id&&sender.tab?.id!=null&&m?.protocol==='zeta-return-click-1'){
+    const r=runs.get(sender.tab.id),c=m.click;
+    if(r?.pendingReturn&&r.returnTrace&&r.token===m.run&&m.attempt===r.count&&sender.url&&
+       (sender.documentId===r.root&&origin(sender.url)===TOP||sender.documentId===r.sample?.doc&&origin(sender.url)===CHILD)&&
+       c?.native===true&&['semantic','icon','labelled','toolbar'].every(k=>typeof c[k]==='boolean')){
+      r.backClickedAt=Date.now();r.returnTrace={...r.returnTrace,click:{native:true,semantic:c.semantic,icon:c.icon,labelled:c.labelled,toolbar:c.toolbar,scope:sender.documentId===r.root?'top':'frame'}};
+    }respond({ok:true});return false;
+  }
   if(sender.id===chrome.runtime.id&&sender.tab?.id!=null&&m?.protocol==='zeta-saved-interrupt-1'&&typeof m.run==='string'){
-    const r=runs.get(sender.tab.id);if(r?.token===m.run&&sender.url&&[TOP,CHILD].includes(origin(sender.url)))revoke(sender.tab.id,m.run);
+    const r=runs.get(sender.tab.id);if(r&&r.token===m.run&&sender.url&&[TOP,CHILD].includes(origin(sender.url))){
+      if(r.returnTrace)r.returnTrace={...r.returnTrace,result:'unexpected-input-or-navigation'};
+      rememberStop(sender.tab.id,r,'직접 입력 또는 예기치 않은 화면 이동으로 탐색을 취소했어요.');revoke(sender.tab.id,m.run);
+    }
     respond({ok:true});return false;
   }
   if(sender.id===chrome.runtime.id && sender.tab && m?.protocol==='zeta-branch-signal-1'){

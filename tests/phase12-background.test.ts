@@ -35,6 +35,8 @@ async function setup(start=0,sourceEnd=12){
       case 'scene-jump':value='moved';break;
       case 'saved-surface':value={notice,manualMenuHint:hint&&target.documentId===top.documentId,rightMenu:rightMenu&&target.documentId===top.documentId,dialogs:rightMenu?1:notice==='clear'?0:1,actions:rightMenu?3:0,menus:0,list:topScreen==='saved-rooms',clicks:[]};break;
       case 'saved-open':value=adapter?'started':'manual';break;
+      case 'saved-back-auto':value=adapter;break;
+      case 'saved-rebind':value='rebuilt-list';break;
       case 'saved-next':value='picked';break;
       case 'saved-final':value={decision:adapter?'started':'manual',shape:{unexpectedNotice:false,labels:1,control:'unverified',preservation:'unverified'}};break;
       case 'branch-verify-row':value=liveRow;break;
@@ -488,4 +490,29 @@ it.each(['room','checkpoint','swapped','unclassified','manual-hint'])('직접 �
   x.setTop('main');x.setScreen('chat');vi.setSystemTime(15000);expect((await call('saved-step')).stage).toBe(mode==='checkpoint'?'moved':'arrived');
   expect(x.sent.mock.calls.filter(c=>c[1].kind==='scene-jump')).toHaveLength(mode==='checkpoint'?1:0);
   expect((await call('saved-step')).stage).toBe('stopped');expect(x.localSet).not.toHaveBeenCalled();
+});
+it.each(['manual','auto','cancel','changed-preview'])('실제 배경 단일 요청: 두 번 복귀 후 세 번째 방 찾기, %s',async mode=>{
+  const x=await setup(),v=(await x.panel()).value!,m=evidence(v.capture);
+  const b=apply(parseBook(undefined),{kind:'root',title:'목표',name:'시험',marks:m}),node=b.plots[0].nodes[0];
+  Object.assign(chrome.storage.local,{get:async()=>({[KEY]:b})});
+  const req={protocol:'zeta-branch-panel-1',windowId:1,expectedTabId:1,expectedDoc:'top-doc',run:crypto.randomUUID(),node:node.id,automatic:true};
+  const sender={id:'ext',url:'chrome-extension://ext/sidepanel.html'},call=async(kind='saved-step')=>(await x.send({...req,kind},sender)).value as unknown as {stage:string;count:number;returnTrace?:{result:string;mode:string;click?:unknown}};
+  if(mode==='auto')x.verified();x.hide();x.setTop('saved-rooms');
+  expect(await call('saved-start')).toMatchObject({stage:'preview',count:1});let t=10000;
+  for(let i=0;i<3;i++){
+    x.setTop('main');x.show();x.replace(0,12);x.setScreen('preview');x.mapRows(row=>({...row,idHash:hash(row.index+(i===2?0:(i+1)*300))}));
+    vi.setSystemTime(t+=1200);await call();vi.setSystemTime(t+=1200);const stable=await call();
+    if(i===2){expect(stable.stage).toBe(mode==='auto'?'transition':'found');break;}
+    expect(stable).toMatchObject({stage:mode==='auto'?'opening':'manual-return',count:i+1});
+    if(mode==='cancel'){await x.send({...req,kind:'saved-cancel'},sender);expect((await call()).stage).toBe('stopped');return;}
+    if(mode==='changed-preview'){x.replace();expect((await call()).returnTrace?.result).toBe('preview-changed');return;}
+    if(mode==='manual'){
+      await x.send({protocol:'zeta-return-click-1',run:req.run,attempt:i+1,click:{native:true,semantic:false,icon:true,labelled:false,toolbar:true}},x.sender('top'));
+    }
+    x.hide();x.setTop('saved-rooms');vi.setSystemTime(t+=1200);
+    expect(await call()).toMatchObject({stage:'finding',returnTrace:{result:'rebuilt-list',mode:mode==='auto'?'auto':'manual',...(mode==='manual'?{click:{icon:true,scope:'top'}}:{})}});
+    vi.setSystemTime(t+=1200);expect(await call()).toMatchObject({stage:'preview',count:i+2});
+  }
+  const kinds=x.sent.mock.calls.map(c=>c[1].kind);expect(kinds.filter(k=>k==='saved-begin')).toHaveLength(1);expect(kinds.filter(k=>k==='saved-rebind')).toHaveLength(2);
+  expect(kinds.filter(k=>k==='saved-next')).toHaveLength(3);expect(kinds.filter(k=>k==='saved-final')).toHaveLength(1);
 });

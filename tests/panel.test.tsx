@@ -456,3 +456,13 @@ it('☰ 판정 사유는 후속 목록 진단이 도착한 뒤 중단되어도 �
   await click('이 대화로 이동');await act(async()=>{await vi.advanceTimersByTimeAsync(1);});await act(async()=>{await vi.advanceTimersByTimeAsync(1250);});
   expect(host.textContent).toContain('목록 변경');expect(host.textContent).toContain('최근 메뉴 판정: verified-leaf-menu');
 });
+it('최근 복귀 결과와 확인 수는 후속 중단 메시지에서도 유지한다',async()=>{
+  let b=apply(parseBook(undefined),{kind:'root',name:'시험',title:'A',marks:evidence(productScene(1).capture)});const plot=b.plots[0];
+  b=apply(b,{kind:'branch',plot:plot.id,parent:plot.nodes[0].id,title:'B',choice:'',marks:evidence(productScene(2).capture)});
+  productStorage(b);view=productScene(2);view.frames.unshift({frameId:0,visible:true,screen:'main',documentId:'top-proof'});
+  await productMount();await treeNode('A');
+  vi.mocked(panel.savedTravel).mockResolvedValueOnce({stage:'finding',count:2,returnTrace:{attempt:2,result:'rebuilt-list',mode:'manual',click:{scope:'top',native:true,semantic:false,toolbar:true,labelled:false,icon:true}}})
+    .mockResolvedValueOnce({stage:'stopped',count:0,reason:'탭 변경'}).mockResolvedValue(null);
+  await click('이 대화로 이동');await act(async()=>{await vi.advanceTimersByTimeAsync(1);});await act(async()=>{await vi.advanceTimersByTimeAsync(1250);});
+  expect(host.textContent).toContain('탭 변경');expect(host.textContent).toContain('2개 항목 확인');expect(host.textContent).toContain('최근 목록 복귀 · rebuilt-list');
+});
