@@ -83,13 +83,18 @@ export class SavedPicker{
   private expanded=false;private scrolls=0;private shifted=0;private seen=new WeakSet<Element>();
   private token='';private started=0;private picked=0;private last=-Infinity;private expiry:ReturnType<typeof setTimeout>|undefined;
   constructor(private d:Document,private now=Date.now){}
+  reviewedMenu(token:string,old:string):Element|null{
+    if(!this.reviewing||!this.inPreview||!this.valid(token)||this.lastTitle!==old)return null;
+    const row=this.batch!.rows[this.plan.order[this.picked-1]];
+    return row&&row.button.firstElementChild?.textContent?.trim()===old?row.menu:null;
+  }
   wasList(token:string,e:Element){return this.owned(token)&&this.inPreview&&this.batch?.list===e;}
   cancel(){this.mutations?.disconnect();this.mutations=null;clearTimeout(this.expiry);this.lastTitle=null;this.plan={order:[],matches:0};this.batch=null;this.token='';this.signatures=null;this.inPreview=false;this.dirty=false;}
-  begin(token:string,expanded=false,hint?:string,reviewing=false){this.cancel();this.reviewing=reviewing;this.expanded=expanded;const batch=snapshot(this.d);if(!batch)return false;
+  begin(token:string,expanded=false,hint?:string,reviewing=false,recheck=false){const budget=recheck&&this.token===token?{scrolls:this.scrolls,started:this.started}:null;this.cancel();this.reviewing=reviewing;this.expanded=expanded;const batch=snapshot(this.d);if(!batch)return false;
     this.plan=titlePlan(batch.rows.map(r=>r.button.firstElementChild!.textContent??''),expanded?hint:undefined);
-    this.batch=batch;this.token=token;this.scrolls=0;this.shifted=0;this.seen=new WeakSet();
+    this.batch=batch;this.token=token;this.scrolls=budget?.scrolls??0;this.shifted=0;this.seen=new WeakSet();
     // 표시 문구를 복사해 유지하지 않는다. 본문 재사용·변경은 보수적으로 탐색을 끝낸다.
-    this.observe(batch);this.signatures=expanded?stamps(batch,token):null;this.started=this.now();this.picked=0;this.last=-Infinity;this.expiry=setTimeout(()=>this.cancel(),this.expanded?SCAN_MS:60000);return true;}
+    this.observe(batch);this.signatures=expanded?stamps(batch,token):null;this.started=budget?.started??this.now();this.picked=0;this.last=-Infinity;this.expiry=setTimeout(()=>this.cancel(),this.expanded?SCAN_MS:60000);return true;}
   owned(token:string){this.drain();return (!this.dirty||this.inPreview)&&!!this.batch&&this.token===token&&this.now()-this.started<(this.expanded?SCAN_MS:60000);}
   valid(token:string){
     const old=this.batch;this.drain();if(this.dirty)return false;

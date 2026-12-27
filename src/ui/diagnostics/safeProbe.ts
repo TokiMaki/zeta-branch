@@ -13,4 +13,5 @@ function pick(o:unknown,keys:string){if(!o||typeof o!=='object')return null;cons
 const title='screen reason surfaces menu promptSeen fields fieldType edit remove cancel complete unique disabled form native surface';
 const shape='surface buttons save skip cancel overwrite remove confirm other fields native disabled form candidate';
 export const safeTitle=(r:{top:unknown;frame:unknown;frameReason:unknown})=>({top:pick(r.top,title),frame:pick(r.frame,title),...pick(r,'frameReason')});
-export const safeProtection=(o:unknown)=>{if(!o||typeof o!=='object')return null;const r=o as Record<string,unknown>;return {before:pick(r.before,shape),after:pick(r.after,shape),...pick(r,'outcome promptClosedObserved destinationVerified preservation')};};
+type SafeTrace={before:ReturnType<typeof pick>;after:ReturnType<typeof pick>;destinationVerified?:boolean;preservation?:string;outcome?:string;promptClosedObserved?:boolean};
+export const safeProtection=(o:unknown):SafeTrace|null=>{if(!o||typeof o!=='object')return null;const r=o as Record<string,unknown>;return {before:pick(r.before,shape),after:pick(r.after,shape),...pick(r,'outcome promptClosedObserved destinationVerified preservation')};};

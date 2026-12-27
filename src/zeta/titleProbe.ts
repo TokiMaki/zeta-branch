@@ -30,7 +30,7 @@ function within(root:Element){
     disabled:buttons.some(disabled)||fields.some(disabled),form:!!root.closest('form')||!!root.querySelector('form')||[...buttons,...fields].some(e=>!!e.closest('form')||e.hasAttribute('form')),
     native:buttons.length>0&&buttons.every(e=>e.localName==='button'),surface:root.matches(dialog)?'semantic':'container'};
 }
-export function inspectTitleSurface(doc:Document){
+export function inspectTitleSurface(doc:Document,verifiedBox?:(box:Element)=>void){
   const blank={surfaces:0,menu:false,promptSeen:false,fields:0,fieldType:'none-or-multiple',edit:0,remove:0,cancel:0,complete:0,unique:false,disabled:false,form:false,native:false,surface:'none'};
   if(doc.hidden)return {...blank,screen:'unknown',reason:'hidden-document'};
   const root=doc.body;if(!root)return {...blank,screen:'unknown',reason:'no-body'};
@@ -55,6 +55,7 @@ export function inspectTitleSurface(doc:Document){
   if(kept.length!==1)return {...blank,surfaces:cap(kept.length),screen:'unknown',reason:kept.length?'ambiguous-containers':seeds.length?'no-local-match':'no-visible-markers'};
   const [box,d]=kept[0];const overlap=semantic.some(s=>s!==box&&!s.contains(box));
   const reason=overlap?'competing-surface':!d.unique||d.promptSeen&&d.fields!==1?'ambiguous-or-missing-controls':d.disabled?'disabled-control':d.promptSeen&&d.remove?'mixed-actions':'structure-observed';
+  if(reason==='structure-observed')verifiedBox?.(box);
   return {...d,surfaces:1,screen:d.promptSeen?'title-dialog':'actions-menu',reason};
 }
 export type TitleProbe=ReturnType<typeof inspectTitleSurface>;

@@ -4,11 +4,11 @@ import type {Book} from './model';
 import {compareMarks,evidence,type Mark} from './identity';
 import {locate} from './scenes';
 export const LIMIT=24,SCAN_TIME=120000,ARRIVAL_TIME=60000,SAMPLE_GAP=750,WAIT_PREVIEW=7500;
-export type Stage='title-review'|'title-confirmed'|'opening'|'manual-menu'|'manual-return'|'save-check'|'transition'|'finding'|'preview'|'found'|'waiting'|'moved'|'arrived'|'offscreen'|'changed'|'stopped';
+export type Stage='title-working'|'title-submitted'|'title-review'|'title-confirmed'|'opening'|'manual-menu'|'manual-return'|'save-check'|'transition'|'finding'|'preview'|'found'|'waiting'|'moved'|'arrived'|'offscreen'|'changed'|'stopped';
 export type Status={nextPollMs?:number;elapsedMs?:number;searchMode?:'priority'|'sequential';sequentialPosition?:number;oldTitle?:string;newTitle?:string;stage:Stage;returnTrace?:import('../zeta/previewReturn').ReturnTrace;diagnostic?:import('../zeta/nativeNavigation').SafeSurface;reason?:string;count:number;shape?:ContinueShape};
 type Baseline={docs:string[];visible:string|null;marks:Mark[]};
 type Sample={doc:string;marks:Mark[];at:number};
-export type Run={matchedMs?:number;sourcePosition?:number;titleHint?:string;reviewTitle?:string;began?:number;searchMode?:'priority'|'sequential';token:string;root:string;checkpoint:string|null;target:string;window:number;since:number;until:number;
+export type Run={titleSubmittedAt?:number;verifyTitleOnly?:boolean;titleReturning?:boolean;titleBackArmed?:boolean;ordinalBase?:number;titleSession?:{old:string;next:string;active:boolean};manualAt?:number;nextRoot?:string;rebound?:boolean;priorRoot?:string;matchedMs?:number;sourcePosition?:number;titleHint?:string;reviewTitle?:string;began?:number;searchMode?:'priority'|'sequential';token:string;root:string;checkpoint:string|null;target:string;window:number;since:number;until:number;
   count:number;phase:'pick'|'preview'|'arrive';base:Baseline|null;sample:Sample|null;pickedAt:number;found:Sample|null;preflight?:boolean;armed?:boolean;originDoc?:string;pendingReturn?:boolean;backClickedAt?:number;backStarted?:boolean;returnTrace?:import('../zeta/previewReturn').ReturnTrace;manualOpen?:boolean;menuClickedAt?:number;manualBack?:boolean;finalStarted?:boolean;pausedForDialog?:boolean;unknownDialog?:boolean;lastScroll?:number;shape?:ContinueShape};
 export const rootOf=(v:Dashboard)=>v.frames.find(f=>f.frameId===0&&f.visible)?.documentId;
 export const docOf=(v:Dashboard)=>v.frames.find(f=>f.frameId!==0&&f.frameId===v.selectedFrameId&&f.visible)?.documentId;
@@ -28,6 +28,7 @@ export async function advance(r:Run,v:Dashboard,book:Book,io:IO):Promise<Status>
   if(r.phase==='arrive'){
     if(v.screen==='preview'&&doc&&r.found&&doc===r.found.doc&&locate(book.plots,marks,true).id===r.target)return r.pausedForDialog?stop('확인창이 닫혔지만 전환되지 않았어요. 이어하기를 다시 누르지 않아요.'):state(r.finalStarted?'transition':'found');
     if(v.screen==='loading'||v.screen==='unknown'||v.screen==='main')return state('waiting');
+    if(v.screen==='chat'&&r.manualAt!==undefined&&now-r.manualAt<6000&&(!doc||marks.length<3))return state('waiting');
     if(v.screen!=='chat'||listOpen(v)||!doc||locate(book.plots,marks).id!==r.target)return stop('도착 대화가 일치하지 않거나 근거가 부족해요.');
     const result=await io.jump(doc);return result==='unverified'?stop('이동 직전 문서나 행을 확인할 수 없어요.'):state(result);
   }

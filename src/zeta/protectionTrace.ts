@@ -31,11 +31,12 @@ export class ProtectionTrace{
  arm(run:string){if(this.run===run)return;this.stop();this.run=run;this.before=null;this.after=null;this.arrived=this.closed=this.sawOther=false;this.at=0;}
  capture(e:Event,run:string,verified:boolean){
   if(!verified||e.type!=='click'||!e.isTrusted||this.doc.hidden||!run||run!==this.run||this.before||!(e.target instanceof Element))return;
+  if(e instanceof MouseEvent&&(e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey))return;
   const b=e.target.closest('button');if(!b||!visibleControl(b)||b.disabled||b.form||b.closest(modal+',form,[data-testid="saved-room-list-scroll"]')||b.textContent?.trim()!=='대화 이어하기')return;
   this.before=protectionShape(this.doc);this.at=this.now();
   const sample=()=>{this.throttle=undefined;this.sample();};this.obs=new MutationObserver(()=>{if(!this.throttle){this.sample();this.throttle=setTimeout(sample,35);}});
   this.obs.observe(this.doc.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['class','style','hidden','open','aria-hidden','aria-modal','role','disabled']});
-  this.doc.addEventListener('click',this.manualSample,{capture:true,passive:true});this.throttle=setTimeout(sample,0);this.expiry=setTimeout(()=>this.stop(),30000);
+  this.doc.addEventListener('click',this.manualSample,{capture:true,passive:true});this.throttle=setTimeout(sample,0);this.expiry=setTimeout(()=>this.stop(),30000);return true;
  }
  sample(){if(!this.before||this.doc.hidden||this.now()-this.at>60000)return;const s=protectionShape(this.doc);
   if(s.candidate){this.after=s;this.sawOther=true;}else if(s.surface!=='none'){this.sawOther=true;if(!this.after?.candidate)this.after=s;}

@@ -16,7 +16,7 @@ async function setup(start=0,sourceEnd=12){
   let child={frameId:2,documentId:'child-doc',url:'https://frame.pingpong.ai/',parentFrameId:0,documentLifecycle:'active'};
   let active=1,hit=true,screen='chat',probe='',end=sourceEnd,offset=0,collectedAt=9900;
   let armAction=()=>{},liveRow=true,focus=1,block=async()=>{},connected=true;
-  let pickedTitle='새 제목';
+  let pickedTitle='새 제목',actualFinal=false,writerStep='manual-opener';
   let localEnabled=true,topScreen='main',notice='clear',adapter=false,rightMenu=false,hint=false;
   const session:Record<string,unknown>={'zeta.observe.1':true};
   let activated=(_v:{tabId:number;windowId:number})=>{},focusChanged=(_v:number)=>{},removed=(_v:number)=>{},committed=(_v:{frameId:number;tabId:number;url:string})=>{};
@@ -41,7 +41,8 @@ async function setup(start=0,sourceEnd=12){
       case 'saved-rebind':value='rebuilt-list';break;
       case 'saved-plan':value={matches:1,source:2,title:pickedTitle};break;
       case 'saved-next':value='picked';break;
-      case 'saved-final':value={decision:adapter?'started':'manual',shape:{unexpectedNotice:false,labels:1,control:'unverified',preservation:'unverified'}};break;
+      case 'saved-title-apply':value=writerStep;break;
+      case 'saved-final':value={decision:adapter?'started':'manual',shape:{unexpectedNotice:false,labels:1,control:actualFinal?'verified-structure':'unverified',preservation:'unverified'}};break;
       case 'branch-verify-row':value=liveRow;break;
       case 'branch-arm':tokens.set(target.documentId!,m.token!);armAction();value=true;break;
       default:value=true;
@@ -62,7 +63,7 @@ async function setup(start=0,sourceEnd=12){
   const signal=(scope:'chat'|'top'='chat',seq=1,command=true)=>({kind:'click',scope,seq,at:Date.now(),command,token:tokens.get(scope==='chat'?child.documentId:top.documentId)!,
     tag:'button',role:'none',row:scope==='chat'?{index:10,idHash:hash(10+offset),special:false,activeSlide:false}:null} satisfies BranchSignal);
   const emit=(s:BranchSignal=signal(),from:chrome.runtime.MessageSender=sender())=>send({protocol:'zeta-branch-signal-1',signal:s},from);
-  return {session,setTitle:(s:string)=>{pickedTitle=s;},setTop:(s:string)=>{topScreen=s;},connection:(v:boolean)=>{connected=v;},unrelated:()=>{localEnabled=false;},holdCapture:()=>{
+  return {session,verifiedManual:()=>{actualFinal=true;},writer:(step:string)=>{writerStep=step;},changeRoot:(url=top.url,kind='link')=>{top.documentId+='-new';top.url=url;committed({tabId:1,frameId:0,url,documentId:top.documentId,transitionType:kind,transitionQualifiers:[]} as Parameters<typeof committed>[0]);},setTitle:(s:string)=>{pickedTitle=s;},setTop:(s:string)=>{topScreen=s;},connection:(v:boolean)=>{connected=v;},unrelated:()=>{localEnabled=false;},holdCapture:()=>{
     let release!:()=>void,enter!:()=>void;const entered=new Promise<void>(r=>{enter=r;});
     const gate=new Promise<void>(r=>{release=r;});block=async()=>{block=async()=>{};enter();await gate;};return {entered,release};
   },activate:(id:number)=>{active=id;activated({tabId:id,windowId:1});},focus:(id:number)=>{focus=id;focusChanged(id);},
@@ -547,3 +548,38 @@ it('제목 진단은 관찰이 꺼져도 상위 및 유일한 가시 자식 문�
  expect(x.sent.mock.calls.some(c=>['capture','meta','branch-arm'].includes(c[1].kind))).toBe(false);
 });
 it('가려진 자식을 진단하지 않는다',async()=>{const x=await setup();x.hide();const v=await x.panel('saved-title-probe');expect(v.value).toMatchObject({frame:null,frameReason:'no-visible-frame'});expect(x.sent.mock.calls.filter(c=>c[1].kind==='saved-title-probe')).toHaveLength(1);});
+
+it.each(['room','checkpoint','cancel-before-rebind','wrong-destination','reload','old-frame','late'])('2.3.2 단일 직접 전환 → 문서 교체 → 확정 결과/개수: %s',async mode=>{
+ const x=await setup(),v=(await x.panel()).value!,marks=evidence(v.capture),a=apply(parseBook(undefined),{kind:'root',name:'시험',title:'대상',marks}),p=a.plots[0];
+ const b=apply(a,{kind:'scene',plot:p.id,node:p.nodes[0].id,title:'장면',memo:'',proof:atRow(v.capture,4)!,witness:nearby(marks,4)});
+ Object.assign(chrome.storage.local,{get:async()=>({[KEY]:b})});
+ const run=crypto.randomUUID(),req={protocol:'zeta-branch-panel-1',run,automatic:true,windowId:1,expectedDoc:'top-doc',expectedTabId:1,...(mode==='checkpoint'?{checkpoint:b.plots[0].scenes[0].id}:{node:p.nodes[0].id})};
+ const sender={id:'ext',url:'chrome-extension://ext/sidepanel.html'},call=async(kind='saved-step')=>(await x.send({...req,kind},sender)).value;
+ x.verifiedManual();x.hide();x.setTop('saved-rooms');expect(await call('saved-start')).toMatchObject({stage:'preview',count:1});
+ x.setTop('main');x.show();x.replace(0,12);x.setScreen('preview');x.mapRows(r=>({...r,idHash:hash(r.index)}));vi.setSystemTime(11200);await call();vi.setSystemTime(12400);expect(await call()).toMatchObject({stage:'found',count:1});
+ const cur=x.sender('top');await x.send({protocol:'zeta-manual-hop-1',run,kind:'click',trace:{before:{surface:'none'},after:null,destinationVerified:false,outcome:'transition-unconfirmed',preservation:'unverified',private:'NEVER'}},mode==='old-frame'?{...cur,documentId:'old'}:cur);
+ if(mode==='cancel-before-rebind')await call('saved-cancel');if(mode==='late')vi.setSystemTime(20000);
+ x.changeRoot(undefined,mode==='reload'?'reload':'link');x.replace(0,12);x.setScreen('chat');if(mode==='wrong-destination')x.mapRows(r=>({...r,idHash:hash(r.index+500)}));
+ const expected=mode==='room'?'arrived':mode==='checkpoint'?'moved':'stopped';
+ expect(await call()).toMatchObject({stage:expected,count:1});expect(await call('saved-result')).toMatchObject({stage:expected,count:1});
+ expect(x.sent.mock.calls.filter(c=>c[1].kind==='scene-jump')).toHaveLength(mode==='checkpoint'?1:0);
+ if(expected!=='stopped'){await x.send({protocol:'zeta-saved-interrupt-1',run},cur);expect(await call()).toMatchObject({stage:expected,count:1});
+  const output=await call('saved-title-probe');expect(output).toMatchObject({protection:{destinationVerified:true,preservation:'unverified',outcome:'arrival-without-observed-prompt'}});expect(JSON.stringify(output)).not.toContain('NEVER');}
+});
+it.each(['success','wrong-old-approval','wrong-new-approval','identity-changed','save-not-reflected'])('2.3.2 명시적 승인→단발 제출→새 목록 재진입과 ID 재확인: %s',async mode=>{
+ const x=await setup(),m=evidence((await x.panel()).value!.capture),b=apply(parseBook(undefined),{kind:'root',title:'새 제목',name:'시험',marks:m,titles:{pending:'새 제목'}});
+ Object.assign(chrome.storage.local,{get:async()=>({[KEY]:b})});vi.stubGlobal('navigator',{locks:{request:async(_k:string,fn:()=>Promise<unknown>)=>fn()}});
+ const req={protocol:'zeta-branch-panel-1',windowId:1,expectedTabId:1,expectedDoc:'top-doc',run:crypto.randomUUID(),node:b.plots[0].nodes[0].id,automatic:true,reviewTitle:true};
+ const sender={id:'ext',url:'chrome-extension://ext/sidepanel.html'},call=async(kind='saved-step',rest={})=>(await x.send({...req,kind,...rest},sender)).value;
+ x.setTitle('기존');x.hide();x.setTop('saved-rooms');await call('saved-start');x.show();x.replace(0,12);x.setTop('main');x.setScreen('preview');x.mapRows(r=>({...r,idHash:hash(r.index)}));
+ vi.setSystemTime(11200);await call();vi.setSystemTime(12400);expect(await call()).toMatchObject({stage:'title-review'});expect(await call()).toMatchObject({stage:'title-review'});
+ const stage=await call('saved-approve-title',{approvedOld:mode==='wrong-old-approval'?'다름':'기존',approvedNew:mode==='wrong-new-approval'?'다름':'새 제목'});
+ if(mode.includes('approval')){expect(stage).toMatchObject({stage:'stopped'});expect(x.sent.mock.calls.some(c=>c[1].kind==='saved-title-apply')).toBe(false);return;}
+ expect(stage).toMatchObject({stage:'title-working'});x.writer('submitted');
+ if(mode==='identity-changed'){x.mapRows(r=>({...r,idHash:hash(r.index+999)}));expect(await call()).toMatchObject({stage:'stopped'});expect(x.localSet).not.toHaveBeenCalled();return;}
+ expect(await call()).toMatchObject({stage:'title-working'});expect(x.localSet).not.toHaveBeenCalled();
+ x.hide();x.setTop('saved-rooms');await call();vi.setSystemTime(14800);expect(await call()).toMatchObject({stage:'preview',count:2});
+ if(mode==='success')x.setTitle('새 제목');x.show();x.replace(0,12);x.setTop('main');vi.setSystemTime(16000);await call();vi.setSystemTime(17200);
+ expect(await call()).toMatchObject({stage:mode==='success'?'title-confirmed':'stopped',count:2});expect(x.localSet).toHaveBeenCalledTimes(mode==='success'?1:0);
+ expect(x.sent.mock.calls.filter(c=>c[1].kind==='saved-title-authorize')).toHaveLength(1);expect(x.sent.mock.calls.some(c=>c[1].kind==='saved-final')).toBe(false);
+});

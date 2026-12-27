@@ -1,3 +1,4 @@
+import {TitleApply,previewMenu} from '../../zeta/titleApply';
 import {ChatMenuOpener} from '../../zeta/chatMenuOpener';
 import {PreviewReturn} from '../../zeta/previewReturn';
 import {ContinueOnce,verifiedFinal} from '../../zeta/continueGate';
@@ -97,24 +98,29 @@ for(const k of ['pointerdown','touchstart','keydown','wheel','input','submit','c
   document.addEventListener(k,e=>{if(e.isTrusted)opener.intervened();},{capture:true,passive:true});
 function boundOnly(){const fs=arm&&arm.until>Date.now()?[...arm.bindings.values()].filter(hit):[];
   return fs.length===1&&[...document.querySelectorAll('iframe')].filter(hit).length===1?fs[0]:null;}
-let guard='',until=0,lastInput=0;
+let guard='',until=0,lastInput=0;let writer:{run:string;tool:TitleApply}|null=null;
 const trace=new ProtectionTrace(document);
 let finalVerified='',finalStillVerified:(()=>boolean)|null=null;
-document.addEventListener('click',e=>{if(topHere&&arrival&&guard&&guard===finalVerified&&Date.now()<until)trace.capture(e,guard,finalStillVerified?.()===true);},{capture:true,passive:true});
+let manualHop:{run:string;at:number;kinds:Set<string>}|null=null;
+function reportHop(kind:string){if(!manualHop||manualHop.run!==guard||Date.now()-manualHop.at>6000||manualHop.kinds.has(kind))return false;
+  manualHop.kinds.add(kind);trace.sample();void chrome.runtime.sendMessage({protocol:'zeta-manual-hop-1',run:guard,kind,trace:trace.read()}).catch(()=>{});return true;}
+document.addEventListener('click',e=>{if(topHere&&arrival&&guard&&guard===finalVerified&&Date.now()<until&&trace.capture(e,guard,finalStillVerified?.()===true)){
+  manualHop={run:guard,at:Date.now(),kinds:new Set()};reportHop('click');
+}},{capture:true,passive:true});
 let arrival=false;const returning=new PreviewReturn(document,topHere?'top':'frame');let backAttempt=0;let backFrame:HTMLIFrameElement|null=null;
-function clearGuard(keepPicker=false){if(!keepPicker){picker.cancel();returning.clear();}backAttempt=0;backFrame=null;guard='';until=0;arrival=false;}
+function clearGuard(keepPicker=false){if(!keepPicker){picker.cancel();returning.clear();}backAttempt=0;backFrame=null;manualHop=null;writer=null;guard='';until=0;arrival=false;}
 function interrupted(){lastInput=Date.now();if(guard&&lastInput<until){const run=guard;clearGuard();
   void chrome.runtime.sendMessage({protocol:'zeta-saved-interrupt-1',run}).catch(()=>{});}}
 for(const name of ['pointerdown','keydown','wheel','touchstart','click','contextmenu','submit','input'])
-  document.addEventListener(name,e=>{if(!e.isTrusted||arrival&&probe.expectedManual(e))return;
+  document.addEventListener(name,e=>{if(!e.isTrusted||writer?.run===guard&&writer.tool.manual(e)||arrival&&probe.expectedManual(e))return;
     if(guard&&Date.now()<until&&backAttempt&&returning.observe(e,guard)){
       const click=returning.capture();if(click&&e.type==='click')void chrome.runtime.sendMessage({protocol:'zeta-return-click-1',run:guard,attempt:backAttempt,click}).catch(()=>{});
       return;
     }
     interrupted();},{capture:true,passive:true});
-window.addEventListener('pagehide',()=>{if(topHere){interrupted();clearGuard();}});
-for(const kind of ['hashchange','popstate'])window.addEventListener(kind,()=>{if(topHere&&!returning.historyReturn(guard,backAttempt,kind)){interrupted();clearGuard();}});
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&topHere){interrupted();clearGuard();}});
+window.addEventListener('pagehide',()=>{if(topHere){if(!reportHop('pagehide'))interrupted();clearGuard();}});
+for(const kind of ['hashchange','popstate'])window.addEventListener(kind,()=>{if(topHere&&!reportHop(kind)&&!returning.historyReturn(guard,backAttempt,kind)){interrupted();clearGuard();}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&topHere&&!reportHop('hidden')){interrupted();clearGuard();}});
 chrome.runtime.onMessage.addListener((m,sender,respond)=>{
   if(sender.id!==chrome.runtime.id || m?.protocol!==protocol || (!topHere && !directChild)) return false;
   async function run() {
@@ -128,6 +134,18 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
       case 'saved-release':if(guard===m.run)clearGuard(m.keepPicker===true);return true;
       case 'saved-arrival':if(guard!==m.run||!Number.isSafeInteger(m.until)||m.until<=Date.now()||m.until>Date.now()+65000)return false;picker.cancel();until=m.until;arrival=true;return true;
       case 'saved-owned':return topHere&&guard===m.run&&Date.now()<until&&picker.owned(m.run);
+      case 'saved-title-frame-clear':return directChild&&guard===m.run&&!document.hidden&&Date.now()<until&&probe.read(null).notice==='clear'&&!inspectTitleSurface(document).surfaces;
+      case 'saved-title-closed':{
+        if(!topHere||guard!==m.run||document.hidden||Date.now()>=until)return false;
+        const title=inspectTitleSurface(document);if(title.screen==='title-dialog'&&title.reason==='structure-observed')return 'dialog';
+        const nav=probe.read(native());return title.surfaces===0&&nav.notice==='clear'&&!nav.rightMenu;
+      }
+      case 'saved-title-authorize':{
+        if(!topHere||writer||guard!==m.run||typeof m.old!=='string'||typeof m.next!=='string'||!picker.owned(m.run)||!boundOnly()||inspectTitleSurface(document).surfaces!==0||picker.summary(m.run,true)?.title!==m.old)return false;
+        const frame=boundOnly(),live=()=>guard===m.run&&Date.now()<until&&!document.hidden&&frame!==null&&boundOnly()===frame&&picker.owned(m.run);
+        writer={run:m.run,tool:new TitleApply(document,m.old,m.next,()=>picker.reviewedMenu(m.run,m.old)??(verifiedFinal(document,true,live).proof?.identified()?previewMenu(document,frame):null),live)};return true;
+      }
+      case 'saved-title-apply':return topHere&&writer?.run===m.run&&guard===m.run&&Date.now()<until?writer!.tool.step():'stopped';
       case 'saved-title-probe':return !document.hidden?inspectTitleSurface(document):null;
       case 'saved-protection-read':return topHere&&!document.hidden?trace.read():null;
       case 'saved-protection-landed':if(topHere)trace.landed(m.run);return true;
@@ -137,6 +155,7 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         probe.watch(m.run,m.until);return probe.read(native());
       }
       case 'saved-back-arm':{
+        if(writer?.run===m.run)writer=null;
         if(guard!==m.run||Date.now()>=until||!Number.isInteger(m.attempt)||m.attempt<1||m.attempt>24)return false;
         const bound=topHere&&arm&&arm.until>Date.now()?[...arm.bindings.values()].filter(hit):[];
         backFrame=bound.length===1?bound[0]:null;backAttempt=m.attempt;returning.arm(m.run,m.attempt);return true;
@@ -172,7 +191,7 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         if(decision==='manual'&&shape.control==='verified-structure'&&live()){trace.arm(m.run);finalVerified=m.run;finalStillVerified=()=>!!candidate.proof?.identified();}
         return {decision,shape};
       }
-      case 'saved-begin':if(finalRun!==m.run){finalRun=m.run;finalGate=new ContinueOnce();}return topHere&&guard===m.run&&Date.now()<until&&picker.begin(m.run,m.expanded===true,typeof m.hint==='string'?m.hint:undefined,m.review===true);
+      case 'saved-begin':if(finalRun!==m.run){finalRun=m.run;finalGate=new ContinueOnce();}return topHere&&guard===m.run&&Date.now()<until&&picker.begin(m.run,m.expanded===true,typeof m.hint==='string'?m.hint:undefined,m.review===true,m.recheck===true);
       case 'saved-plan':return topHere&&guard===m.run&&Date.now()<until?picker.summary(m.run,m.review===true):null;
       case 'saved-valid':return topHere&&guard===m.run&&Date.now()<until&&picker.valid(m.run);
       case 'saved-next':return topHere&&guard===m.run&&Date.now()<until?picker.next(m.run,m.ordinal):'unsafe';

@@ -487,3 +487,24 @@ it('관찰을 켜지 않고 로그의 현재 구조 버튼으로 읽고 선택�
   await copy('저장 보호 진단');const b=write.mock.calls[1][0];expect(b).toContain('save-prompt-candidate');expect(b).not.toMatch(/PRIVATE|frameReason/);expect(host.textContent).not.toContain('PRIVATE');
  } finally {Reflect.deleteProperty(navigator,'clipboard');}
 });
+
+it('2.3.2 제품 패널의 구·신 제목 승인 버튼만 쓰기 단계를 요청하고 단발 완료를 유지한다',async()=>{
+ const b=apply(parseBook(undefined),{kind:'root',name:'시험',title:'노드',marks:evidence(productScene(1).capture),titles:{pending:'변경'}});
+ productStorage(b);view=productScene(1);view.frames.unshift({frameId:0,visible:true,screen:'main',documentId:'top-proof'});await productMount();
+ vi.mocked(panel.savedTravel).mockResolvedValueOnce({stage:'title-review',count:2,oldTitle:'기존',newTitle:'변경'}).mockResolvedValueOnce({stage:'title-working',count:2}).mockResolvedValueOnce({stage:'title-confirmed',count:3}).mockResolvedValue(null);
+ await click('대상 확인 및 제목 적용 안내');await act(async()=>{await vi.advanceTimersByTimeAsync(1)});expect(host.textContent).toContain('현재 제목: 기존');
+ expect(vi.mocked(panel.savedTravel).mock.calls.map(x=>x[0])).toEqual(['saved-start']);await click('이 대화의 제목 변경 승인');
+ expect(vi.mocked(panel.savedTravel).mock.calls[1]).toMatchObject(['saved-approve-title',{run:vi.mocked(panel.savedTravel).mock.calls[0][1].run},{approvedOld:'기존',approvedNew:'변경'}]);
+ await act(async()=>{await vi.advanceTimersByTimeAsync(1300)});expect(host.textContent).toContain('제타 제목 재확인 및 연결 완료');
+ await act(async()=>window.dispatchEvent(new Event('pagehide')));expect(host.textContent).toContain('3개 항목 확인');expect(host.textContent).not.toContain('패널이 숨겨져');
+});
+it('2.3.2 같은 방 이동 요청의 일시적인 탭 미확인과 후속 중단 응답이 검증된 도착을 덮지 않는다',async()=>{
+ let b=apply(parseBook(undefined),{kind:'root',name:'시험',title:'A',marks:evidence(productScene(1).capture)});const p=b.plots[0];
+ b=apply(b,{kind:'branch',plot:p.id,parent:p.nodes[0].id,title:'B',choice:'',marks:evidence(productScene(2).capture)});
+ productStorage(b);view=productScene(2);view.frames.unshift({frameId:0,visible:true,screen:'main',documentId:'first'});await productMount();await treeNode('A');
+ vi.mocked(panel.savedTravel).mockResolvedValueOnce({stage:'found',count:2}).mockResolvedValueOnce({stage:'stopped',count:0}).mockResolvedValueOnce({stage:'arrived',count:2}).mockResolvedValue(null);
+ await click('이 대화로 이동');await act(async()=>{await vi.advanceTimersByTimeAsync(1)});
+ const last=view;view={...view,tabId:null,screen:'unknown',frames:[],capture:null};await click('다시 확인');view=last;await click('다시 확인');
+ await act(async()=>{await vi.advanceTimersByTimeAsync(1250)});expect(host.textContent).toContain('목적지 대화 도착 확인');expect(host.textContent).toContain('2개 항목 확인');
+ expect(vi.mocked(panel.savedTravel).mock.calls.map(c=>c[0])).toEqual(['saved-start','saved-step','saved-result']);
+});
