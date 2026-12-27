@@ -24,6 +24,7 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
   const [sequential,setSequential]=useState(false);
   const [hint,setHint]=useState(''),[applyTitle,wantTitle]=useState(false);
   const [cross,setCross]=useState<(SavedRequest&{node:string})|null>(null);
+  const latest=useRef(v);latest.current=v;
   const frame=useRef<{v:Dashboard|null;candidate?:string;plot?:string;node?:string}|null>(null),alive=useRef(true),lock=useRef(false);
   const seq=useRef(0);async function reload(){const n=++seq.current;try{const next=await readBook();if(alive.current&&seq.current===n){setBook(next);setFault('');}}catch(e){if(alive.current&&seq.current===n){setBook(null);setFault(e instanceof Error?e.message:'로컬 기록을 읽지 못했습니다.');}}}
   useEffect(()=>{alive.current=true;void reload();const changed=(d:Record<string,unknown>,a:string)=>{if(a==='local'&&KEY in d)void reload();};
@@ -58,7 +59,7 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
     setName('새 이야기');setChoice(f==='rename'?edge?.choice??'':'');setParent(f==='candidate'?source??'':'');
   }
   async function mutate(build:()=>Promise<Op>){
-    if(!book||lock.current)return false;lock.current=true;setSaving(true);setFault('');
+    if(!book||lock.current)return false;const editOrigin=frame.current?.v;lock.current=true;setSaving(true);setFault('');
     try{let op:Op|null=null;const next=await commit(book.revision,async()=>{op=await build();return op;});
       if(!alive.current)return false;seq.current++;setBook(next);setForm(null);setNote('이 기기에 저장했어요.');
       if((op as Op|null)?.kind==='root'){const p=next.plots.at(-1)!;switchPlot(p.id);select(p.nodes[0].id);}
@@ -67,7 +68,18 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
       const saved=op as Op|null;
       if(saved&&(saved.kind==='root'||saved.kind==='branch'||saved.kind==='rename')&&saved.titles?.pending){
         const node=saved.kind==='root'?next.plots.at(-1)?.nodes[0]:saved.kind==='branch'?next.plots.find(p=>p.id===saved.plot)?.nodes.at(-1):next.plots.find(p=>p.id===saved.plot)?.nodes.find(n=>n.id===saved.node);
-        if(node&&node.title===saved.titles.pending&&node.titles?.pending===node.title)startSearch(node.id,undefined,true,node.title);
+        if(node&&node.title===saved.titles.pending&&node.titles?.pending===node.title){
+          // 기존 편집은 저장 시 열려 있던 탭·문서에만 이어 붙인다. pending을 다시 읽어 권한을 복원하지 않는다.
+          const origin=saved.kind==='rename'?editOrigin:v;
+          let snapshot=origin;const tab=origin?.tabId,source=doc(origin??null);
+          if(tab!=null&&source&&!origin?.frames.some(f=>f.frameId===0&&f.visible)){
+            const fresh=await queryDashboard(true,tab).catch(()=>null);
+            snapshot=fresh?.tabId===tab&&doc(fresh)===source&&fresh.screen===origin?.screen&&compareMarks(evidence(origin?.capture),evidence(fresh.capture),fresh.screen==='preview')==='same'?fresh:null;
+          }
+          if(!alive.current)return false;
+          if(tab==null||!snapshot||latest.current?.tabId!==tab){setNote('로컬 저장 완료 · 저장한 탭과 문서를 다시 확인할 수 없어요 [title-root-unverified]. 제타 제목은 변경하지 않았어요.');}
+          else startSearch(node.id,undefined,true,node.title,false,snapshot);
+        }
       }
       return true;
     }catch(e){if(alive.current){setFault(e instanceof Error?e.message:'저장하지 못했습니다.');}return false;}
@@ -109,12 +121,12 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
     }).then(b=>{if(active&&alive.current)setBook(b);}).catch(()=>{});},250);
     return ()=>{active=false;clearTimeout(timer);};
   },[book?.revision,current,high,v?.tabId,form]);
-  function startSearch(node:string,checkpoint?:string,reviewTitle=false,saveTitle?:string,verifyOnly=false){
-    const root=v?.frames.find(f=>f.frameId===0&&f.visible)?.documentId;
-    if(v?.tabId==null){setNote('현재 탭을 확인한 뒤 다시 시도해 주세요.');return;}
+  function startSearch(node:string,checkpoint?:string,reviewTitle=false,saveTitle?:string,verifyOnly=false,view=v){
+    const root=view?.frames.find(f=>f.frameId===0&&f.visible)?.documentId;
+    if(view?.tabId==null){setNote('현재 탭을 확인한 뒤 다시 시도해 주세요.');return;}
     if(!root&&reviewTitle){setNote('로컬 저장 완료 · 상위 문서 미확인 [title-root-unverified]. 실제 제타 제목은 변경하지 않았어요.');return;}
-    if(!root){setCross(null);travel({tab:v.tabId,target:node,preview:false,previous:''});setNote('상위 문서를 검증하지 못해 자동 탐색 대신 수동 찾기로 전환했어요.');return;}
-    travel(null);setNote('');setCross({run:crypto.randomUUID(),expectedTabId:v.tabId,expectedDoc:root,checkpoint,node,reviewTitle,saveTitle,verifyOnly,sequential});
+    if(!root){setCross(null);travel({tab:view.tabId,target:node,preview:false,previous:''});setNote('상위 문서를 검증하지 못해 자동 탐색 대신 수동 찾기로 전환했어요.');return;}
+    travel(null);setNote('');setCross({run:crypto.randomUUID(),expectedTabId:view.tabId,expectedDoc:root,checkpoint,node,reviewTitle,saveTitle,verifyOnly,sequential});
   }
   const allow=!!book&&!!chat&&!current&&!match.ambiguous&&!match.insufficient&&m.length>=3;
   const message=chat?(currentTitle?'현재 · '+currentTitle:candidate?'새 분기 · 등록 대기':match.ambiguous||match.insufficient?'현재 이야기를 확인할 수 없어요':'등록되지 않은 대화'):v?.screen==='preview'?'저장 대화 미리보기':v?.screen==='saved-rooms'?'저장 대화 목록':'제타에서 대화를 열어 주세요.';
@@ -133,7 +145,7 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
       {!plot.scenes.some(s=>s.id===selected)&&!/^(start|entry|fork):/.test(selected)&&<section className="surface"><small className="eyebrow">선택한 이야기</small><h2>{chosen.title}</h2><p>{from?from.title+' · '+(edge?.anchor!=null?edge.anchor+'번 메시지에서 분기':'사용자가 지정한 갈래'):'이 플롯의 시작 이야기'}</p>
       {edge&&<><span className="chip">{edge.method==='confirmed'?'감지 후 사용자 확인':'사용자 직접 등록'}</span>{edge.choice&&<p>{edge.choice}</p>}{edge.origin&&edge.method==='manual'&&<p>최초 감지 후 확인한 출발: {plot.nodes.find(n=>n.id===edge.origin!.parent)?.title} · #{edge.origin.anchor}. 지금 표시한 연결은 사용자가 재지정했어요.</p>}</>}
       {chosen.titles?.hint&&<p>연결된 탐색 제목: {chosen.titles.hint}</p>}
-      {chosen.titles?.pending&&<p>제타 제목 적용 대기: {chosen.titles.pending} {!cross&&<button disabled={v?.tabId==null} onClick={()=>startSearch(chosen.id,undefined,true)}>대상 확인 및 제목 적용 안내</button>}</p>}
+      {chosen.titles?.pending&&<p>제타 제목 적용 대기: {chosen.titles.pending} {!cross&&!saving&&<button disabled={v?.tabId==null} onClick={()=>startSearch(chosen.id,undefined,true)}>대상 확인 및 제목 적용 안내</button>}</p>}
       <div className="actions"><button onClick={()=>open('rename')}>이름 편집</button>{chosen.id!==current&&<button className="primary" disabled={v?.tabId==null} onClick={()=>startSearch(chosen.id)}>이 대화로 이동</button>}</div></section>}
       <details><summary>플롯 및 기록 관리</summary><div className="actions"><button onClick={()=>open('plot')}>플롯 이름 변경</button><button disabled={!allow} onClick={()=>open('manual')}>현재 대화 수동 연결</button><button disabled={!current} onClick={()=>void learn()}>현재 식별 근거 갱신</button><button onClick={()=>open('drop-node')}>선택 이야기 삭제</button><button onClick={()=>open('drop-plot')}>플롯 삭제</button></div></details></>}
     {candidate&&!form&&<section className="surface candidate"><h2>새로운 분기를 감지했어요</h2><p>출발: {nodes.find(n=>n.id===source)?.title} · {binding!.anchor}번 메시지 · {binding!.shape==='observed-tail'?'마지막 관찰 메시지':binding!.shape==='middle'?'중간 메시지':'기준점 확인'} · {binding!.basis==='direct'?'직접 근거':'우클릭 간접 근거'}</p><div className="actions"><button onClick={()=>{ignore(binding!.id);void chrome.storage.session.set({['zeta.product.ignore.'+v?.tabId]:binding!.id}).catch(()=>setFault('무시 상태를 이번 화면에서만 유지합니다.'));}}>무시</button><button className="primary" onClick={()=>open('candidate')}>분기 확인</button></div></section>}

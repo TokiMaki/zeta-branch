@@ -11,10 +11,12 @@ import {evidence} from '../src/product/identity';
 import {Product} from '../src/ui/product/Product';
 
 afterEach(()=>{vi.restoreAllMocks();vi.useRealTimers();vi.unstubAllGlobals();vi.resetModules();document.body.replaceChildren();});
-it.each(['success','unchecked','ambiguous-opener','wrong-old','not-reflected','unsafe-menu','covered-menu','covered-replaced','stale-local','wrong-target'])('저장 한 번부터 실제 제목 쓰기·재검증: %s',async mode=>{
+it.each(['success','unchecked','ambiguous-opener','wrong-old','not-reflected','unsafe-menu','covered-menu','covered-replaced','stale-local','wrong-target','edit','edit-refresh','edit-manual-refresh','edit-old-pending','edit-stale','edit-cancel','edit-other-frame','edit-missing-top','edit-no-proof','edit-ambiguous-frame','edit-lost-intent','edit-mixed-runtime','edit-unbound-origin','edit-aux-manual','edit-aux-auto','edit-aux-labelref','edit-approved-unbound','edit-competing-bind','edit-browser-competitor','edit-foreign-cover','edit-src-changed','edit-forged-origin','edit-other-doc'])('저장 한 번부터 실제 제목 쓰기·재검증: %s',async mode=>{
   const x=await setup(),v=(await x.panel()).value!,sender={id:'ext',url:'chrome-extension://ext/sidepanel.html'};
   const states:string[]=[],requests:string[]=[];vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
-  const book=apply(parseBook(undefined),{kind:'root',name:'플롯',title:'출발',marks:evidence(v.capture).map((m,i)=>({...m,h:(500+i).toString(16).padStart(64,'0')}))});
+  const editing=mode.startsWith('edit'),unchecked=mode==='unchecked'||mode==='edit-old-pending';
+  let book=apply(parseBook(undefined),{kind:'root',name:'플롯',title:'출발',marks:evidence(v.capture).map((m,i)=>({...m,h:(500+i).toString(16).padStart(64,'0')}))});
+  if(editing)book=apply(book,{kind:'branch',plot:book.plots[0].id,parent:book.plots[0].nodes[0].id,title:'편집 전',choice:'',marks:evidence(v.capture),titles:{pending:'지난 요청'}});
   const db:Record<string,unknown>={[KEY]:book},get=async()=>db,events={addListener:vi.fn(),removeListener:vi.fn()};
   Object.assign(chrome.storage.local,{get,set:async(a:Record<string,unknown>)=>{Object.assign(db,a);}});
   Object.assign(chrome.storage,{onChanged:events});Object.assign(chrome.windows,{getCurrent:async()=>({id:1,focused:true})});
@@ -22,46 +24,83 @@ it.each(['success','unchecked','ambiguous-opener','wrong-old','not-reflected','u
   const style=document.createElement('style');style.textContent='* {opacity:1; visibility:visible}';document.head.append(style);
   const host=document.createElement('div'),root=createRoot(host),stage=document.createElement('div');document.body.append(stage);
   const click=async(t:string)=>{const b=[...host.querySelectorAll('button')].find(e=>e.textContent===t);expect(b).toBeTruthy();await act(async()=>b!.click());};
-  const old=x.sent.getMockImplementation()!,tally={open:0,edit:0,input:0,done:0,remove:0,continue:0};let saved='기존',ordinal=0,run='';
+  const old=x.sent.getMockImplementation()!,tally={open:0,edit:0,input:0,done:0,remove:0,continue:0};let saved='기존',ordinal=0,run='',covered=false;const starts:{node?:string;saveTitle?:string;titleIntent?:string}[]=[];
   const bg=chrome.runtime.onMessage.addListener;let content!:(m:unknown,s:unknown,r:(v:{ok:boolean;value:unknown})=>void)=>boolean;
   chrome.runtime.onMessage.addListener=(f)=>{content=f as typeof content;};
+  const listenerSpy=vi.spyOn(document,'addEventListener');
   await import('../src/entrypoints/content/index');chrome.runtime.onMessage.addListener=bg;
   const deliver=(kind:string,extra={})=>new Promise<{ok:boolean;value:unknown}>(ok=>{const handled=content({protocol:'zeta-branch-runtime-1',kind,run,...extra},{id:'ext'},ok);if(!handled)ok({ok:false,value:null});});
-  function list(){x.hide();x.setTop('saved-rooms');stage.innerHTML='<div data-testid="saved-room-list-scroll"><div><button><span></span><span>목록<span> · </span>정보</span></button><button aria-expanded="false">⋮</button></div></div>';
+  const manual=['edit-manual-refresh','edit-aux-manual'].includes(mode),aux=mode.startsWith('edit-aux-');
+  const newModes=["edit-aux-manual","edit-aux-auto","edit-aux-labelref","edit-approved-unbound","edit-competing-bind","edit-browser-competitor","edit-foreign-cover","edit-src-changed","edit-forged-origin","edit-other-doc"];
+  const getFrames=chrome.webNavigation.getAllFrames.bind(chrome.webNavigation);
+  if(aux||mode==='edit-browser-competitor')vi.spyOn(chrome.webNavigation,'getAllFrames').mockImplementation(async d=>{
+    const docs=await getFrames(d)??[];return aux?[...docs,{...docs[1],frameId:4,documentId:'aux',url:'https://static.invalid/widget'}]:
+      covered?[...docs,{...docs[1],frameId:4,documentId:'other-active'}]:docs;});
+  const bind=(frame:HTMLIFrameElement,token:string,origin='https://frame.pingpong.ai')=>window.dispatchEvent(new MessageEvent('message',{origin,source:frame.contentWindow,data:{zetaFrameProbe:token}}));
+  const notes:string[]=[];
+  function list(){covered=false;x.hide();x.setTop('saved-rooms');stage.innerHTML='<div data-testid="saved-room-list-scroll"><div><button><span></span><span>목록<span> · </span>정보</span></button><button aria-expanded="false">⋮</button></div></div>';
     const body=stage.querySelector('button')!;body.firstElementChild!.textContent=saved;body.onclick=()=>{ordinal++;preview();};}
   function preview(){x.show();x.setTop('main');x.replace(0,12);x.mapRows(r=>({...r,idHash:(mode==='wrong-target'?r.index+250:r.index).toString(16).padStart(64,'0')}));x.setScreen('preview');
     stage.innerHTML='<section><iframe></iframe><button aria-label="저장 대화 옵션" aria-haspopup="menu">⋮</button><button>대화 이어하기</button></section><aside></aside>';
-    const [b,cont]=stage.querySelectorAll('button');cont.onclick=()=>{tally.continue++;};if(mode==='ambiguous-opener')b.after(b.cloneNode(true));
-    b.onclick=()=>{tally.open++;if(mode==='covered-menu'||mode==='covered-replaced')x.hide();if(mode==='covered-replaced')x.replace();const box=stage.querySelector('aside')!;box.innerHTML='<button>제목 수정</button><button>대화 삭제</button>'+(mode==='unsafe-menu'?'<button>추가</button>':'');
+    const [b,cont]=stage.querySelectorAll('button');cont.onclick=()=>{tally.continue++;};if(manual)b.setAttribute('aria-label','더보기');if(mode==='ambiguous-opener')b.after(b.cloneNode(true));
+    if(aux){const extra=document.createElement('iframe');extra.src='https://static.invalid/widget';b.before(extra);}
+    if(mode==='edit-aux-auto'){b.removeAttribute('aria-label');b.removeAttribute('aria-haspopup');b.textContent='';b.title='저장 대화 옵션';}
+    if(mode==='edit-aux-labelref'){b.removeAttribute('aria-label');b.removeAttribute('aria-haspopup');b.innerHTML='<span id="local-menu-name">저장 대화 옵션</span>';b.setAttribute('aria-labelledby','local-menu-name');}
+    b.onclick=()=>{tally.open++;if(['edit-refresh','edit-manual-refresh','edit-other-frame','edit-no-proof','edit-ambiguous-frame',...newModes].includes(mode)){covered=true;x.hide();}if(mode==='covered-menu'||mode==='covered-replaced')x.hide();if(mode==='covered-replaced')x.replace();const box=stage.querySelector('aside')!;box.innerHTML='<button>제목 수정</button><button>대화 삭제</button>'+(mode==='unsafe-menu'?'<button>추가</button>':'');
       const [edit,rm]=box.querySelectorAll('button');rm.onclick=()=>{tally.remove++;};edit.onclick=()=>{tally.edit++;box.innerHTML='<p>저장된 대화의 제목을 입력해주세요</p><input><button>취소</button><button>완료</button>';
         const field=box.querySelector('input')!;field.value=mode==='wrong-old'?'다른 대상':saved;field.oninput=()=>{tally.input++;};box.querySelectorAll('button')[1].onclick=()=>{tally.done++;if(mode!=='not-reflected')saved=field.value;list();};};};}
-  Object.defineProperty(document,'elementFromPoint',{configurable:true,value:(x:number)=>[...document.querySelectorAll('*')][Math.floor(x/5)-1]??null});
+  Object.defineProperty(document,'elementFromPoint',{configurable:true,value:(x:number)=>{const el=[...document.querySelectorAll('*')][Math.floor(x/5)-1];return covered&&el?.tagName==='IFRAME'?(mode==='edit-foreign-cover'?stage:stage.querySelector('aside')):el??null;}});
   vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this:HTMLElement){const left=([...document.querySelectorAll('*')].indexOf(this)+1)*5;return {left,right:left+4,top:0,bottom:10,width:4,height:10} as DOMRect;});
-  Object.assign(chrome.runtime,{sendMessage:async(m:{kind:string;run?:string})=>{if(m.kind==='saved-start'){run=m.run!;list();}requests.push(m.kind);const reply=await x.send(m,sender);if(reply.value&&'stage' in reply.value)states.push(String(reply.value.stage));return reply;}});
+  Object.assign(chrome.runtime,{sendMessage:async(m:{kind:string;run?:string;node?:string;saveTitle?:string;titleIntent?:string})=>{if(m.kind==='saved-start'){run=m.run!;starts.push({...m});list();}requests.push(m.kind);const wire=JSON.parse(JSON.stringify(m));if(mode==='edit-lost-intent'&&m.kind==='saved-start')delete wire.saveTitle;
+    if(mode==='edit-mixed-runtime'&&m.kind==='saved-start'){states.push('legacy-review');return {ok:true,value:{stage:'title-review',count:1,oldTitle:'기존',newTitle:'분기 1'}};}
+    if(mode==='edit-unbound-origin'&&m.kind==='query')x.replace();
+    const reply=await x.send(wire,sender);if(reply.value&&'stage' in reply.value)states.push(String(reply.value.stage));if(reply.value&&'reason' in reply.value&&typeof reply.value.reason==='string')notes.push(reply.value.reason);return reply;}});
   x.sent.mockImplementation(async(id,m,target)=>{
-    if(target.documentId!=='top-doc'&&m.kind==='saved-title-proof')return {ok:true,value:mode==='covered-menu'&&Array.isArray((m as {marks?:unknown[]}).marks)};
+    if(target.documentId!=='top-doc'&&m.kind==='saved-title-proof')return {ok:true,value:mode!=='edit-no-proof'&&(mode==='covered-menu'||covered)&&Array.isArray((m as {marks?:unknown[]}).marks)};
     if(target.documentId==='top-doc'){
-      if(m.kind==='arm'){await deliver('arm',{tokens:m.tokens});const frame=document.querySelector('iframe');if(frame)window.dispatchEvent(new MessageEvent('message',{origin:'https://frame.pingpong.ai',source:frame.contentWindow,data:{zetaFrameProbe:m.tokens![0]}}));}
-      if(['saved-begin','saved-next','saved-plan','saved-owned','saved-title-authorize','saved-title-apply','saved-title-closed','saved-title-overlay','saved-valid','saved-guard','saved-clear'].includes(m.kind))return deliver(m.kind,m);
+      if(m.kind==='arm'){await deliver('arm',{...m,...(mode==='edit-other-doc'?{documents:['not-the-captured-doc']}:{})});const f=stage.querySelector('iframe');if(f)bind(f,m.tokens![0],mode==='edit-forged-origin'?'https://static.invalid':undefined);}
+      if(aux&&m.kind==='bound'&&stage.querySelector('iframe'))return deliver('bound');
+      if(m.kind==='saved-title-apply'&&covered){await deliver('arm',{tokens:['refresh'],documents:['new-child']});
+        if(mode==='edit-ambiguous-frame')stage.append(document.createElement('iframe'));
+        if(mode==='edit-approved-unbound'){const f=document.createElement('iframe');f.src='https://frame.pingpong.ai/preview';stage.append(f);}
+        if(mode==='edit-competing-bind'){const f=document.createElement('iframe');f.src='https://static.invalid/redirect';stage.append(f);await deliver('arm',{tokens:['a','b'],documents:['new-child','other']});bind(stage.querySelector('iframe')!,'a');bind(f,'b');}
+        if(mode==='edit-src-changed')stage.querySelector('iframe')!.setAttribute('src','https://static.invalid/changed');
+        if(mode==='edit-other-frame')stage.querySelector('iframe')!.replaceWith(document.createElement('iframe'));}
+      if(['saved-begin','saved-next','saved-plan','saved-owned','saved-title-authorize','saved-title-diagnostic','saved-title-apply','saved-title-closed','saved-title-overlay','saved-valid','saved-guard','saved-clear'].includes(m.kind))return deliver(m.kind,m);
     }return old(id,m,target);
   });
   try{
-    await act(async()=>root.render(createElement(Product,{view:v,busy:false,refresh:()=>{},toggle:()=>{},diagnostics:()=>{},warning:''})));
-    await click('현재 대화 수동 연결');const form=host.querySelector('[aria-label="등록 및 편집"]')!;
-    const select=form.querySelector('select')!;await act(async()=>{select.value=book.plots[0].nodes[0].id;select.dispatchEvent(new Event('change',{bubbles:true}));});
+    const view=['edit-missing-top','edit-unbound-origin'].includes(mode)?{...v,frames:v.frames.filter(f=>f.frameId!==0)}:v;
+    await act(async()=>root.render(createElement(Product,{view,busy:false,refresh:()=>{},toggle:()=>{},diagnostics:()=>{},warning:''})));
+    await click(editing?'이름 편집':'현재 대화 수동 연결');const form=host.querySelector('[aria-label="등록 및 편집"]')!;
+    if(editing){const field=form.querySelector('input')!;await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field,'분기 1');field.dispatchEvent(new Event('input',{bubbles:true}));});}else{const select=form.querySelector('select')!;await act(async()=>{select.value=book.plots[0].nodes[0].id;select.dispatchEvent(new Event('change',{bubbles:true}));});}
     const check=form.querySelector<HTMLInputElement>('[type="checkbox"]')!;expect(check.checked).toBe(false);
-    if(mode!=='unchecked')await act(async()=>check.click());
-    await click('분기 등록');if(mode==='stale-local'){const b=parseBook(db[KEY]),p=b.plots[0],node=p.nodes.at(-1)!;db[KEY]=apply(b,{kind:'rename',plot:p.id,node:node.id,title:'다른 이름',titles:{pending:'다른 이름'}});}for(let i=0;i<19;i++)await act(async()=>{await vi.advanceTimersByTimeAsync(1200);});
+    if(!unchecked)await act(async()=>check.click());
+    await click(editing?'저장':'분기 등록');if(mode==='stale-local'||mode==='edit-stale'){const b=parseBook(db[KEY]),p=b.plots[0],node=p.nodes.at(-1)!;db[KEY]=apply(b,{kind:'rename',plot:p.id,node:node.id,title:'다른 이름',titles:{pending:'다른 이름'}});}for(let i=0;i<19;i++){await act(async()=>{await vi.advanceTimersByTimeAsync(1200);});if(mode==='edit-cancel'&&states.includes('title-working')&&!requests.includes('saved-cancel'))await click('찾기 취소');if(manual&&!tally.open&&host.textContent?.includes('title-opener-manual')){const b=stage.querySelector<HTMLButtonElement>('button')!;for(const kind of ['pointerdown','click']){const listeners=listenerSpy.mock.calls.filter(([k])=>k===kind);for(const [,listener] of listeners.slice(-1))if(typeof listener==='function')listener.call(document,{type:kind,target:b,isTrusted:true} as unknown as Event);}b.click();}}
     const node=parseBook(db[KEY]).plots[0].nodes.at(-1)!;
-    expect(node.title).toBe(mode==='stale-local'?'다른 이름':'분기 1');expect(requests.filter(s=>s==='saved-start')).toHaveLength(mode==='unchecked'?0:1);
+    expect(node.title).toBe((mode==='stale-local'||mode==='edit-stale')?'다른 이름':'분기 1');expect(requests.filter(s=>s==='saved-start')).toHaveLength(unchecked||mode==='edit-unbound-origin'?0:1);
+    if(editing&&!unchecked&&mode!=='edit-unbound-origin')expect(starts).toEqual([expect.objectContaining({node:node.id,saveTitle:'분기 1',titleIntent:'checked-save'})]);
+    expect(states).not.toContain('title-review');expect(host.textContent).not.toContain('이 대화의 제목 변경 승인');
     expect(requests).not.toContain('saved-approve-title');expect(x.sent.mock.calls.some(([,m])=>m.kind==='saved-final')).toBe(false);
-    if(mode==='success'||mode==='covered-menu'){expect(states,host.textContent??'').toContain('title-confirmed');expect(ordinal).toBe(2);expect(tally).toEqual({open:1,edit:1,input:1,done:1,remove:0,continue:0});expect(node.titles).toEqual({hint:'분기 1'});}
-    else{expect(node.titles).toEqual(mode==='unchecked'?undefined:{pending:mode==='stale-local'?'다른 이름':'분기 1'});expect(tally.done).toBe(mode==='not-reflected'?1:0);expect(tally.remove+tally.continue).toBe(0);
+    if(mode==='edit-aux-manual')expect(notes.join(' ')).toMatch(/title-opener-name.*iframe=2.*유효 바인딩=1.*원본 연결=true/);
+    if(aux||['success','covered-menu','edit','edit-refresh','edit-manual-refresh','edit-missing-top'].includes(mode)){expect(states,host.textContent??'').toContain('title-confirmed');expect(ordinal).toBe(2);expect(tally).toEqual({open:1,edit:1,input:1,done:1,remove:0,continue:0});expect(node.titles).toEqual({hint:'분기 1'});}
+    else{expect(node.titles).toEqual(unchecked?undefined:{pending:(mode==='stale-local'||mode==='edit-stale')?'다른 이름':'분기 1'});expect(tally.done).toBe(mode==='not-reflected'?1:0);expect(tally.remove+tally.continue).toBe(0);
       if(mode==='ambiguous-opener'){expect(tally.open).toBe(0);expect(host.textContent).toContain('title-opener-manual');}
       if(mode==='wrong-old')expect(host.textContent).toContain('title-old-title-mismatch');
       if(mode==='unsafe-menu')expect(host.textContent).toContain('title-actions-menu-unsafe');
       if(mode==='stale-local')expect(host.textContent).toContain('title-save-mismatch');
       if(mode==='not-reflected'){expect(host.textContent).toContain('title-not-reflected');await click('제출 결과만 다시 확인');for(let i=0;i<12;i++)await act(async()=>{await vi.advanceTimersByTimeAsync(1200);});expect(tally.done).toBe(1);}
+      if(mode==='edit-unbound-origin')expect(host.textContent).toContain('title-root-unverified');
+      if(mode==='edit-lost-intent'||mode==='edit-mixed-runtime')expect(host.textContent).toContain('title-save-scope-lost');
+      if(mode==='edit-no-proof')expect(host.textContent).toContain('title-overlay-unverified');
+      if(['edit-ambiguous-frame','edit-approved-unbound','edit-competing-bind','edit-browser-competitor'].includes(mode))expect(host.textContent).toContain('title-frame-ambiguous');
+      if(mode==='edit-competing-bind')expect(host.textContent).toMatch(/iframe=2.*대상 후보=2.*유효 바인딩=2.*원본 연결=true.*가림=true/);
+      if(mode==='edit-src-changed')expect(host.textContent).toContain('title-frame-replaced');
+      if(mode==='edit-foreign-cover')expect(host.textContent).toContain('title-overlay-obstruction');
+      if(['edit-other-doc','edit-forged-origin'].includes(mode))expect(host.textContent).toContain('title-authorization-invalid');
+      if(newModes.includes(mode)){expect(tally.edit+tally.input+tally.done).toBe(0);expect(notes.join(' ')).not.toMatch(/static\.invalid|frame\.pingpong|new-child|<iframe/);}
+      if(mode==='edit-other-frame')expect(host.textContent).toContain('title-frame-replaced');
+      if(mode==='edit-stale')expect(host.textContent).toContain('title-save-mismatch');
       if(mode==='covered-replaced')expect(host.textContent).toContain('title-preview-identity');
       if(['wrong-old','not-reflected','unsafe-menu'].includes(mode))expect(states,host.textContent??'').toContain('stopped');}
   }finally{await act(async()=>root.unmount());style.remove();}

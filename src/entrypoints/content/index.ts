@@ -1,5 +1,7 @@
 import {compareMarks,evidence} from '../../product/identity';
 import {TitleApply,previewMenu,safeAutoMenu,manualPreviewControl} from '../../zeta/titleApply';
+import {titleFrames,type FrameNumbers,type OpenerCode} from '../../zeta/titleFrames';
+import {exposedControl} from '../../zeta/chatMenuOpener';
 import {ChatMenuOpener} from '../../zeta/chatMenuOpener';
 import {PreviewReturn} from '../../zeta/previewReturn';
 import {ContinueOnce,verifiedFinal} from '../../zeta/continueGate';
@@ -78,7 +80,15 @@ function hit(iframe:HTMLIFrameElement) {
   return [[0.5,0.5],[0.25,0.25],[0.75,0.25],[0.25,0.75],[0.75,0.75]].some(([x,y])=>
     document.elementFromPoint(l+(r-l)*x,t+(d-t)*y)===iframe);
 }
-type FrameArm={until:number;tokens:Set<string>;bindings:Map<string,HTMLIFrameElement>};
+function coveredBy(frame:HTMLIFrameElement,expected:(e:Element|null)=>boolean){
+  if(document.hidden||!frame.isConnected||typeof document.elementFromPoint!=='function')return false;
+  for(let el:Element|null=frame;el;el=el.parentElement){const s=getComputedStyle(el);if(s.display==='none'||s.visibility!=='visible'||Number(s.opacity)===0)return false;}
+  const b=frame.getBoundingClientRect(),l=Math.max(0,b.left),r=Math.min(innerWidth,b.right),t=Math.max(0,b.top),d=Math.min(innerHeight,b.bottom);
+  if(r-l<2||d-t<2)return false;
+  const hits=[[.5,.5],[.25,.25],[.75,.25],[.25,.75],[.75,.75]].map(([x,y])=>document.elementFromPoint(l+(r-l)*x,t+(d-t)*y));
+  return hits.some(expected)&&hits.every(e=>e===frame||expected(e));
+}
+type FrameArm={until:number;tokens:Set<string>;bindings:Map<string,HTMLIFrameElement>;documents?:Map<string,string>};
 let arm:FrameArm|null=null,diagArm:FrameArm|null=null;
 if(topHere) window.addEventListener('message',e=>{
   const token=e.data?.zetaFrameProbe;if(e.origin===CHILD&&diagArm&&diagArm.until>Date.now()&&diagArm.tokens.has(token)){
@@ -99,7 +109,7 @@ for(const k of ['pointerdown','touchstart','keydown','wheel','input','submit','c
   document.addEventListener(k,e=>{if(e.isTrusted)opener.intervened();},{capture:true,passive:true});
 function boundOnly(){const fs=arm&&arm.until>Date.now()?[...arm.bindings.values()].filter(hit):[];
   return fs.length===1&&[...document.querySelectorAll('iframe')].filter(hit).length===1?fs[0]:null;}
-let guard='',until=0,lastInput=0;let writer:{run:string;tool:TitleApply}|null=null;
+let guard='',until=0,lastInput=0;let writer:{run:string;tool:TitleApply;proof:(value:boolean)=>void;diagnosis:()=>FrameNumbers&{opener?:OpenerCode}}|null=null;
 const trace=new ProtectionTrace(document);
 let finalVerified='',finalStillVerified:(()=>boolean)|null=null;
 let manualHop:{run:string;at:number;kinds:Set<string>}|null=null;
@@ -138,7 +148,7 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
       case 'saved-title-frame-clear':return directChild&&guard===m.run&&!document.hidden&&Date.now()<until&&probe.read(null).notice==='clear'&&!inspectTitleSurface(document).surfaces;
       case 'saved-title-proof':{
         if(!directChild||document.hidden||guard!==m.run||Date.now()>=until||!Array.isArray(m.marks)||!m.marks.length||m.marks.length>128||probe.read(null).notice!=='clear'||inspectTitleSurface(document).surfaces)return false;
-        const cap=await reader.read(true);return guard===m.run&&Date.now()<until&&compareMarks(m.marks,evidence(cap),true)==='same';
+        const cap=await reader.read(true);return guard===m.run&&Date.now()<until&&cap.screen==='preview'&&compareMarks(m.marks,evidence(cap),true)==='same';
       }
       case 'saved-title-overlay':return !!(topHere&&writer?.run===m.run&&guard===m.run&&Date.now()<until&&writer?.tool.overlay());
       case 'saved-title-closed':{
@@ -146,18 +156,34 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         const title=inspectTitleSurface(document);if(title.screen==='title-dialog'&&title.reason==='structure-observed')return 'dialog';
         const nav=probe.read(native());return title.surfaces===0&&nav.notice==='clear'&&!nav.rightMenu;
       }
+      case 'saved-title-diagnostic':{
+        if(!topHere||guard!==m.run||typeof m.doc!=='string')return null;
+        return writer&&writer.run===m.run?writer.diagnosis():titleFrames(document,arm,m.doc,hit).numbers;
+      }
       case 'saved-title-authorize':{
-        if(!topHere||writer||guard!==m.run||typeof m.old!=='string'||typeof m.next!=='string'||!picker.owned(m.run)||!boundOnly()||inspectTitleSurface(document).surfaces!==0||picker.summary(m.run,true)?.title!==m.old)return false;
-        const frame=boundOnly(),bound=()=>!!frame&&boundOnly()===frame;
-        const overlayBound=()=>!!frame&&frame.isConnected&&arm&&arm.until>Date.now()&&[...arm.bindings.values()].length===1&&[...arm.bindings.values()][0]===frame&&document.querySelectorAll('iframe').length===1&&writer?.tool.overlay()===true;
-        const live=()=>guard===m.run&&Date.now()<until&&!document.hidden&&!!(bound()||overlayBound())&&picker.owned(m.run);
+        if(!topHere||writer||document.hidden||Date.now()>=until||guard!==m.run||typeof m.doc!=='string'||!m.doc||typeof m.old!=='string'||typeof m.next!=='string'||!picker.owned(m.run)||inspectTitleSurface(document).surfaces!==0||picker.summary(m.run,true)?.title!==m.old)return false;
+        const first=titleFrames(document,arm,m.doc,hit),frame=first.frame;if(!first.bound||!frame?.contentWindow)return false;
+        const pin={frame,win:frame.contentWindow,src:frame.getAttribute('src'),srcdoc:frame.getAttribute('srcdoc')};
+        const view=()=>titleFrames(document,arm,m.doc,hit,pin),bound=()=>view().bound;let coveredProof=false,opener:OpenerCode|undefined;
+        const issue=()=>{
+          if(guard!==m.run)return 'guard-lost';if(Date.now()>=until)return 'run-expired';if(document.hidden)return 'page-hidden';
+          if(!picker.owned(m.run))return 'picker-ownership-lost';
+          const cur=view();if(!cur.connected)return 'frame-replaced';if(cur.competing)return 'frame-ambiguous';
+          if(cur.bound)return '';
+          const mask=writer?.tool.coverMask();if(!mask)return 'frame-unbound';
+          if(!cur.visible&&!coveredBy(frame,mask))return 'overlay-obstruction';
+          return coveredProof?'':'overlay-proof-missing';
+        };const live=()=>issue()==='';
         const proven=()=>bound()&&!!verifiedFinal(document,true,bound).proof?.identified();
-        writer={run:m.run,tool:new TitleApply(document,m.old,m.next,()=>picker.reviewedMenu(m.run,m.old)??(proven()?previewMenu(document,frame):null),live,
-          m.auto===true?()=>proven()?safeAutoMenu(document,frame):null:undefined,target=>proven()?manualPreviewControl(document,frame,target):null)};return true;
+        const auto=()=>{opener=undefined;if(!proven()){opener='target';return null;}
+          const b=safeAutoMenu(document,frame,code=>{opener=code;});if(b&&!exposedControl(b)){opener='occluded';return null;}return b;};
+        writer={run:m.run,proof:value=>{coveredProof=value;},diagnosis:()=>({...view().numbers,...(opener?{opener}:{})}),
+          tool:new TitleApply(document,m.old,m.next,()=>picker.reviewedMenu(m.run,m.old)??(proven()?previewMenu(document,frame):null),live,
+          m.auto===true?auto:undefined,target=>proven()?manualPreviewControl(document,frame,target):null,issue)};return true;
       }
       case 'saved-title-apply':{
-        if(!topHere||writer?.run!==m.run||guard!==m.run||Date.now()>=until)return 'stopped';
-        const res=writer!.tool.step();return res==='stopped'&&writer!.tool.reason?writer!.tool.reason:res;
+        const w=writer;if(!topHere||!w||w.run!==m.run||guard!==m.run)return 'guard-lost';if(Date.now()>=until)return 'run-expired';
+        w.proof(m.coveredProof===true);try{const res=w.tool.step();return res==='stopped'&&w.tool.reason?w.tool.reason:res;}finally{w.proof(false);}
       }
       case 'saved-title-probe':return !document.hidden?inspectTitleSurface(document):null;
       case 'saved-protection-read':return topHere&&!document.hidden?trace.read():null;
@@ -212,7 +238,9 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
       case 'diag-arm':if(!topHere||!Array.isArray(m.tokens)||m.tokens.length>32)return null;diagArm={until:Date.now()+4500,tokens:new Set(m.tokens),bindings:new Map()};return true;
       case 'arm':
         if(!topHere || !Array.isArray(m.tokens)) return null;
-        arm={until:Date.now()+4500,tokens:new Set(m.tokens.filter((s:unknown)=>typeof s==='string')),bindings:new Map()};
+        {const tokens:string[]=m.tokens.filter((s:unknown):s is string=>typeof s==='string');
+        const docs:unknown[]=Array.isArray(m.documents)?m.documents:[];
+        arm={until:Date.now()+4500,tokens:new Set(tokens),bindings:new Map(),documents:new Map(tokens.flatMap((t,i)=>typeof docs[i]==='string'?[[t,docs[i] as string]]:[]))};}
         return true;
       case 'probe':
         if(!directChild || typeof m.token!=='string') return null;

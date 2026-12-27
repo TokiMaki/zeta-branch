@@ -24,6 +24,9 @@ export function CheckpointSearch({request,close,manual,retry}:{request:SavedRequ
       let out=await Promise.race([(titles?savedTravel('saved-approve-title',request,titles):savedTravel(first?'saved-start':'saved-step',request)),new Promise<never>((_,reject)=>{deadline=setTimeout(()=>reject(Error()),9000);})]);
       if(!alive.current)return;
       if(!out)throw Error();
+      if(request.saveTitle!==undefined&&out.stage==='title-review'){
+        cancel();settled.current=true;show({stage:'stopped',count:out.count,reason:'[title-save-scope-lost] 방금 저장한 승인과 탐색 요청이 일치하지 않아 제목을 변경하지 않았어요.'});return;
+      }
       if(out.verifyOnly||out.stage==='title-working'&&out.reason?.includes('[title-populated]'))verifyRetry.current=true;
        if(out.stage==='stopped'){const ended=await savedTravel('saved-result',request).catch(()=>null);if(!alive.current)return;if(ended&&ended.stage!=='stopped')out=ended;}
       if(out.diagnostic?.structure&&['dialog','menu','multiple','alert'].includes(out.diagnostic.structure.surface))keepMenu(out.diagnostic);
