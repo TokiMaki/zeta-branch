@@ -124,7 +124,7 @@ export class SavedPicker{
     if(r-l<2||d-t<2)return 'unsafe';
     const actual=this.d.elementFromPoint((l+r)/2,(t+d)/2);
     if(!actual||!b.contains(actual))return 'unsafe';
-    const title=b.firstElementChild?.textContent?.trim();this.lastTitle=this.reviewing&&title&&title.length<=120?title:null;
+    const title=b.firstElementChild?.textContent?.trim();this.lastTitle=this.expanded&&title&&title.length<=120?title:null;
     this.inPreview=this.expanded;this.seen.add(b);this.shifted=0;this.picked++;this.last=this.now();b.click();return 'picked';
   }
 }

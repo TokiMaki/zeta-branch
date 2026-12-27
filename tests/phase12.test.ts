@@ -207,7 +207,7 @@ const cases:[string,(s:FrameCapture,a:FrameCapture)=>void,string][]=[
   ['알 수 없는 ID',(_s,a)=>{a.rows.find(r=>r.index===10)!.normalized=false;},'id-evidence'],
   ['동일 ID 유지',(_s,a)=>{for(const r of a.rows)r.idHash=hash(r.index);},'id-evidence'],
   ['하나의 재사용된 ID',(_s,a)=>{for(const r of a.rows)r.idHash=hash(9999);},'id-evidence'],
-  ['출발에 기준 후속 행 없음',(s)=>{s.rows=s.rows.filter(r=>r.index<=16);},'shape'],
+  ['출발에 기준 후속 행이 없고 교집합도 두 행뿐',(s)=>{s.rows=s.rows.filter(r=>r.index>=15&&r.index<=16);},'few-texts'],
   ['이미 새 메시지 관찰',(_s,a)=>{a.rows.push({...row(17,999),textHash:hash(987)});},'shape']
 ];
 it.each(cases)('간접 보류: %s',(_label,edit,decision)=>{
@@ -299,6 +299,16 @@ const tailNegatives:[string,(s:FrameCapture,a:FrameCapture)=>void][]=[
 it.each(tailNegatives)('관찰 말단의 모호한 입력은 보류: %s',(_label,edit)=>{
   const [s,a]=tailPair();edit(s,a);
   expect(compareBranch(sample(s),sample(a,'next'),16,'indirect-contextmenu')).toMatchObject({candidate:false,branchShape:'unknown',requiresConfirmation:false});
+});
+it('미확인 활성 말단은 독립 ID 세 쌍과 같은 활성 내용 없이 등록하지 않는다',()=>{
+  const [src,dst]=tailPair();const a=src.rows.at(-1)!,b=dst.rows.at(-1)!;a.activeSlide=b.activeSlide=true;a.normalized=b.normalized=false;
+  const cmp=()=>compareBranch(sample(src),sample(dst,'next'),16,'indirect-contextmenu',false,true);
+  expect(cmp()).toMatchObject({candidate:true,pairedUnknownIds:1,commonIdChanges:14});
+  b.textHash=hash(8888);expect(cmp().candidate).toBe(false);b.textHash=a.textHash;
+  b.activeSlide=false;expect(cmp().candidate).toBe(false);b.activeSlide=true;
+  dst.rows[0].idHash=src.rows[0].idHash;expect(cmp().candidate).toBe(false);
+  dst.rows.shift();src.rows=src.rows.slice(-3);dst.rows=dst.rows.slice(-3);
+  expect(cmp().candidate).toBe(false);
 });
 it('말단 집계가 완벽해도 루트 교체·단순 DOM 변화·목록 경유·상한 초과면 후보가 아니다',()=>{
   const [src,dst]=tailPair(),s=sample(src),e='indirect-contextmenu';

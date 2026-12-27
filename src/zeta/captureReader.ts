@@ -6,6 +6,7 @@ export class CaptureReader<T> {
   private recent: {value:T} | null = null;
   private pending: {revision:number; result:Promise<T>} | null = null;
   constructor(private capture:()=>Promise<T>, private observing:()=>boolean, private accept:(v:T)=>void) {}
+  current(){return this.observing()?this.recent?.value??null:null;}
   invalidate() { this.revision++; this.recent=null; }
   reset() { this.epoch++; this.invalidate(); this.pending=null; }
   async read(force=false):Promise<T> {

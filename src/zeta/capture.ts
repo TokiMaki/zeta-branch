@@ -51,6 +51,22 @@ function rowContent(el: Element, shown: Visible) {
     slideCount: slides.length, activeSlide: valid, uncertain: !valid };
 }
 
+// 입력 직전 행의 로컬 증거만 확인한다. 전체 수집 캐시를 다시 읽지 않고,
+ // 실제 선택한 새로하기 LI가 그 행 안에 새로 붙었을 때만 해당 제어를 제외한다.
+export function inputRowWitness(el:Element){
+  const parent=el.parentElement,key=el.getAttribute('data-key'),index=el.getAttribute('data-index');
+  const original=new Set<Element>(el.querySelectorAll('li')),before=rowContent(el,visibility());
+  if(!parent||before.uncertain||!before.text)return null;
+  return (command?:Element)=>{
+    if(!el.isConnected||el.parentElement!==parent||el.getAttribute('data-index')!==index||el.getAttribute('data-key')!==key||
+      !visibility()(el)||Array.from(parent.children).filter(e=>e.getAttribute('data-index')===index).length!==1)return false;
+    const li=command?.parentElement;
+    const added=li&&li.localName==='li'&&command?.localName==='button'&&command.getAttribute('type')==='button'&&li.children.length===1&&li.firstElementChild===command&&Array.from(li.childNodes).every(n=>n===command||n.nodeType===3&&!n.textContent?.trim())&&!original.has(li)&&el.contains(li)?li:null;
+    const visible=visibility(),after=rowContent(el,e=>!(added?.contains(e))&&visible(e));
+    return !after.uncertain&&after.text===before.text&&after.activeSlide===before.activeSlide&&after.slideCount===before.slideCount;
+  };
+}
+
 async function roomsIn(list: Element, shown: Visible, warn: Set<string>): Promise<Room[]> {
   const buttons = Array.from(list.querySelectorAll(BODY)).filter(shown);
   if (!buttons.length) warn.add('표시된 대화방 선택 버튼을 확인하지 못했습니다.');

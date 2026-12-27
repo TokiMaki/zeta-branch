@@ -135,7 +135,7 @@ it.each(['observed-tail','middle'] as const)('관찰 구조와 근거를 패널�
   await mount();const content=host.textContent??'';
   expect(content).toContain(tail?'분기 후보 · 마지막 관찰 메시지':'분기 후보 · 중간 메시지');expect(content).toContain('기준점 유형우클릭 간접 연결');
   expect(content).toContain('실제 비교 기준점16');expect(content).toContain('공통 정상 ID 변경'+n+' / '+n);
-  if(tail){expect(content).toContain('관찰 행 수 감소없음');expect(content).toContain('사용자 확인 필요');}
+  if(tail){expect(content).toContain('양쪽 마지막 관찰 행16');expect(content).toContain('사용자 확인 필요');}
   expect(content).toContain('부모·자식 관계는 미확정');
 });
 

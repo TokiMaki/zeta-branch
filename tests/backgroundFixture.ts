@@ -19,6 +19,9 @@ export async function setup(start=0,sourceEnd=12){
   const panelPort=()=>{let receive=(_v:unknown)=>{},closed=()=>{};const postMessage=vi.fn();
     onPort({name:'zeta-product-owner',sender:{id:'ext',url:'chrome-extension://ext/sidepanel.html'},onMessage:{addListener:(f:typeof receive)=>{receive=f;}},onDisconnect:{addListener:(f:typeof closed)=>{closed=f;}},postMessage} as unknown as chrome.runtime.Port);
     receive(1);return {postMessage,close:()=>closed()};};
+  const connect=()=>{let ownerRead=(_v:unknown)=>{},panelRead=(_v:unknown)=>{},ownerClosed=()=>{},panelClosed=()=>{};
+    onPort({name:'zeta-product-owner',sender:{id:'ext',url:'chrome-extension://ext/sidepanel.html'},onMessage:{addListener:(f:typeof ownerRead)=>{ownerRead=f;}},onDisconnect:{addListener:(f:typeof ownerClosed)=>{ownerClosed=f;}},postMessage:(v:unknown)=>panelRead(v)} as unknown as chrome.runtime.Port);
+    return {onMessage:{addListener:(f:typeof panelRead)=>{panelRead=f;}},onDisconnect:{addListener:(f:typeof panelClosed)=>{panelClosed=f;}},postMessage:(v:unknown)=>ownerRead(v),disconnect:()=>{ownerClosed();panelClosed();}};};
   const tokens=new Map<string,string>();
   let mapRow:(r:Row)=>Row=r=>r;
   function capture():FrameCapture{return {screen:'chat',rows:Array.from({length:end-start+1},(_,i)=>({index:start+i,idHash:hash(start+i+offset),textHash:hash(1000+start+i),normalized:true,
@@ -29,7 +32,7 @@ export async function setup(start=0,sourceEnd=12){
       case 'saved-title-probe':value={screen:target.documentId===top.documentId?'unknown':'title-dialog'};break;
       case 'hello':value={top:localEnabled};break;
       case 'diag-arm':case 'arm':probe=m.tokens![0];value=true;break;
-      case 'diag-bound':case 'bound':value={hits:hit&&!unboundVisible?[probe]:[],unbound:unboundVisible>0,visibleChildren:unboundVisible||(hit?1:0)};break;
+      case 'diag-bound':case 'bound':value={hits:hit&&!unboundVisible?[probe]:[],unbound:unboundVisible>0,visibleChildren:unboundVisible||(hit?1:0),attached:[probe]};break;
       case 'meta':value={screen:target.documentId===top.documentId?topScreen:screen,visible:true};break;
       case 'capture':await block();if(!connected)return {ok:false};value={session:'s-'+child.documentId,capture:{...capture(),screen:target.documentId===top.documentId?topScreen:screen},forced:m.force===true,stats:{current:end-start+1,unique:end-start+1,min:start,max:end,gaps:[]},events:[]};break;
       case 'scene-jump':value='moved';break;
@@ -61,7 +64,7 @@ export async function setup(start=0,sourceEnd=12){
   const signal=(scope:'chat'|'top'='chat',seq=1,command=true)=>({kind:'click',scope,seq,at:Date.now(),command,token:tokens.get(scope==='chat'?child.documentId:top.documentId)!,
     tag:'button',role:'none',row:scope==='chat'?{index:10,idHash:hash(10+offset),special:false,activeSlide:false}:null} satisfies BranchSignal);
   const emit=(s:BranchSignal=signal(),from:chrome.runtime.MessageSender=sender())=>send({protocol:'zeta-branch-signal-1',signal:s},from);
-  return {panelPort,session,verifiedManual:()=>{actualFinal=true;},writer:(step:string)=>{writerStep=step;},changeRoot:(url=top.url,kind='link')=>{top.documentId+='-new';top.url=url;committed({tabId:1,frameId:0,url,documentId:top.documentId,transitionType:kind,transitionQualifiers:[]} as Parameters<typeof committed>[0]);},setTitle:(s:string)=>{pickedTitle=s;},setTop:(s:string)=>{topScreen=s;},connection:(v:boolean)=>{connected=v;},unrelated:()=>{localEnabled=false;},holdCapture:()=>{
+  return {capture,connect,panelPort,session,verifiedManual:()=>{actualFinal=true;},writer:(step:string)=>{writerStep=step;},changeRoot:(url=top.url,kind='link')=>{top.documentId+='-new';top.url=url;committed({tabId:1,frameId:0,url,documentId:top.documentId,transitionType:kind,transitionQualifiers:[]} as Parameters<typeof committed>[0]);},setTitle:(s:string)=>{pickedTitle=s;},setTop:(s:string)=>{topScreen=s;},connection:(v:boolean)=>{connected=v;},unrelated:()=>{localEnabled=false;},holdCapture:()=>{
     let release!:()=>void,enter!:()=>void;const entered=new Promise<void>(r=>{enter=r;});
     const gate=new Promise<void>(r=>{release=r;});block=async()=>{block=async()=>{};enter();await gate;};return {entered,release};
   },activate:(id:number)=>{active=id;activated({tabId:id,windowId:1});},focus:(id:number)=>{focus=id;focusChanged(id);},

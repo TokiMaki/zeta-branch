@@ -3,7 +3,7 @@ import {compareMarks,digest,enrich,identify,MAX_MARKS,type Mark} from './identit
 export const KEY='zeta.product.v1';
 export type TitleOptions={hint?:string;pending?:string};
 export type Reservation={slot:string;name:string;link:boolean};
-export type Node={autoOff?:true;plans?:Reservation[];undone?:string[];titles?:TitleOptions;id:string;title:string;created:number;updated:number;seen:number;high:number;marks:Mark[]};
+export type Node={firstSave?:{name:string;status:'submitted'|'verified'};autoOff?:true;plans?:Reservation[];undone?:string[];titles?:TitleOptions;id:string;title:string;created:number;updated:number;seen:number;high:number;marks:Mark[]};
 export type Origin={automatic?:true;parent:string;anchor:number;basis:'direct'|'indirect-contextmenu';shape:'middle'|'observed-tail'|'unknown';candidate:string};
 export type Edge={origin:Origin|null;id:string;parent:string;child:string;checkpoint:string|null;anchor:number|null;shape:'middle'|'observed-tail'|'unknown';basis:'direct'|'indirect-contextmenu'|'manual';method:'confirmed'|'manual'|'auto';choice:string;created:number;candidate:string|null};
 export type Plot={id:string;name:string;created:number;updated:number;nodes:Node[];edges:Edge[];scenes:Scene[]};
@@ -18,7 +18,7 @@ const unique=(xs:unknown[])=>new Set(xs).size===xs.length;
 function marks(v:unknown):v is Mark[]{return Array.isArray(v)&&v.length>=3&&v.length<=MAX_MARKS&&v.every(m=>keys(m,'i h')&&num(m.i)&&digest(m.h))&&unique(v.map(m=>m.h))&&unique(v.map(m=>m.i))&&v.every((m,i)=>!i||m.i>v[i-1].i);}
 function node(raw:unknown):raw is Node{
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return false;
-  const {plans,undone,autoOff,...rest}=raw as Record<string,unknown>;if(autoOff!==undefined&&autoOff!==true)return false;const v:unknown=rest;
+  const {firstSave,plans,undone,autoOff,...rest}=raw as Record<string,unknown>;if(firstSave!==undefined&&(!keys(firstSave,'name status')||!str(firstSave.name,120)||!['submitted','verified'].includes(String(firstSave.status))))return false;if(autoOff!==undefined&&autoOff!==true)return false;const v:unknown=rest;
   if(plans!==undefined&&(!Array.isArray(plans)||plans.length>64||!plans.every(p=>keys(p,'slot name link')&&uid(p.slot)&&typeof p.name==='string'&&p.name.length<=80&&!/[\u0000-\u001f\u007f]/.test(p.name)&&typeof p.link==='boolean')||!unique(plans.map(p=>p.slot))))return false;
   if(undone!==undefined&&(!Array.isArray(undone)||undone.length>64||!undone.every(uid)||!unique(undone)))return false;
   return (keys(v,'id title created updated seen marks high')||keys(v,'id title created updated seen marks high titles')&&validTitles(v.titles))&&num(v.high)&&uid(v.id)&&str(v.title,80)&&num(v.created)&&num(v.updated)&&num(v.seen)&&marks(v.marks);}
@@ -62,7 +62,7 @@ export function parseBook(v:unknown):Book{
 }
 const label=(s:string,n:number,allow=false)=>str(s.trim(),n,allow)?s.trim():err('입력한 이름 또는 선택 기록의 길이를 확인해 주세요.');
 export function nextTitle(p:Plot){let i=1;while(p.nodes.some(n=>n.title==='분기 '+i))i++;return '분기 '+i;}
-export type Op={kind:'observe-choice';plot:string;node:string;enabled:boolean}|{kind:'reserve';plot:string;node:string;plan:Reservation}|{kind:'undo-auto';plot:string;node:string;candidate:string}|{kind:'title-verified';plot:string;node:string;approved:string}|{kind:'root';titles?:TitleOptions;name:string;title:string;marks:Mark[]}|{kind:'branch';autoSlot?:string;titles?:TitleOptions;plot:string;parent:string;title:string;choice:string;marks:Mark[];binding?:Binding;checkpoint?:string}|{kind:'rename';titles?:TitleOptions;plot:string;node?:string;title:string;choice?:string}|{kind:'remove';plot:string;node?:string}|{kind:'learn';plot:string;node:string;marks:Mark[];high?:number}|{kind:'scene';plot:string;node:string;title:string;memo:string;proof:Proof;witness:Mark[]}|{kind:'scene-edit';plot:string;id:string;title:string;memo:string}|{kind:'scene-drop';plot:string;id:string}|{kind:'relink';plot:string;child:string;checkpoint:string};
+export type Op={kind:'first-save-state';plot:string;node:string;name:string;verified:boolean}|{kind:'observe-choice';plot:string;node:string;enabled:boolean}|{kind:'reserve';plot:string;node:string;plan:Reservation}|{kind:'undo-auto';plot:string;node:string;candidate:string}|{kind:'title-verified';plot:string;node:string;approved:string}|{kind:'root';titles?:TitleOptions;name:string;title:string;marks:Mark[]}|{kind:'branch';autoSlot?:string;titles?:TitleOptions;plot:string;parent:string;title:string;choice:string;marks:Mark[];binding?:Binding;checkpoint?:string}|{kind:'rename';titles?:TitleOptions;plot:string;node?:string;title:string;choice?:string}|{kind:'remove';plot:string;node?:string}|{kind:'learn';plot:string;node:string;marks:Mark[];high?:number}|{kind:'scene';plot:string;node:string;title:string;memo:string;proof:Proof;witness:Mark[]}|{kind:'scene-edit';plot:string;id:string;title:string;memo:string}|{kind:'scene-drop';plot:string;id:string}|{kind:'relink';plot:string;child:string;checkpoint:string};
 export function apply(old:Book,op:Op,at=Date.now()):Book{
   const b:Book=structuredClone(old),nodes=b.plots.flatMap(p=>p.nodes);
   const makeNode=(title:string,m:Mark[]):Node=>{
@@ -74,7 +74,10 @@ export function apply(old:Book,op:Op,at=Date.now()):Book{
   if(op.kind==='root'){const n=makeNode(op.title||'원본',op.marks);assignTitles(n,op.titles);b.plots.push({id:crypto.randomUUID(),name:label(op.name||'새 이야기',80),created:at,updated:at,nodes:[n],edges:[],scenes:[]});}
   else{
     const p=b.plots.find(p=>p.id===op.plot);if(!p)return err('플롯이 변경되었습니다.');
-    if(op.kind==='observe-choice'){
+    if(op.kind==='first-save-state'){
+      const n=p.nodes.find(x=>x.id===op.node);if(!n||!validTitles({hint:op.name}))return err('저장 제목을 확인할 수 없어요.');
+      n.firstSave={name:op.name,status:op.verified?'verified':'submitted'};if(op.verified)n.titles={...n.titles,hint:op.name};n.updated=at;
+    }else if(op.kind==='observe-choice'){
       const n=p.nodes.find(n=>n.id===op.node);if(!n)return err('관찰할 이야기를 다시 선택해 주세요.');if(op.enabled)delete n.autoOff;else n.autoOff=true;
     }else if(op.kind==='reserve'){
       const n=p.nodes.find(n=>n.id===op.node);if(!n||!uid(op.plan.slot))return err('예약할 출발 이야기를 다시 확인해 주세요.');
@@ -113,7 +116,7 @@ export function apply(old:Book,op:Op,at=Date.now()):Book{
     }else if(op.kind==='title-verified'){
       const n=p.nodes.find(n=>n.id===op.node);
       if(!n||!n.titles?.pending||n.titles.pending!==op.approved)return err('승인한 제목이 변경됐어요.');
-      assignTitles(n,{hint:op.approved});n.updated=at;
+      assignTitles(n,{hint:op.approved});if(n.firstSave)n.firstSave={status:'verified',name:op.approved};n.updated=at;
     }else if(op.kind==='rename'){
       if(op.node){const n=p.nodes.find(n=>n.id===op.node);if(!n)return err('이야기가 없습니다.');n.title=label(op.title,80);assignTitles(n,op.titles);n.updated=at;const e=p.edges.find(e=>e.child===n.id);if(e&&op.choice!==undefined)e.choice=label(op.choice,240,true);}
       else p.name=label(op.title,80);

@@ -7,11 +7,11 @@ import {atRow,lastIndex,locate,nearby,nextCheckpoint,sameRow,type Proof,type Sce
 import {Tree} from './Tree';
 import {storyPath} from '../../product/path';
 
-type Props={book:Book;plot:Plot;view:Dashboard|null;current:string|null;selected:string;select:(id:string)=>void;find:(scene:Scene)=>void;save:(build:()=>Promise<Op>)=>Promise<boolean>;saving:boolean};
+type Props={book:Book;plot:Plot;view:Dashboard|null;current:string|null;displayCurrent?:string|null;selected:string;select:(id:string)=>void;find:(scene:Scene)=>void;save:(build:()=>Promise<Op>)=>Promise<boolean>;saving:boolean};
 type Action={kind:'add';node:string;doc:string;context:string|null;tab:number;proof:Proof}|{kind:'edit'|'drop';id:string}|{kind:'choose'}|
   {kind:'link';id:string;tab:number;purpose:'fork'|'existing'}|{kind:'confirm';id:string;tab:number;doc:string;context:string|null;marks:ReturnType<typeof evidence>;destination:string|null};
 const documentOf=(v:Dashboard|null)=>v?.frames.find(f=>f.frameId===v.selectedFrameId)?.documentId;
-export function Scenes({book,plot,view:v,current,selected,select,find,save,saving}:Props){
+export function Scenes({book,plot,view:v,current,displayCurrent=current,selected,select,find,save,saving}:Props){
   const [applyTitle,wantTitle]=useState(false);
   const [action,setAction]=useState<Action|null>(null),[title,setTitle]=useState(''),[memo,setMemo]=useState(''),[notice,tell]=useState('');
   const node=plot.nodes.find(n=>n.id===current),sc=plot.scenes.find(s=>s.id===selected),doc=documentOf(v),tab=v?.tabId??null;
@@ -69,7 +69,7 @@ export function Scenes({book,plot,view:v,current,selected,select,find,save,savin
     {node&&clicked&&<div className="mini">우클릭한 메시지 #{clicked.index} <button onClick={()=>startAdd(clicked)}>이 메시지를 체크포인트로 저장</button></div>}
     {v?.sceneRejectedIndex!=null&&<p className="mini">우클릭한 #{v.sceneRejectedIndex} 행의 ID 또는 활성 답변을 확인할 수 없어 기록하지 않았어요.</p>}
     {node&&!v?.observing&&<small>말풍선 우클릭을 기록하려면 관찰을 시작하세요.</small>}
-    <Tree plot={plot} current={node?.id??null} selected={selected} select={id=>{select(id);setAction(null);tell('');}}/>
+    <Tree plot={plot} current={plot.nodes.some(n=>n.id===displayCurrent)?displayCurrent:null} selected={selected} select={id=>{select(id);setAction(null);tell('');}}/>
     {point&&<section className="surface scene-detail"><small>이야기 경로 · {plot.nodes.find(n=>n.id===point.lane)?.title}</small><h2>{point.label}</h2><p>{point.kind==='start'?'이 플롯에 등록된 첫 갈래예요.':point.kind==='entry'?'이 갈래를 만든 출발 장면이에요. 같은 번호가 다른 대화에서 같은 장면임을 뜻하지 않아요.':'이 위치에서 다른 갈래가 시작됐어요. 기록된 체크포인트가 아니므로 장면 이동은 제공하지 않아요.'}</p></section>}
     {sc&&<section className="surface scene-detail"><small>체크포인트 · {plot.nodes.find(n=>n.id===sc.node)?.title} · #{sc.index}</small><h2>{sc.title}</h2>{sc.memo&&<p>{sc.memo}</p>}
       <div className="actions"><button disabled={tab===null} onClick={()=>void go(sc)}>이 장면으로 이동</button><details><summary>연결 관리</summary><button disabled={tab===null} onClick={()=>link(sc,'fork')}>여기서 분기하기</button><button disabled={tab===null} onClick={()=>link(sc,'existing')}>기존 이야기 연결</button></details>

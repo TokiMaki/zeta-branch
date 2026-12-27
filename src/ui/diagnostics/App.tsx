@@ -104,7 +104,7 @@ function BranchDetails({value:v,reset,busy}:{value:BranchView;reset:()=>void;bus
       ['공통 정상 ID 변경',c.commonPairs==null?'미확인':c.commonIdChanges+' / '+c.commonPairs],['전체 대응 내용 일치',c.textMatches],
       ['정규화 ID 일치 / 불일치',c.idMatches+' / '+c.idMismatches],['ID 미확인 전 / 후 (대응)',c.sourceUnknownIds+' / '+c.afterUnknownIds+' ('+c.pairedUnknownIds+')'],
       ['전 / 후 미대응 행',c.unobservedBefore+' / '+c.unobservedAfter],['기준점 이후 내용 불일치',c.firstMismatchAfter??'관찰되지 않음'],
-      ...(c.branchShape==='observed-tail'?[['관찰 행 수 감소','없음'],['관계 확인','사용자 확인 필요']] as [string,string][]:[]),
+      ...(c.branchShape==='observed-tail'?[['양쪽 마지막 관찰 행',String(a?.effectiveAnchorIndex??'미확인')],['관계 확인','사용자 확인 필요']] as [string,string][]:[]),
       ['프레임 / 문서 변경',(c.frameChanged?'변경':'동일')+' / '+(c.documentChanged?'변경':'동일')],['표본 상한',c.limited?'일부 행만 비교':'상한 이내']]}/>}
     <p className="subtle">{why} 관찰한 마지막 행이 대화의 끝을 뜻하지 않으며, 미관찰 행은 삭제의 증거가 아닙니다. 실제 부모·자식 관계는 미확정입니다. 임시 정보만 보관하며 성공이나 관계를 자동 등록하지 않습니다.</p>
     <button disabled={busy||(!v.events.length&&!a&&v.phase==='idle')} onClick={reset}>임시 분기 기록 초기화</button>
@@ -168,7 +168,13 @@ export function App({product=false}:{product?:boolean}={}) {
     try {const values=await listSnapshots();if(alive.current&&e===storeEpoch.current){setItems(values);setStoreFault('');}}
     catch{if(alive.current&&e===storeEpoch.current){setItems([]);showResult(null);setStoreFault('저장 목록을 읽지 못했습니다. 다시 불러오세요.');}}
   },[]);
-  useEffect(()=>{if(product)return ownProductPanel();},[product]);
+  useEffect(()=>{if(!product)return;
+    let queued=false,closed=false;
+    const close=ownProductPanel(id=>{
+      if(closed||queued||active.current?.tabId!==id||!active.current.observationIntent)return;
+      queued=true;void line.current.finally(()=>{queued=false;if(!closed&&active.current?.tabId===id)refresh();});
+    });return ()=>{closed=true;close();};
+  },[product,refresh]);
   useEffect(()=>{
     alive.current=true;refresh();void reload();
     function changed(){probeEpoch.current++;setTitleDiag('');setProtect('');setMembership('');retries.current=0;epoch.current++;inFlight.current=null;active.current=null;setView(null);setFault('');setNote('');setReading(false);if(!document.hidden)refresh();}
@@ -178,7 +184,7 @@ export function App({product=false}:{product?:boolean}={}) {
     const activated=(info:chrome.tabs.TabActiveInfo)=>{if(ownerWindow===undefined || info.windowId===ownerWindow)changed();};
     const removed=(id:number)=>{if(active.current?.tabId===id)changed();};
     const visibility=()=>changed();
-    const surface=()=>{if(!document.hidden && !active.current?.observing)changed();};
+    const surface=()=>{if(!document.hidden && !active.current?.observing&&!active.current?.menuPending)changed();};
     const focus=(id:number)=>{const previous=lastFocus;lastFocus=id;
       // 이탈 신호가 누락되면 복귀 ID가 직전과 같을 수 있다. 대기 중 소유 창 신호는 재확인한다.
       if(id===previous && !(id===ownerWindow && needsRecheck(active.current)))return;
@@ -195,7 +201,7 @@ export function App({product=false}:{product?:boolean}={}) {
   },[refresh,reload]);
   useEffect(()=>{
     const retry=needsRecheck(view) && retries.current>0 && retries.current<RECOVERY_CHECKS;
-    if((!view?.observing&&!retry&&!view?.loadingGap)||busy||reading||document.hidden)return;
+    if((!view?.observing&&!retry&&!view?.loadingGap&&!view?.menuPending)||busy||reading||document.hidden)return;
     const e=epoch.current;
     const timer=window.setTimeout(()=>{if(epoch.current===e && !locked.current)refresh();},view?.loadingGap&&retries.current>=RECOVERY_CHECKS?6000:1800);return ()=>clearTimeout(timer);
   },[view,busy,reading,refresh]);

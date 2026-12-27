@@ -1,3 +1,4 @@
+import {FirstSave,observedFinal,siteTitle} from '../../zeta/firstSave';
 import {compareMarks,evidence,digest} from '../../product/identity';
 import {membershipSample,type Membership} from '../../zeta/titleMembership';
 import {titlePortal} from '../../zeta/titleOverlay';
@@ -15,7 +16,7 @@ import {inspectDialog} from '../../zeta/titleDialog';
 import {safeLayout} from '../../zeta/titleDialogLayout';
 import {SavedPicker} from '../../zeta/savedPicker';
 import {CaptureReader} from '../../zeta/captureReader';
-import {captureFrame,scrollVerified,isRelevantMutation,activatedSlide} from '../../zeta/capture';
+import {captureFrame,scrollVerified,isRelevantMutation,activatedSlide,inputRowWitness} from '../../zeta/capture';
 import {Observation,appendEvent} from '../../application/observation';
 import type {FrameCapture} from '../../domain/message/model';
 import {BRANCH_LEASE} from '../../domain/branch/diagnostics';
@@ -28,11 +29,21 @@ const protocol='zeta-branch-runtime-1';
 const state=new Observation();
 const branchSignals=new BranchSignalReader(document,topHere?'top':'chat',signal=>{
   void chrome.runtime.sendMessage({protocol:'zeta-branch-signal-1',signal}).catch(()=>{});
-});
+},{read:el=>{
+  if(!directChild||!observer||document.hidden||!el.isConnected||location.hash!==captureRoute)return null;
+  // 아직 콜백으로 배달되지 않은 DOM 변경도 무효화한다. 변경 전 행으로 클릭을 증명하지 않는다.
+  const pending=observer.takeRecords();if(pending.length)onMutations(pending);
+  const c=reader.current(),raw=el.getAttribute('data-index');if(!c||!c.visible||c.screen!=='chat'||!digest(c.contextHash)||!raw||!/^\d+$/.test(raw))return null;
+  const r=c.rows.find(x=>x.index===Number(raw));
+  if(!r||r.special||!digest(r.textHash)||(!r.normalized&&!(r.activeSlide&&r.index===c.rows.at(-1)?.index)))return null;
+  const witness=inputRowWitness(el),epoch=session,route=location.hash;if(!witness)return null;
+   return {still:command=>!!observer&&!document.hidden&&session===epoch&&location.hash===route&&witness(command),session,contextHash:c.contextHash,textHash:r.textHash,row:{index:r.index,idHash:r.idHash,special:false,activeSlide:r.activeSlide}};
+},pair:p=>{void chrome.runtime.sendMessage({protocol:'zeta-branch-pair-1',...p}).catch(()=>{});},failure:(token,seq,reason)=>{void chrome.runtime.sendMessage({protocol:'zeta-branch-input-1',token,seq,reason}).catch(()=>{});}});
 let observer:MutationObserver|null=null, debounce=0, lease=0;
 let captureOwner:string|null=null;
 let session=crypto.randomUUID(), slides=new Set<Node>();
-const reader=new CaptureReader<FrameCapture>(()=>captureFrame(document,location),
+let captureRoute:string|null=null;
+const reader=new CaptureReader<FrameCapture>(async()=>{const route=location.hash,c=await captureFrame(document,location);captureRoute=location.hash===route?route:null;return c;},
   ()=>!!observer && document.visibilityState==='visible', c=>{
     state.accept(c);
     if(slides.size) appendEvent(state.events,'활성 슬라이드 변경',slides.size);
@@ -51,17 +62,18 @@ function schedule() {
   if(!observer || debounce) return;
   debounce=window.setTimeout(()=>{debounce=0;void reader.read().catch(()=>{});},180);
 }
+function onMutations(ms:MutationRecord[]){
+  let relevant=false;
+  for(const m of ms) if(isRelevantMutation(m)){
+    relevant=true;if(activatedSlide(m))slides.add(m.target);
+  }
+  if(relevant)schedule();
+}
 function start() {
   clearTimeout(lease);
   if(!observer) {
     state.clear();session=crypto.randomUUID();reader.reset();
-    observer=new MutationObserver(ms=>{
-      let relevant=false;
-      for(const m of ms) if(isRelevantMutation(m)) {
-        relevant=true;if(activatedSlide(m)) slides.add(m.target);
-      }
-      if(relevant) schedule();
-    });
+    observer=new MutationObserver(onMutations);
     observer.observe(document,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
       attributeFilter:['class','data-index','data-key','data-message-id','aria-busy','hidden','aria-hidden','style','data-testid','inert','aria-expanded','aria-disabled','disabled','src']});
   }
@@ -133,6 +145,7 @@ function keepMembership(failedAt:'top-membership'|'obstruction'|'manual-menu-sco
   lastTimer=window.setTimeout(()=>{lastMembership=null;},600000);
 }
 const trace=new ProtectionTrace(document);
+let firstSave:{run:string;frame:HTMLIFrameElement;src:string|null;win:Window;doc:string;tool:FirstSave}|null=null;
 let finalVerified='',finalStillVerified:(()=>boolean)|null=null;
 let manualHop:{run:string;at:number;kinds:Set<string>}|null=null;
 function reportHop(kind:string){if(!manualHop||manualHop.run!==guard||Date.now()-manualHop.at>6000||manualHop.kinds.has(kind))return false;
@@ -141,7 +154,7 @@ document.addEventListener('click',e=>{if(topHere&&arrival&&guard&&guard===finalV
   manualHop={run:guard,at:Date.now(),kinds:new Set()};reportHop('click');
 }},{capture:true,passive:true});
 let arrival=false;const returning=new PreviewReturn(document,topHere?'top':'frame');let backAttempt=0;let backFrame:HTMLIFrameElement|null=null;
-function clearGuard(keepPicker=false){if(!keepPicker){picker.cancel();returning.clear();}backAttempt=0;backFrame=null;manualHop=null;writer=null;titleGuard=false;guard='';until=0;arrival=false;}
+function clearGuard(keepPicker=false){firstSave=null;if(!keepPicker){picker.cancel();returning.clear();}backAttempt=0;backFrame=null;manualHop=null;writer=null;titleGuard=false;guard='';until=0;arrival=false;}
 function interrupted(e?:Event){lastInput=Date.now();if(guard&&lastInput<until){const run=guard;
   // writer와 프레임 증거를 지우기 전에만 분류한다. 종료 후 재실행·권한으로 사용할 수 없다.
   const w=writer?.run===guard?writer:null;
@@ -156,7 +169,7 @@ function interrupted(e?:Event){lastInput=Date.now();if(guard&&lastInput<until){c
 for(const name of ['pointerdown','keydown','wheel','touchstart','click','contextmenu','submit','input'])
   document.addEventListener(name,e=>{if(!e.isTrusted)return;
     if(writer&&writer.run===guard){if(!writer.tool.manual(e))interrupted(e);return;}
-    if(arrival&&probe.expectedManual(e))return;
+    if(arrival&&!firstSave&&probe.expectedManual(e))return;
     if(guard&&Date.now()<until&&backAttempt&&returning.observe(e,guard)){
       const click=returning.capture();if(click&&e.type==='click')void chrome.runtime.sendMessage({protocol:'zeta-return-click-1',run:guard,attempt:backAttempt,click}).catch(()=>{});
       return;
@@ -297,16 +310,31 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
           if(n.matches('[hidden],[aria-hidden="true"],[inert]')||css.display==='none'||css.visibility==='hidden')return false;}return true;};
         return candidates.length===1&&![...document.querySelectorAll('[data-testid="saved-room-list-scroll"],dialog[open],[role="dialog"],[role="alertdialog"],[role="alert"],[aria-modal="true"],[role="menu"]')].some(shown);
       }
+      case 'saved-first-probe':return firstSave&&firstSave.run===m.run&&topHere&&guard===m.run&&!document.hidden?firstSave.tool.probe():'blocked';
+      case 'saved-first-step':{
+        const f=firstSave;const valid=()=>!!f&&topHere&&guard===m.run&&f.run===m.run&&!document.hidden&&Date.now()<until&&m.doc===f.doc&&
+          f.frame.isConnected&&f.frame.contentWindow===f.win&&f.frame.getAttribute('src')===f.src&&!f.frame.hasAttribute('srcdoc')&&
+          !titleFrames(document,arm,f.doc,hit,{frame:f.frame,win:f.win,src:f.src,srcdoc:null}).competing;
+        if(!f||!valid())return 'blocked';
+        if(f.tool.willSubmit())manualHop={run:guard,at:Date.now(),kinds:new Set()};
+        return f.tool.step(valid);
+      }
       case 'saved-final':{
         if(!topHere||guard!==m.run||Date.now()>=until||!(picker.valid(m.run)||m.detached===true&&picker.owned(m.run)))return null;
         const detached=m.detached===true&&picker.owned(m.run)&&!probe.read(native()).list&&probe.read(native()).notice==='clear';
         const frame=boundOnly(),live=()=>!!frame&&boundOnly()===frame&&guard===m.run&&Date.now()<until&&!document.hidden&&m.matched===true;
-        const candidate=verifiedFinal(document,detached,live),shape=candidate.shape;
-        // 실서비스에는 아직 검증된 보존/저장 보호 공급자가 없다. 목적지 일치나 사용자 조작 추정으로 대체하지 않는다.
+        const nativeButton=observedFinal(document),auto=!!nativeButton&&typeof m.sourceTitle==='string'&&!!m.sourceTitle&&m.sourceTitle===siteTitle(m.sourceTitle)&&typeof m.doc==='string'&&!!frame?.contentWindow&&nativeButton.closest('[data-chat-room]')?.contains(frame)===true&&titleFrames(document,arm,m.doc,hit).bound;
+        const protection=auto?{preserved:()=>false,nativeSaveProtection:()=>live()&&observedFinal(document)===nativeButton}:undefined;
+        const candidate=verifiedFinal(document,detached,live,protection),shape=candidate.shape;
+        if(auto&&frame?.contentWindow&&candidate.proof?.identified()){
+          firstSave={run:m.run,frame,src:frame.getAttribute('src'),win:frame.contentWindow,doc:m.doc,tool:new FirstSave(document,m.sourceTitle)};
+          manualHop={run:guard,at:Date.now(),kinds:new Set()};arrival=true;
+        }
+        // 실측된 제타 경로는 등록 출발·동일 방 미리보기·정확한 플랫폼 버튼이 일치할 때만 연다.
         const adapter=m.detached===true?null:native()?.finalProof?.()??null;
         const decision=finalGate.try(adapter??candidate.proof,()=>m.matched===true&&!shape.unexpectedNotice&&!native()?.savePrompt(),()=>guard===m.run&&Date.now()<until&&!document.hidden);
         if(decision==='manual'&&shape.control==='verified-structure'&&live()){trace.arm(m.run);finalVerified=m.run;finalStillVerified=()=>!!candidate.proof?.identified();}
-        return {decision,shape};
+        if(decision!=='started'){firstSave=null;manualHop=null;}return {decision,shape,automatic:decision==='started'&&!!firstSave};
       }
       case 'saved-begin':if(finalRun!==m.run){finalRun=m.run;finalGate=new ContinueOnce();}return topHere&&guard===m.run&&Date.now()<until&&picker.begin(m.run,m.expanded===true,typeof m.hint==='string'?m.hint:undefined,m.review===true,m.recheck===true);
       case 'saved-plan':return topHere&&guard===m.run&&Date.now()<until?picker.summary(m.run,m.review===true):null;
@@ -332,7 +360,7 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
           if(!hit(f))return false;
           try{return new URL(f.getAttribute('src')??'',location.origin).origin===CHILD;}catch{return false;}
         });
-        return {hits:[...local.bindings].filter(([,f])=>hit(f)).map(([token])=>token),unbound:visibleChildren.some(f=>!mapped.has(f)),visibleChildren:visibleChildren.length};
+        return {hits:[...local.bindings].filter(([,f])=>hit(f)).map(([token])=>token),unbound:visibleChildren.some(f=>!mapped.has(f)),visibleChildren:visibleChildren.length,attached:[...local.bindings].filter(([,f])=>f.isConnected&&f.ownerDocument===document).map(([token])=>token)};
       }
       case 'meta': {
         // 콘텐트 분석은 이 프레임의 문서에만 한정한다. 메타 응답에는 행/방 정보가 없다.
@@ -346,6 +374,12 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         const capture=await reader.read(m.force===true);
         if(session!==sessionAtStart) throw Error();
         return {session,capture,forced:m.force===true,stats:state.stats(capture.rows.length),events:state.events};
+      }
+      case 'branch-menu-hold': {
+        if(!directChild||!observer||document.hidden||typeof m.token!=='string')return null;
+        const pending=branchSignals.menuHold(m.token);
+        if(pending){start();branchSignals.arm(m.token,BRANCH_LEASE);}
+        return pending;
       }
       case 'branch-arm':
         if(typeof m.token!=='string' || !/^[a-z0-9-]{1,64}$/i.test(m.token) || document.hidden ||
@@ -376,3 +410,6 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
   }
   void run().then(x=>respond({ok:true,value:x}),()=>respond({ok:false}));return true;
 });
+
+// 새 프레임의 실행 준비는 재조회 신호일 뿐 목적지 근거가 아니다.
+if(directChild&&!document.hidden)void chrome.runtime.sendMessage?.({protocol:'zeta-branch-ready-1'}).catch(()=>{});
