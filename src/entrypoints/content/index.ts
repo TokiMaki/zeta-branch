@@ -191,7 +191,11 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
           const b=safeAutoMenu(document,frame,code=>{opener=code;});if(b&&!exposedControl(b)){opener='occluded';return null;}return b;};
         writer={run:m.run,proof:value=>{coveredProof=value;},diagnosis:()=>({...view().numbers,...(opener?{opener}:{}),...(writer?.tool.diagnostic()?{input:writer.tool.trace!}:{})}),
           tool:new TitleApply(document,m.old,m.next,()=>picker.reviewedMenu(m.run,m.old),live,
-          m.auto===true?auto:undefined,(target,reject)=>{if(!proven()){reject?.('preview-proof');return null;}return manualPreviewControl(document,frame,target,undefined,reject);},issue,target=>{
+          m.auto===true?auto:undefined,(target,reject,counts)=>{
+            if(!bound()){reject?.('preview-proof');return null;}
+            const b=manualPreviewControl(document,frame,target,undefined,reject,counts);
+            if(b&&!proven()){reject?.('preview-proof');return null;}return b;
+          },issue,target=>{
             let shell:Element|null=null;const b=proven()?manualPreviewControl(document,frame,target,el=>{shell=el;}):null;
             if(!b||!shell)return null;const owner:Element=shell,parent=owner.parentElement;
             return box=>owner.isConnected&&owner.contains(frame)&&owner.parentElement===parent&&(owner.contains(box)||

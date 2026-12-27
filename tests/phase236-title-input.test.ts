@@ -11,3 +11,11 @@ it.each(['redacted','bad-enum','wrong-doc','bad-post','post-only'])('제목 입�
   if(mode==='bad-post')expect(safePost('arbitrary-private-data')).toBeUndefined();
   if(mode==='post-only'){expect(safePost('pending')).toBeUndefined();expect(safePost('actions')).toBe('actions');}
 });
+
+it.each(['integers','negative','unbounded','not-enum','raw-extra'])('미리보기 컨트롤 수치 화이트리스트: %s',mode=>{
+  const d=eventTrace(new Event('click'),'top','opener','valid',true,'none');
+  const counts={controls:4,target:'yes',continues:1,menus:1,backs:1,depth:2,secret:'private-note'};
+  const note=safeInputNote({...d,counts:{...counts,...(mode==='negative'?{depth:-1}:mode==='unbounded'?{controls:129}:mode==='not-enum'?{target:'private-value'}:{})}});
+  if(mode==='integers'||mode==='raw-extra'){expect(note).toContain('controls=4 target=yes continues=1 menus=1 backs=1 depth=2');expect(note).not.toContain('private');}
+  else expect(note).toBe('');
+});

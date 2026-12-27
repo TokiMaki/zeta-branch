@@ -11,7 +11,7 @@ import {evidence} from '../src/product/identity';
 import {Product} from '../src/ui/product/Product';
 
 afterEach(()=>{vi.restoreAllMocks();vi.useRealTimers();vi.unstubAllGlobals();vi.resetModules();document.body.replaceChildren();});
-it.each(['success','unchecked','ambiguous-opener','wrong-old','not-reflected','unsafe-menu','covered-menu','covered-replaced','stale-local','wrong-target','edit','edit-refresh','edit-manual-refresh','edit-old-pending','edit-stale','edit-cancel','edit-other-frame','edit-missing-top','edit-no-proof','edit-ambiguous-frame','edit-lost-intent','edit-mixed-runtime','edit-unbound-origin','edit-aux-manual','edit-aux-auto','edit-aux-labelref','edit-approved-unbound','edit-competing-bind','edit-browser-competitor','edit-foreign-cover','edit-src-changed','edit-forged-origin','edit-other-doc','edit236-header','edit236-nav-replaced','edit236-offtarget','edit236-modifier','edit236-duplicate','edit236-unknown','edit236-unsafe-menu','edit236-stale-frame','edit236-unpaired','edit236-wrong-slot','edit236-late','edit236-visible-before','edit236-foreign-menu','edit236-unpaired-post'])('저장 한 번부터 실제 제목 쓰기·재검증: %s',async mode=>{
+it.each(['success','unchecked','ambiguous-opener','wrong-old','not-reflected','unsafe-menu','covered-menu','covered-replaced','stale-local','wrong-target','edit','edit-refresh','edit-manual-refresh','edit-old-pending','edit-stale','edit-cancel','edit-other-frame','edit-missing-top','edit-no-proof','edit-ambiguous-frame','edit-lost-intent','edit-mixed-runtime','edit-unbound-origin','edit-aux-manual','edit-aux-auto','edit-aux-labelref','edit-approved-unbound','edit-competing-bind','edit-browser-competitor','edit-foreign-cover','edit-src-changed','edit-forged-origin','edit-other-doc','edit236-header','edit236-nav-replaced','edit236-offtarget','edit236-modifier','edit236-duplicate','edit236-unknown','edit236-unsafe-menu','edit236-stale-frame','edit236-unpaired','edit236-wrong-slot','edit236-late','edit236-visible-before','edit236-foreign-menu','edit236-unpaired-post','edit237-layout','edit237-ascent','edit237-ancillary','edit237-specific-auto','edit237-duplicate-menu','edit237-back-target','edit237-wrong-control','edit237-duplicate-final','edit237-missing-final','edit237-foreign-target','edit237-unsafe-actions','edit237-other-preview','edit237-competing-icon','edit237-disjoint','edit237-limit','edit237-duplicate-back','edit237-role-menu','edit237-app-root','edit237-outside-region'])('저장 한 번부터 실제 제목 쓰기·재검증: %s',async mode=>{
   const x=await setup(),v=(await x.panel()).value!,sender={id:'ext',url:'chrome-extension://ext/sidepanel.html'};
   const states:string[]=[],requests:string[]=[];vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
   const editing=mode.startsWith('edit'),unchecked=mode==='unchecked'||mode==='edit-old-pending';
@@ -30,8 +30,9 @@ it.each(['success','unchecked','ambiguous-opener','wrong-old','not-reflected','u
   const listenerSpy=vi.spyOn(document,'addEventListener');
   await import('../src/entrypoints/content/index');chrome.runtime.onMessage.addListener=bg;
   const deliver=(kind:string,extra={})=>new Promise<{ok:boolean;value:unknown}>(ok=>{const handled=content({protocol:'zeta-branch-runtime-1',kind,run,...extra},{id:'ext'},ok);if(!handled)ok({ok:false,value:null});});
-  const p236=mode.startsWith('edit236-'),gestureOkay=['edit236-header','edit236-nav-replaced'].includes(mode);let exercised=false;
-  const manual=p236||['edit-manual-refresh','edit-aux-manual'].includes(mode),aux=mode.startsWith('edit-aux-');
+  const p236=mode.startsWith('edit236-'),p237=mode.startsWith('edit237-'),direct237=p237&&mode!=='edit237-specific-auto';
+  const gestureOkay=['edit236-header','edit236-nav-replaced','edit237-layout','edit237-ascent','edit237-ancillary','edit237-specific-auto'].includes(mode);let exercised=false;
+  const manual=p236||direct237||['edit-manual-refresh','edit-aux-manual'].includes(mode),aux=mode.startsWith('edit-aux-');
   const newModes=["edit-aux-manual","edit-aux-auto","edit-aux-labelref","edit-approved-unbound","edit-competing-bind","edit-browser-competitor","edit-foreign-cover","edit-src-changed","edit-forged-origin","edit-other-doc"];
   const getFrames=chrome.webNavigation.getAllFrames.bind(chrome.webNavigation);
   if(aux||mode==='edit-browser-competitor')vi.spyOn(chrome.webNavigation,'getAllFrames').mockImplementation(async d=>{
@@ -53,7 +54,27 @@ it.each(['success','unchecked','ambiguous-opener','wrong-old','not-reflected','u
       if(mode==='edit236-unknown')b.removeAttribute('aria-haspopup');
       if(mode==='edit236-duplicate')b.after(b.cloneNode(true));
     }
-    b.onclick=()=>{tally.open++;if(gestureOkay||['edit-refresh','edit-manual-refresh','edit-other-frame','edit-no-proof','edit-ambiguous-frame',...newModes].includes(mode)){covered=true;x.hide();}if(mode==='covered-menu'||mode==='covered-replaced')x.hide();if(mode==='covered-replaced')x.replace();const box=stage.querySelector('aside')!;box.innerHTML='<button>제목 수정</button><button>대화 삭제</button>'+(mode==='unsafe-menu'||mode==='edit236-unsafe-menu'?'<button>추가</button>':'');
+    // 실측된 역할·배치를 조합한 합성 화면이다. 실제 컨테이너 개수·태그는 아직 확인되지 않았다.
+    if(p237){
+      const shell=stage.querySelector('section')!,frame=shell.querySelector('iframe')!,bar=document.createElement('header'),body=document.createElement('div'),foot=document.createElement('footer');
+      bar.innerHTML='<div><button aria-label="뒤로가기"><svg><path/></svg></button></div><div></div>';bar.lastElementChild!.append(b);
+      b.removeAttribute('aria-haspopup');b.innerHTML='<svg><path/></svg>';body.append(frame);foot.append(cont);
+      if(mode==='edit237-ascent'){const wrapper=document.createElement('div');wrapper.append(bar,body);shell.append(wrapper,foot);}else shell.append(bar,body,foot);
+      if(['edit237-ancillary','edit237-wrong-control'].includes(mode))bar.firstElementChild!.insertAdjacentHTML('afterend','<button aria-label="도움말">도움말</button>');
+      if(mode==='edit237-duplicate-menu')bar.lastElementChild!.append(b.cloneNode(true));
+      if(mode==='edit237-competing-icon')bar.lastElementChild!.insertAdjacentHTML('beforeend','<button><svg><path/></svg></button>');
+      if(mode==='edit237-duplicate-final')foot.append(cont.cloneNode(true));
+      if(mode==='edit237-missing-final')cont.remove();
+      if(mode==='edit237-foreign-target'){const foreign=b.cloneNode(true) as HTMLButtonElement;foreign.dataset.foreign='yes';document.body.append(foreign);}
+      if(mode==='edit237-other-preview'){const other=document.createElement('section');other.append(bar);shell.after(other);}
+      if(mode==='edit237-disjoint'){const other=document.createElement('section');other.append(bar,foot);shell.after(other);}
+      if(mode==='edit237-app-root')shell.replaceWith(...shell.children);
+      if(mode==='edit237-outside-region'){const local=document.createElement('div');shell.after(local);local.append(shell,bar,foot);}
+      if(mode==='edit237-limit')body.insertAdjacentHTML('beforeend','<i></i>'.repeat(130));
+      if(mode==='edit237-duplicate-back')bar.firstElementChild!.append(bar.querySelector('button')!.cloneNode(true));
+      if(mode==='edit237-role-menu')bar.lastElementChild!.insertAdjacentHTML('beforeend','<span role="button" aria-label="더보기"></span>');
+    }
+    b.onclick=()=>{tally.open++;if(gestureOkay||['edit-refresh','edit-manual-refresh','edit-other-frame','edit-no-proof','edit-ambiguous-frame',...newModes].includes(mode)){covered=true;x.hide();}if(mode==='covered-menu'||mode==='covered-replaced')x.hide();if(mode==='covered-replaced')x.replace();const box=stage.querySelector('aside')!;box.innerHTML='<button>제목 수정</button><button>대화 삭제</button>'+(mode==='unsafe-menu'||mode==='edit236-unsafe-menu'||mode==='edit237-unsafe-actions'?'<button>추가</button>':'');
       const [edit,rm]=box.querySelectorAll('button');rm.onclick=()=>{tally.remove++;};edit.onclick=()=>{tally.edit++;box.innerHTML='<p>저장된 대화의 제목을 입력해주세요</p><input><button>취소</button><button>완료</button>';
         const field=box.querySelector('input')!;field.value=mode==='wrong-old'?'다른 대상':saved;field.oninput=()=>{tally.input++;};box.querySelectorAll('button')[1].onclick=()=>{tally.done++;if(mode!=='not-reflected')saved=field.value;list();};};};}
   Object.defineProperty(document,'elementFromPoint',{configurable:true,value:(x:number)=>{const el=[...document.querySelectorAll('*')][Math.floor(x/5)-1];return covered&&el?.tagName==='IFRAME'?(mode==='edit-foreign-cover'?stage:stage.querySelector('aside')):el??null;}});
@@ -83,8 +104,8 @@ it.each(['success','unchecked','ambiguous-opener','wrong-old','not-reflected','u
     if(editing){const field=form.querySelector('input')!;await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field,'분기 1');field.dispatchEvent(new Event('input',{bubbles:true}));});}else{const select=form.querySelector('select')!;await act(async()=>{select.value=book.plots[0].nodes[0].id;select.dispatchEvent(new Event('change',{bubbles:true}));});}
     const check=form.querySelector<HTMLInputElement>('[type="checkbox"]')!;expect(check.checked).toBe(false);
     if(!unchecked)await act(async()=>check.click());
-    await click(editing?'저장':'분기 등록');if(mode==='stale-local'||mode==='edit-stale'){const b=parseBook(db[KEY]),p=b.plots[0],node=p.nodes.at(-1)!;db[KEY]=apply(b,{kind:'rename',plot:p.id,node:node.id,title:'다른 이름',titles:{pending:'다른 이름'}});}for(let i=0;i<19;i++){await act(async()=>{await vi.advanceTimersByTimeAsync(1200);});if(mode==='edit-cancel'&&states.includes('title-working')&&!requests.includes('saved-cancel'))await click('찾기 취소');if(p236&&!exercised&&host.textContent?.includes('title-opener-manual')){
-      exercised=true;let b=stage.querySelector<HTMLButtonElement>('header button,nav button')!;
+    await click(editing?'저장':'분기 등록');if(mode==='stale-local'||mode==='edit-stale'){const b=parseBook(db[KEY]),p=b.plots[0],node=p.nodes.at(-1)!;db[KEY]=apply(b,{kind:'rename',plot:p.id,node:node.id,title:'다른 이름',titles:{pending:'다른 이름'}});}for(let i=0;i<19;i++){await act(async()=>{await vi.advanceTimersByTimeAsync(1200);});if(mode==='edit-cancel'&&states.includes('title-working')&&!requests.includes('saved-cancel'))await click('찾기 취소');if((p236||direct237)&&!exercised&&host.textContent?.includes('title-opener-manual')){
+      exercised=true;let b=stage.querySelector<HTMLButtonElement>(p237?'header div:last-child button':'header button,nav button')!;
       const fire=(kind:'pointerdown'|'click',target:Element)=>{
         const e=new MouseEvent(kind,{bubbles:true,button:0,ctrlKey:mode==='edit236-modifier'});Object.defineProperty(e,'target',{value:target});
         const trusted=new Proxy(e,{get(e,k){return k==='isTrusted'?true:Reflect.get(e,k,e);}});
@@ -92,13 +113,15 @@ it.each(['success','unchecked','ambiguous-opener','wrong-old','not-reflected','u
         const cb=ls.at(-1)?.[1];if(typeof cb==='function')cb.call(document,trusted);
       };
       if(mode==='edit236-visible-before')stage.querySelector('aside')!.innerHTML='<button>제목 수정</button><button>대화 삭제</button>';
-      if(!['edit236-unpaired','edit236-unpaired-post'].includes(mode))fire('pointerdown',mode==='edit236-offtarget'?stage.querySelector('section > button')!:b.querySelector('path')!);
+      const down=mode==='edit237-back-target'?stage.querySelector('header button path')!:mode==='edit237-wrong-control'?stage.querySelector('[aria-label="도움말"]')!:mode==='edit237-foreign-target'?document.querySelector('[data-foreign] path')!:mode==='edit236-offtarget'?stage.querySelector('section > button')!:b.querySelector('path')!;
+      if(!['edit236-unpaired','edit236-unpaired-post'].includes(mode))fire('pointerdown',down);
       if(mode==='edit236-stale-frame')stage.querySelector('iframe')!.replaceWith(document.createElement('iframe'));
       if(mode==='edit236-nav-replaced'||mode==='edit236-wrong-slot'){const next=b.cloneNode(true) as HTMLButtonElement;next.onclick=b.onclick;b.replaceWith(next);b=next;
         if(mode==='edit236-wrong-slot')b.before(document.createElement('span'));}
       if(mode==='edit236-late')vi.setSystemTime(Date.now()+1600);
-      if(!['edit236-offtarget','edit236-modifier','edit236-duplicate','edit236-unknown','edit236-visible-before'].includes(mode))fire('click',b.querySelector('path')!);
-      if(gestureOkay||['edit236-unsafe-menu','edit236-foreign-menu','edit236-unpaired-post'].includes(mode))b.click();
+      if(!p237&&!['edit236-offtarget','edit236-modifier','edit236-duplicate','edit236-unknown','edit236-visible-before'].includes(mode))fire('click',b.querySelector('path')!);
+      if(direct237&&(gestureOkay||mode==='edit237-unsafe-actions'))fire('click',b.querySelector('path')!);
+      if(gestureOkay||['edit237-unsafe-actions','edit236-unsafe-menu','edit236-foreign-menu','edit236-unpaired-post'].includes(mode))b.click();
       if(mode==='edit236-foreign-menu'){const foreign=document.createElement('section');document.body.append(foreign);foreign.append(stage.querySelector('aside')!);}
     }else if(!p236&&manual&&!tally.open&&host.textContent?.includes('title-opener-manual')){const b=stage.querySelector<HTMLButtonElement>('button')!;for(const kind of ['pointerdown','click']){const listeners=listenerSpy.mock.calls.filter(([k])=>k===kind);for(const [,listener] of listeners.slice(-1))if(typeof listener==='function')listener.call(document,{type:kind,target:b,isTrusted:true} as unknown as Event);}b.click();}}
     const node=parseBook(db[KEY]).plots[0].nodes.at(-1)!;
@@ -107,8 +130,15 @@ it.each(['success','unchecked','ambiguous-opener','wrong-old','not-reflected','u
     expect(states).not.toContain('title-review');expect(host.textContent).not.toContain('이 대화의 제목 변경 승인');
     expect(requests).not.toContain('saved-approve-title');expect(x.sent.mock.calls.some(([,m])=>m.kind==='saved-final')).toBe(false);
     if(mode==='edit-aux-manual')expect(notes.join(' ')).toMatch(/title-opener-name.*iframe=2.*유효 바인딩=1.*원본 연결=true/);
+    if(p237)expect(exercised).toBe(direct237);
     if(gestureOkay||aux||['success','covered-menu','edit','edit-refresh','edit-manual-refresh','edit-missing-top'].includes(mode)){expect(states,host.textContent??'').toContain('title-confirmed');expect(ordinal).toBe(2);expect(tally).toEqual({open:1,edit:1,input:1,done:1,remove:0,continue:0});expect(node.titles).toEqual({hint:'분기 1'});}
     else{expect(node.titles).toEqual(unchecked?undefined:{pending:(mode==='stale-local'||mode==='edit-stale')?'다른 이름':'분기 1'});expect(tally.done).toBe(mode==='not-reflected'?1:0);expect(tally.remove+tally.continue).toBe(0);
+      if(p237){expect(exercised).toBe(true);expect(tally.edit+tally.input+tally.done).toBe(0);expect(tally.open).toBe(mode==='edit237-unsafe-actions'?1:0);
+        const log=notes.join(' ');if(mode==='edit237-unsafe-actions')expect(log).toContain('title-actions-menu-unsafe');else{
+          const reason:Record<string,string>={'edit237-duplicate-menu':'opener-duplicate','edit237-back-target':'back-target','edit237-wrong-control':'control-name','edit237-duplicate-final':'continue-duplicate','edit237-missing-final':'continue-missing','edit237-foreign-target':'target-outside','edit237-other-preview':'target-outside','edit237-competing-icon':'opener-ambiguous','edit237-disjoint':'scope-boundary','edit237-limit':'scope-limit','edit237-duplicate-back':'back-duplicate','edit237-role-menu':'opener-duplicate','edit237-app-root':'scope-boundary','edit237-outside-region':'scope-boundary'};
+          expect(log).toContain('reason='+reason[mode]);if(mode==='edit237-duplicate-menu')expect(log).toMatch(/controls=4 target=yes continues=1 menus=2/);
+          if(mode==='edit237-duplicate-final')expect(log).toMatch(/controls=4 target=yes continues=2/);if(mode==='edit237-missing-final')expect(log).toMatch(/controls=2 target=yes continues=0/);
+        }}
       if(p236){
         expect(exercised).toBe(true);expect(tally.edit+tally.input+tally.done).toBe(0);
         const log=notes.join(' ');expect(log).not.toMatch(/fixture-private-alias|<svg|<path|https:\/\//);
@@ -116,7 +146,7 @@ it.each(['success','unchecked','ambiguous-opener','wrong-old','not-reflected','u
         else if(mode==='edit236-unsafe-menu')expect(log).toMatch(/title-actions-menu-unsafe.*event=click.*reason=accepted-click.*pre=none.*post=unsafe-actions/s);
         else{
           expect(log).toMatch(/title-input-interrupted.*event=(pointerdown|click).*doc=top.*phase=opener.*button=native/s);
-          const why:Record<string,string>={'edit236-offtarget':'control-name','edit236-duplicate':'control-count','edit236-unknown':'name-affordance','edit236-modifier':'modifiers','edit236-late':'expired','edit236-stale-frame':'guard','edit236-unpaired':'pair','edit236-unpaired-post':'pair','edit236-wrong-slot':'pair','edit236-visible-before':'pre-surface'};
+          const why:Record<string,string>={'edit236-offtarget':'control-name','edit236-duplicate':'opener-duplicate','edit236-unknown':'name-affordance','edit236-modifier':'modifiers','edit236-late':'expired','edit236-stale-frame':'guard','edit236-unpaired':'pair','edit236-unpaired-post':'pair','edit236-wrong-slot':'pair','edit236-visible-before':'pre-surface'};
           expect(log).toContain('reason='+(why[mode]??'scope'));
           if(mode==='edit236-unpaired-post')expect(log).toContain('post=actions');
           if(mode==='edit236-offtarget')expect(log).toContain('post=unobserved');

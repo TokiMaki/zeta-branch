@@ -1,9 +1,10 @@
 // 확인한 원본 행의 ⋮는 사용자가 연다. 실제 제목/입력값은 진단에 내보내지 않는다.
 import {inspectTitleSurface} from './titleProbe';
-import {eventTrace,titleScreen,type TitleInputTrace} from './titleInput';
+import {eventTrace,titleScreen,type TitleInputTrace,type ControlSample} from './titleInput';
 import {visibleControl,exposedControl} from './chatMenuOpener';
-import {unrelated,type OpenerCode} from './titleFrames';
-const interact='button,[role="button"],[role="menuitem"],a[href],select,textarea,input,[contenteditable="true"],[tabindex="0"]';
+import type {OpenerCode} from './titleFrames';
+import {explicitName,interact,names,previewControls,specific} from './titlePreviewControls';
+import {semanticPreviewBack} from './previewReturn';
 const invalid=(e:Element)=>!!e.closest('[aria-busy="true"],:disabled,[aria-disabled="true"],form,[inert]')||e.hasAttribute('form')||e.hasAttribute('formaction');
 function surface(doc:Document,dialog:boolean){
   let container:Element|undefined;
@@ -18,29 +19,9 @@ function surface(doc:Document,dialog:boolean){
   const save=btn('완료'),inputs=all.filter((e):e is HTMLInputElement=>e instanceof HTMLInputElement&&e.type==='text'&&!e.readOnly&&!e.form&&!e.hasAttribute('list'));
   return d.promptSeen&&d.fields===1&&d.fieldType==='text-input'&&!d.edit&&!d.remove&&save.length===1&&btn('취소').length===1&&inputs.length===1?{box:container,action:save[0],field:inputs[0]}:null;
 }
-const specific=['저장 대화 옵션','저장된 대화 옵션','대화 옵션','저장 대화 더보기'];
-const names=[...specific,'더보기','더 보기','옵션','⋮','…'];
-// aria-labelledby는 같은 버튼 안의 고유 단일 이름 요소만 해석한다. 이름이나 HTML은 진단으로 반환하지 않는다.
-function explicitName(b:HTMLButtonElement){
-  const ref=b.getAttribute('aria-labelledby');if(ref===null)return (b.getAttribute('aria-label')||b.title||b.textContent||'').trim();
-  if(!ref||/\s/.test(ref))return '';
-  const hits=[...b.ownerDocument.querySelectorAll('[id]')].filter(v=>v.id===ref);
-  return hits.length===1&&b.contains(hits[0])&&hits[0]!==b&&!hits[0].matches(interact)?hits[0].textContent?.trim()??'':'';
-}
 function scopedMenu(doc:Document,frame:HTMLIFrameElement|null,reason:(r:OpenerCode)=>void){
-  const fail=(code:OpenerCode)=>{reason(code);return null;};
-  if(!frame||!doc.contains(frame))return fail('target');
-  if([...doc.querySelectorAll('[data-testid="saved-room-list-scroll"],[role="menu"],dialog[open],[role="alert"],[role="alertdialog"],[role="dialog"],[aria-modal="true"]')].some(visibleControl))return fail('scope');
-  for(let el=frame.parentElement,depth=0;el&&el!==doc.body&&depth<7;el=el.parentElement,depth++){
-    if(el.matches('header,nav,main,[role="main"]')||[...el.querySelectorAll('iframe')].some(f=>f!==frame&&!unrelated(f))||el.querySelectorAll('*').length>256)return fail('scope');
-    const buttons=[...el.querySelectorAll('button')].filter(visibleControl);
-    const menu=buttons.filter(b=>b.getAttribute('aria-haspopup')==='menu'||names.includes(explicitName(b))||names.includes((b.textContent??'').trim()));
-    if(menu.length>1)return fail('duplicate');
-    const controls=buttons.filter(b=>b.textContent?.trim()==='대화 이어하기');if(controls.length>1)return fail('duplicate');
-    if(menu.length===1&&controls.length===1){const b=menu[0];
-      if(b===controls[0]||invalid(b)||b.closest('header,nav,form,a,[data-index]')||b.querySelector(interact))return fail('control');
-      return b;}
-  }return fail('missing');
+  const v=previewControls(doc,frame,null,why=>reason(why.endsWith('duplicate')||why==='opener-ambiguous'?'duplicate':why==='opener-missing'?'missing':why==='scope-frame'?'target':'scope'));
+  return v&&!invalid(v.button)&&!v.button.querySelector(interact)?v.button:null;
 }
 export function previewMenu(doc:Document,frame:HTMLIFrameElement|null){return scopedMenu(doc,frame,()=>{});}
 export function safeAutoMenu(doc:Document,frame:HTMLIFrameElement|null,reason:(r:OpenerCode)=>void=()=>{}){
@@ -54,26 +35,21 @@ export function safeAutoMenu(doc:Document,frame:HTMLIFrameElement|null,reason:(r
     b.hasAttribute('aria-haspopup')&&b.getAttribute('aria-haspopup')!=='menu')return fail('control');
   return b;
 }
-export function manualPreviewControl(doc:Document,frame:HTMLIFrameElement|null,target:Element,scope?:(root:Element)=>void,reject?:(why:TitleInputTrace['reason'])=>void){
+export function manualPreviewControl(doc:Document,frame:HTMLIFrameElement|null,target:Element,scope?:(root:Element)=>void,reject?:(why:TitleInputTrace['reason'])=>void,counts?:(s:ControlSample)=>void){
   const no=(why:TitleInputTrace['reason'])=>{reject?.(why);return null;};
-  // 자동 실행에는 사용하지 않는다. 같은 미리보기의 두 동작 중 사용자가 직접 고른 보조 버튼만 후속 검증한다.
+  // 직접 선택한 버튼은 자동 클릭 후보가 아니다. 이 판정 뒤의 고유 메뉴와 입력 쌍 검증도 반드시 통과해야 한다.
   const b=target.closest('button');if(!(b instanceof HTMLButtonElement))return no('no-button');
   if(!frame||!doc.contains(frame)||!doc.contains(b))return no('scope');
   if(invalid(b)||b.form||b.querySelector(interact)||
     b.closest('form,[data-index],a,dialog,[role="dialog"],[role="menu"],[aria-modal="true"],[contenteditable="true"]')||b.parentElement?.closest(interact)||
     b.matches('[aria-pressed],[role]:not([role="button"]),[aria-haspopup]:not([aria-haspopup="menu"]),[aria-expanded="true"]'))return no('control');
+  if(semanticPreviewBack(b))return no('back-target');
   const name=explicitName(b),word=b.textContent?.trim()??'';
   if(b.hasAttribute('aria-labelledby')&&!name||word&&!names.includes(word)||[name,b.title,b.getAttribute('aria-label')||''].some(n=>/삭제|결제|이동|이어하기|저장하기|공유|뒤로|delete|pay|remove|continue|back|share/i.test(n)))return no('control-name');
   if(name&&!names.includes(name)&&!(b.getAttribute('aria-haspopup')==='menu'&&b.querySelector('svg,img')||b.querySelectorAll('svg circle').length===3))return no('name-affordance');
   if([b.title,b.getAttribute('aria-label')].some(n=>n?.trim()&&name!==n.trim()))return no('control-name');
-  for(let el=frame.parentElement,d=0;el&&el!==doc.body&&d<6;el=el.parentElement,d++){
-    if(el.matches('main,[role="main"],header,nav')||[...el.querySelectorAll('iframe')].some(f=>f!==frame&&!unrelated(f))||el.querySelectorAll('*').length>128)break;
-    if(!el.contains(b))continue;
-    const landmark=b.closest('header,nav,[role="banner"],[role="navigation"],[role="toolbar"]');if(landmark&&!el.contains(landmark))return no('scope');
-    const bs=[...el.querySelectorAll(interact)].filter(visibleControl);
-    if(bs.length!==2||!bs.includes(b)||!bs.some(x=>x!==b&&x instanceof HTMLButtonElement&&x.textContent?.trim()==='대화 이어하기'))return no('control-count');
-    scope?.(el);return b;
-  }return no('scope');
+  const found=previewControls(doc,frame,b,why=>reject?.(why),counts);
+  if(!found)return null;scope?.(found.root);return found.button;
 }
 export class TitleApply {
   private state:'opener'|'menu'|'dialog'|'populated'|'submitted'|'stopped'='opener';
@@ -89,7 +65,7 @@ export class TitleApply {
   coverMask(){const box=this.cover()?.box;if(!box)return null;
     const modal=box.closest('dialog[open],[role="dialog"],[aria-modal="true"]');return (el:Element|null)=>!!el&&(box.contains(el)||el===modal);}
   private field:HTMLInputElement|null=null;private box:Element|null=null;private button:HTMLButtonElement|null=null;
-  constructor(private doc:Document,private old:string,private next:string,private opener:()=>Element|null,private live:()=>boolean,private auto?:()=>Element|null,private fallback?:(target:Element,reject?:(why:TitleInputTrace['reason'])=>void)=>Element|null,private issue:()=>string=()=>'guard-lost',private bind?:(target:Element)=>((box:Element)=>boolean)|null){}
+  constructor(private doc:Document,private old:string,private next:string,private opener:()=>Element|null,private live:()=>boolean,private auto?:()=>Element|null,private fallback?:(target:Element,reject?:(why:TitleInputTrace['reason'])=>void,counts?:(s:ControlSample)=>void)=>Element|null,private issue:()=>string=()=>'guard-lost',private bind?:(target:Element)=>((box:Element)=>boolean)|null){}
   manual(e:Event){
     const valid=this.live(),screen=titleScreen(this.doc),prior=this.trace;
     const d=this.trace=eventTrace(e,'top',this.state,valid?'valid':this.issue(),valid,screen);
@@ -103,7 +79,7 @@ export class TitleApply {
     if(screen!=='none')return fail('pre-surface');
     if(!(e.target instanceof Element)||e.target.ownerDocument!==this.doc)return fail('no-button');
     let rejected:TitleInputTrace['reason']='scope';
-    const reviewed=this.opener(),b=reviewed?.contains(e.target)?reviewed:this.fallback?.(e.target,why=>{rejected=why;});
+    const reviewed=this.opener(),b=reviewed?.contains(e.target)?reviewed:this.fallback?.(e.target,why=>{rejected=why;},s=>{d.counts=s;});
     if(!(b instanceof HTMLButtonElement)||!b.contains(e.target)||!b.parentElement||invalid(b))return fail(rejected);
     if(!visibleControl(b)||!exposedControl(b))return fail('occluded');
     const p=this.press,slot=[...b.parentElement.children].indexOf(b);

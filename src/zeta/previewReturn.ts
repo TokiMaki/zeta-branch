@@ -16,6 +16,8 @@ function shape(b:HTMLButtonElement,scope:'top'|'frame'):BackShape|null{
   if(!semantic&&(!icon||body||names.some(n=>/삭제|저장|덮어|새로|이어|충전|결제|구매|신고|나가기|전송|delete|save|pay|purchase|send|leave/i.test(n))))return null;
   return {native:true,semantic,icon,labelled:!!label,toolbar:!!b.closest('header,nav,[role="toolbar"],[role="navigation"]'),scope};
 }
+// 제목 미리보기에서는 '직접 누른 미확인 아이콘'이 아니라 의미가 확인된 뒤로가기만 별도 역할로 센다.
+export const semanticPreviewBack=(b:HTMLButtonElement)=>shape(b,'top')?.semantic===true;
 function exposed(b:HTMLElement){
   const r=b.getBoundingClientRect(),w=b.ownerDocument.defaultView;if(!w)return false;
   const l=Math.max(r.left,0),t=Math.max(r.top,0),right=Math.min(r.right,w.innerWidth),bottom=Math.min(r.bottom,w.innerHeight);

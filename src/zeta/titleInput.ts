@@ -5,13 +5,14 @@ const choices={
   doc:['top','frame'],phase:['opener','menu','dialog','populated','submitted','stopped','no-writer'],
   button:['native','other'],icon:['svg','img','none'],parent:['header','nav','toolbar','section','div','other'],
   header:['yes','no'],nav:['yes','no'],name:['specific','generic','other','absent'],
-  reason:['accepted-down','accepted-click','phase','guard','untrusted','event','modifiers','no-button','scope','occluded','pair','expired','control','control-name','name-affordance','control-count','preview-proof','pre-surface','awaiting','no-writer'],
+  reason:['accepted-down','accepted-click','phase','guard','untrusted','event','modifiers','no-button','scope','occluded','pair','expired','control','control-name','name-affordance','scope-limit','scope-boundary','scope-frame','scope-surface','target-outside','continue-duplicate','continue-invalid','continue-missing','back-target','back-duplicate','opener-ambiguous','opener-duplicate','opener-missing','preview-proof','pre-surface','awaiting','no-writer'],
   guard:['valid','guard-lost','run-expired','page-hidden','picker-ownership-lost','frame-replaced','frame-ambiguous','frame-unbound','overlay-obstruction','overlay-proof-missing','unverified'],
   pre:['none','actions','dialog','unknown','multiple'],post:['pending','unobserved','none','actions','unsafe-actions','dialog','unknown','multiple'],
   pair:['none','same','replaced'],request:['valid','invalid']
 } as const;
 type Key=keyof typeof choices;
-export type TitleInputTrace={ [K in Key]:typeof choices[K][number] };
+export type ControlSample={controls:number;target:'yes'|'no';continues:number;menus:number;backs:number;depth:number};
+export type TitleInputTrace={ [K in Key]:typeof choices[K][number] } & {counts?:ControlSample};
 export type SurfaceKind=TitleInputTrace['pre'];
 export function titleScreen(d:Document):SurfaceKind{
   const v=inspectTitleSurface(d);
@@ -35,7 +36,15 @@ export function safeInputNote(value:unknown,doc?:'top'|'frame'){
   if(!value||typeof value!=='object')return '';
   const v=value as Record<string,unknown>,keys=Object.keys(choices) as Key[];
   if(doc&&v.doc!==doc||!keys.every(k=>(choices[k] as readonly unknown[]).includes(v[k])))return '';
-  return ' [title-input '+keys.map(k=>k+'='+v[k]).join(' ')+']';
+  let counts='';
+  if(v.counts!==undefined){
+    if(!v.counts||typeof v.counts!=='object')return '';
+    const c=v.counts as Record<string,unknown>,ck=['controls','continues','menus','backs','depth'] as const;
+    if(!ck.every(k=>typeof c[k]==='number'&&Number.isSafeInteger(c[k])&&Number(c[k])>=0&&Number(c[k])<=128)||
+      c.target!=='yes'&&c.target!=='no')return '';
+    counts=' controls='+c.controls+' target='+c.target+' continues='+c.continues+' menus='+c.menus+' backs='+c.backs+' depth='+c.depth;
+  }
+  return ' [title-input '+keys.map(k=>k+'='+v[k]).join(' ')+counts+']';
 }
 
 export function safePost(value:unknown){return choices.post.find(k=>k!=='pending'&&k===value);}
