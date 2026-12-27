@@ -1,6 +1,9 @@
 import {siteTitle} from '../zeta/firstSave';
 import type {Book,Node} from './model';
 // 제목 자체는 판별 근거가 아니다. 호출자는 먼저 독립된 메시지 ID 표본으로 목적지를 확인한다.
+export function searchTitles(n:Node):string[]{
+  return [...new Set([n.title,siteTitle(n.title),n.firstSave?.name,n.titles?.hint].filter((s):s is string=>typeof s==='string'&&s.trim()===s&&s.length>0&&s.length<=120&&!/[\u0000-\u001f\u007f]/.test(s)))];
+}
 export function syncProposal(b:Book,n:Node,old:string){
   const next=siteTitle(n.title);
   return b.syncAllTitles&&old&&old.length<=120&&old.trim()===old&&!/[\u0000-\u001f\u007f]/.test(old)&&next&&old!==next&&!n.syncSubmission?next:null;

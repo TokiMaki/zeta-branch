@@ -26,7 +26,6 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
   const [form,setForm]=useState<Form>(null),[title,setTitle]=useState(''),[name,setName]=useState(''),[choice,setChoice]=useState(''),[parent,setParent]=useState('');
   const [saving,setSaving]=useState(false),[ignored,ignore]=useState(''),[journey,travel]=useState<Journey|null>(null);
   const [finishedRun,setFinishedRun]=useState<string|null>(null);
-  const [sequential,setSequential]=useState(false);
   const [hint,setHint]=useState(''),[applyTitle,wantTitle]=useState(false);
   const [cross,setCross]=useState<(SavedRequest&{node:string})|null>(null);
   const moving=!!cross&&finishedRun!==cross.run;
@@ -169,7 +168,7 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
     if(view?.tabId==null){setNote('현재 탭을 확인한 뒤 다시 시도해 주세요.');return;}
     if(!root&&reviewTitle){setNote('로컬 저장 완료 · 상위 문서 미확인 [title-root-unverified]. 실제 제타 제목은 변경하지 않았어요.');return;}
     if(!root){setCross(null);travel({tab:view.tabId,target:node,preview:false});setNote('상위 문서를 검증하지 못해 자동 탐색 대신 수동 찾기로 전환했어요.');return;}
-    travel(null);setNote('');setCross({run:crypto.randomUUID(),expectedTabId:view.tabId,expectedDoc:root,checkpoint,node,reviewTitle,saveTitle,verifyOnly,sequential});
+    travel(null);setNote('');setCross({run:crypto.randomUUID(),expectedTabId:view.tabId,expectedDoc:root,checkpoint,node,reviewTitle,saveTitle,verifyOnly});
   }
   const allow=!!book&&!!chat&&!current&&!match.ambiguous&&!match.insufficient&&m.length>=3;
   const message=retained?'현재 · '+nodes.find(n=>n.id===retained)?.title+' (식별 재확인 대기)':v?.waitingForWindow?'원래 창으로 돌아오면 계속 진행해요.':v?.loadingGap?'대화 전환을 기다리고 있어요.':chat?(currentTitle?'현재 · '+currentTitle:candidate?'새 분기 · 등록 대기':match.ambiguous||match.insufficient?'현재 이야기를 확인할 수 없어요':'등록되지 않은 대화'):v?.screen==='preview'?'저장 대화 미리보기':v?.screen==='saved-rooms'?'저장 대화 목록':'제타에서 대화를 열어 주세요.';
@@ -209,7 +208,6 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
         <AutoBranchTrace view={v} local={localTrace} savedChild={!!undo&&current===undo.node}/>
       </details>
       <p>메시지 원문은 저장하지 않아요. 입력한 이름·메모와 식별 지문은 이 기기에만 남아요. 확장을 제거하면 기록도 사라질 수 있어요.</p>
-      <label><input type="checkbox" checked={sequential} onChange={e=>setSequential(e.target.checked)}/>비교용: 연결한 제목 대신 목록 순서대로 탐색</label>
       <button onClick={diagnostics}>개발자 진단 열기</button>
     </details>
     {form&&<section className="surface" aria-label="등록 및 편집"><h2>{{root:'현재 대화 등록',candidate:'감지한 분기 등록',manual:'출발 이야기 직접 지정',rename:'이야기 편집',plot:'이야기 모음 이름 편집','drop-node':'이 이야기 기록을 지울까요?','drop-plot':'이 이야기 모음 전체를 지울까요?'}[form]}</h2>
@@ -219,7 +217,7 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
         {form==='candidate'&&<p>출발: {nodes.find(n=>n.id===source)?.title??'미확인'} · 기준 {binding?.anchor??'미확인'}번. 이 관계가 맞는지 확인해 주세요.</p>}
         <label>{form==='plot'?'이야기 모음 이름':'이야기 이름'}<input maxLength={80} value={title} onChange={e=>setTitle(e.target.value)}/></label>
         {form!=='plot'&&<> <details><summary>탐색 제목 지정 (선택)</summary>
-          <label>제타에서 이미 지정한 탐색 제목<input maxLength={120} value={hint} onChange={e=>setHint(e.target.value)} placeholder="미등록 시 순차 탐색"/></label></details>
+          <label>제타에서 이미 지정한 탐색 제목<input maxLength={120} value={hint} onChange={e=>setHint(e.target.value)} placeholder="미등록 시 이야기 이름 우선"/></label></details>
           {!book?.syncAllTitles&&<><label><input type="checkbox" checked={applyTitle} onChange={e=>wantTitle(e.target.checked)}/>제타 저장 대화 제목에도 적용</label>
           <p>{applyTitle?'변경할 제목: '+title+' · 저장 후 대상 미리보기에서 기존 제목을 대조해요. 이 상태로 저장하면 확인된 해당 제타 대화의 실제 제목을 이 이름으로 한 번 변경해요.':'체크하지 않으면 제타 제목을 변경하지 않아요. 탐색 제목은 순서에만 쓰며 책갈피 이름과는 별개예요.'}</p></>}</>}
         {(form==='manual'||form==='candidate'||form==='rename')&&<label>이야기 메모 (선택)<input maxLength={240} value={choice} onChange={e=>setChoice(e.target.value)}/></label>}</>}

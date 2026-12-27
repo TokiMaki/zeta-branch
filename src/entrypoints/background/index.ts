@@ -1,4 +1,4 @@
-import {syncProposal,skippedSync,skippedOpener} from '../../product/titleSync';
+import {searchTitles,syncProposal,skippedSync,skippedOpener} from '../../product/titleSync';
 import {siteTitle} from '../../zeta/firstSave';
 import {endTrace,freshTrace,mark,observedStages,type BranchTrace} from '../../domain/branch/autoTrace';
 import {landingSample,type Landing} from '../../domain/branch/landing';
@@ -9,7 +9,7 @@ import {safeProtection} from '../../ui/diagnostics/safeProbe';
 import {safeInputNote,safePost} from '../../zeta/titleInput';
 import {safeFrameNote} from '../../zeta/titleFrames';
 import type {SafeSurface} from '../../zeta/nativeNavigation';
-import {advance,docOf,rootOf,SCAN_TIME,type Run,type Status} from '../../product/savedJourney';
+import {advance,docOf,rootOf,SAMPLE_GAP,SCAN_TIME,type Run,type Status} from '../../product/savedJourney';
 import {atRow,sameRow,locate,type Proof} from '../../product/scenes';
 import {readBook,commit} from '../../product/repository';
 import {digest,evidence,compareMarks} from '../../product/identity';
@@ -569,7 +569,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     const now=Date.now();finishedTraces.delete(id);
     const originId=v.screen==='chat'&&docOf(v)&&m.automatic&&!m.reviewTitle?locate(book.plots,evidence(v.capture)).id:null;
     const source=originId&&originId!==node.id?book.plots.flatMap(p=>p.nodes).find(n=>n.id===originId):undefined;
-    runs.set(id,{originNode:source?.id,originName:source?.title,verifyTitleOnly:m.verifyOnly===true,saveTitle:m.saveTitle,began:now,titleHint:m.reviewTitle?node.titles?.pending:m.sequential===true?undefined:node.firstSave?.status==='submitted'?node.firstSave.name:node.titles?.hint,reviewTitle:m.reviewTitle?node.titles?.pending:undefined,token,window:m.windowId,root,checkpoint:sc?.id??null,target:node.id,since:now,until:now+SCAN_TIME,
+    runs.set(id,{originNode:source?.id,originName:source?.title,verifyTitleOnly:m.verifyOnly===true,saveTitle:m.saveTitle,began:now,titleHints:m.reviewTitle&&node.titles?.pending?[node.titles.pending]:searchTitles(node),reviewTitle:m.reviewTitle?node.titles?.pending:undefined,token,window:m.windowId,root,checkpoint:sc?.id??null,target:node.id,since:now,until:now+SCAN_TIME,
       preflight:m.automatic===true,originDoc:v.screen==='chat'?docOf(v):undefined,phase:'pick',base:null,sample:null,found:null,pickedAt:0,count:0});expireSaved(id,runs.get(id)!);
   }
   const r=runs.get(id);
@@ -634,22 +634,41 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     // 제목 수정 후에도 같은 이동 요청이다. 동일 미리보기가 남으면 목록 재탐색 없이 이어간다.
     if(r.sync&&(r.sync.phase==='finish'||r.sync.phase==='submitted')){
       const stop=()=>{revoke(id,token);return fail('제목 단계 이후 목적지 또는 화면을 검증하지 못해 재제출하지 않았어요.');};
+      if(!await guard(r.since))return stop();
       const closed=await top('saved-title-closed');
       if(closed==='dialog'&&r.sync.phase==='submitted')return {stage:'title-working',count:r.count,reason:'응답을 기다려요. 제목을 다시 제출하지 않아요.'};
-      if(closed!==true||!await guard(r.since))return stop();
+      if(closed!==true)return stop();
       if(openList&&v.screen==='saved-rooms'&&!docOf(v)&&r.sync.phase==='submitted'){
         if(await top('saved-title-release')!==true||!live())return stop();
-        if(await top('saved-begin',{expanded:true,hint:r.sync.next,review:true,recheck:true})!==true)return stop();
-        let plan=await top('saved-plan') as {matches?:number}|null;r.sync.verifyName=r.sync.next;
-        if(!plan?.matches){if(!live()||await top('saved-begin',{expanded:true,hint:r.sync.old,review:true,recheck:true})!==true)return stop();
-          plan=await top('saved-plan') as {matches?:number}|null;if(!plan?.matches)return stop();r.sync.verifyName=r.sync.old;}
-        r.sync.phase='verify-list';r.ordinalBase=r.count;r.base=null;r.sample=null;r.found=null;r.phase='pick';r.searchMode='priority';
+        const hints=[...new Set([r.sync.next,r.sync.old,...(r.titleHints??[])])].slice(0,4);
+        if(await top('saved-replan-verified',{hints})!==true)return stop();
+        const plan=await top('saved-plan') as {matches?:number}|null;if(!plan)return stop();
+        r.sync.phase='verify-list';r.ordinalBase=r.count;r.base=null;r.sample=null;r.found=null;r.phase='pick';r.searchMode=plan.matches?'priority':'sequential';
         return {stage:'finding',count:r.count,reason:'저장 목록에서 목적지 ID와 제목을 다시 확인해요.'};
       }
-      if(v.screen==='loading'||v.screen==='unknown')return {stage:'waiting',count:r.count};
-      if(v.screen!=='preview'||!r.found||docOf(v)!==r.found.doc||locate(book.plots,evidence(v.capture),true).id!==r.target)return stop();
+      const saved=r.sync,doc=docOf(v),marks=evidence(v.capture);
+      const waiting=():Status=>({stage:'title-working',count:r.count,reason:'같은 목적지의 미리보기와 이어하기 버튼이 준비되는지 확인해요. 제목을 다시 제출하지 않아요.'});
+      const pending=()=> (saved.readinessChecks=(saved.readinessChecks??0)+1)<=8?waiting():stop();
+      if(!r.found||v.frames.filter(f=>f.frameId!==0).length>1)return stop();
+      if(v.screen==='loading'||v.screen==='unknown'||saved.phase==='submitted'&&v.screen==='main'&&!openList&&!doc)return pending();
+      if(v.screen!=='preview')return stop();
+      if(!doc||marks.length<3){saved.refresh=undefined;return pending();}
+      if(locate(book.plots,marks,true).id!==r.target||compareMarks(r.found.marks,marks,true)!=='same')return stop();
+      if(doc!==r.found.doc){
+        // 교체를 허용하는 유일한 지점은 제출 후 같은 상위 문서의 목적지 미리보기다.
+        if(saved.phase!=='submitted')return stop();
+        if(!saved.refresh){saved.refresh={doc,marks,at:Date.now()};return waiting();}
+        if(saved.refresh.doc!==doc||compareMarks(saved.refresh.marks,marks,true)!=='same')return stop();
+        if(Date.now()-saved.refresh.at<SAMPLE_GAP)return waiting();
+        r.found={doc,marks,at:Date.now()};
+      }
+      if(saved.phase==='submitted'){
+        const ready=await top('saved-post-title-ready',{doc});
+        if(ready==='pending')return pending();
+        if(ready!==true)return stop();
+      }
       if(r.sync.phase==='submitted')r.syncNote='제목을 제출했지만 같은 대화에 반영됐는지 확인하지 못했어요.';
-      if(r.sync.phase==='submitted'&&await top('saved-title-reflected',{next:r.sync.next})===true){
+      if(r.sync.phase==='submitted'&&await top('saved-title-reflected',{next:r.sync.next,doc})===true){
         const p=book.plots.find(p=>p.nodes.some(n=>n.id===r.target));if(!p||!live())return stop();
         await commit(book.revision,async()=>({kind:'sync-verified',plot:p.id,node:r.target,name:r.sync!.next}));r.syncNote=undefined;
       }
@@ -783,9 +802,9 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     }
     if(!r.armed&&(m.kind==='saved-start'||r.preflight)){
       if(r.preflight)r.since=Date.now();
-      if(!await guard(r.since)||await top('saved-begin',{expanded:r.preflight===true,...(r.titleHint?{hint:r.titleHint}:{}),...(r.reviewTitle||book.syncAllTitles&&r.preflight?{review:true}:{})})!==true){revoke(id,token);return {...fail('표시된 본문과 별도 메뉴를 확인할 수 없어요.'),diagnostic};}
+      if(!await guard(r.since)||await top('saved-begin',{expanded:r.preflight===true,...(r.titleHints?.length?{hint:r.titleHints[0],hints:r.titleHints}:{}),...(r.reviewTitle||book.syncAllTitles&&r.preflight?{review:true}:{})})!==true){revoke(id,token);return {...fail('표시된 본문과 별도 메뉴를 확인할 수 없어요.'),diagnostic};}
       r.armed=true;
-      if(r.titleHint){const plan=await top('saved-plan') as {matches:number}|null;r.searchMode=plan&&plan.matches>0?'priority':'sequential';}
+      if(r.titleHints?.length){const plan=await top('saved-plan') as {matches:number}|null;r.searchMode=plan&&plan.matches>0?'priority':'sequential';}
     }
     const backStatus=(stage:Status['stage'],reason?:string):Status=>({stage,count:r.count,reason,diagnostic,returnTrace:r.returnTrace});
     const stopBack=(code:string)=>{if(r.returnTrace)r.returnTrace={...r.returnTrace,result:code};
@@ -835,9 +854,9 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
             r.syncNote=skippedSync(book,node,meta?.title);
           }
           if(r.sync?.phase==='verify-list'){
-            if(!plot||meta?.title!==r.sync.verifyName||!live())return false;
+            if(!plot||!meta?.title||!live())return false;
             if(meta?.title===r.sync.next){await commit(book.revision,async()=>({kind:'sync-verified',plot:plot.id,node:r.target,name:r.sync!.next}));r.syncNote=undefined;}
-            else r.syncNote='같은 대화에서 이전 제목이 확인되어 변경을 재제출하지 않았어요.';r.sync=undefined;
+            else r.syncNote=meta.title===r.sync.old?'같은 대화에서 이전 제목이 확인되어 변경을 재제출하지 않았어요.':'같은 대화에서 다른 제목이 확인되어 변경을 재제출하지 않았어요.';r.sync=undefined;
           }else if(!r.reviewTitle&&r.originNode&&plot&&node&&meta?.title&&meta.title.trim()===meta.title&&!/[\u0000-\u001f\u007f]/.test(meta.title)&&meta.title.length<=120&&
             (node.firstSave?.status!=='verified'||node.firstSave.name!==meta.title||node.titles?.pending===meta.title)&&live())await commit(book.revision,async()=>({kind:'first-save-state',plot:plot.id,node:r.target,name:meta.title!,verified:true}));
           if(!live())return false;if(Number.isInteger(meta?.source)&&meta!.source!>=0&&meta!.source!<128)r.sourcePosition=meta!.source!+1;}
@@ -859,10 +878,6 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
           {run:token,marks:compareMarks(sc.witness,evidence(v.capture))==='same'?sc.witness:n.marks,proof:{index:sc.index,idHash:sc.idHash,textHash:sc.textHash}}))??'unverified';
       }
     });
-    if(r.sync?.phase==='verify-list'&&r.phase==='pick'){
-      const plan=await top('saved-plan') as {matches?:number}|null;
-      if(!plan?.matches||r.count-(r.ordinalBase??0)>=plan.matches){revoke(id,token);return fail('변경된 제목의 후보에서 목적지를 확인하지 못했어요.');}
-    }
     if(r.preflight&&r.pendingReturn&&result.stage==='finding'){
       r.returnTrace={attempt:r.count,mode:'manual',result:'mismatch-confirmed'};
       return await returnStep()??backStatus('finding');

@@ -1,12 +1,20 @@
 // @vitest-environment jsdom
 import {beforeEach,afterEach,expect,it,vi} from 'vitest';
 import {webcrypto} from 'node:crypto';
+import {searchTitles} from '../src/product/titleSync';
 import {SavedPicker,titlePlan} from '../src/zeta/savedPicker';
 import {inspectTitleSurface} from '../src/zeta/titleProbe';
 import {apply,parseBook} from '../src/product/model';
 const marks=[0,1,2].map(i=>({i,h:String(i).repeat(64)}));
 beforeEach(()=>vi.stubGlobal('crypto',webcrypto));afterEach(()=>{vi.unstubAllGlobals();document.body.replaceChildren();});
 it.each([['B',[1,3,0,2]],['A',[0,1,2,3]],['없음',[0,1,2,3]],['',[0,1,2,3]],['b',[0,1,2,3]]] as const)('정확한 제목 우선, 미일치와 미등록은 기존 순서: %s',(h,out)=>expect(titlePlan(['A','B','C','B'],h).order).toEqual(out));
+it('긴 로컬 이름, UTF-16 제한 이름, 확인한 실제 제목, 수동 힌트, 나머지 순서를 중복 없이 보존한다',()=>{
+  const long='가'.repeat(29)+'😀끝',cut='가'.repeat(29);
+  const b=apply(parseBook(undefined),{kind:'root',title:long,name:'시험',marks});
+  const names=searchTitles({...b.plots[0].nodes[0],firstSave:{status:'verified',name:'검증'},titles:{hint:'이전'}});
+  expect(names).toEqual([long,cut,'검증','이전']);
+  expect(titlePlan(['미일치','검증',cut,'이전',long,cut],names)).toEqual({order:[4,2,5,1,3,0],matches:5});
+});
 it('이전 v2 기록은 기본 해제, 등록·이름 편집과 독립적인 힌트/대기를 구분한다',()=>{
   const old=apply(parseBook(undefined),{kind:'root',title:'갈래',name:'플롯',marks}),p=old.plots[0],n=p.nodes[0];
   expect(parseBook(old)).toEqual(old);expect(n.titles).toBeUndefined();

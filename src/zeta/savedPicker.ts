@@ -43,10 +43,11 @@ async function stamps(batch:Batch,salt:string):Promise<string[]|null>{
     return crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([salt,...parts]))).then(buf=>Array.from(new Uint8Array(buf),x=>x.toString(16).padStart(2,'0')).join(''));
   }));}catch{return null;}
 }
-export function titlePlan(names:string[],hint?:string){
-  const hits:number[]=[],rest:number[]=[];
-  names.forEach((s,i)=>{(hint&&hint.length<=120&&s.trim()===hint?hits:rest).push(i);});
-  return {order:[...hits,...rest],matches:hits.length};
+export function titlePlan(names:string[],hint?:string|string[]){
+  const keys=[...new Set((Array.isArray(hint)?hint:[hint]).filter((s):s is string=>!!s&&s.length<=120))];
+  const groups=keys.map(()=>[] as number[]),rest:number[]=[];
+  names.forEach((name,i)=>{const rank=keys.indexOf(name.trim());(rank<0?rest:groups[rank]).push(i);});
+  const hits=groups.flat();return {order:[...hits,...rest],matches:hits.length};
 }
 export class SavedPicker{
   private plan={order:[] as number[],matches:0};private lastTitle:string|null=null;private reviewing=false;
@@ -97,11 +98,29 @@ export class SavedPicker{
   }
   wasList(token:string,e:Element){return this.owned(token)&&this.inPreview&&this.batch?.list===e;}
   cancel(){this.mutations?.disconnect();this.mutations=null;clearTimeout(this.expiry);this.lastTitle=null;this.plan={order:[],matches:0};this.batch=null;this.token='';this.signatures=null;this.inPreview=false;this.dirty=false;}
-  begin(token:string,expanded=false,hint?:string,reviewing=false,recheck=false){const budget=recheck&&this.token===token?{scrolls:this.scrolls,started:this.started}:null;this.cancel();this.reviewing=reviewing;this.expanded=expanded;const batch=snapshot(this.d);if(!batch)return false;
+  begin(token:string,expanded=false,hint?:string|string[],reviewing=false,recheck=false){const budget=recheck&&this.token===token?{scrolls:this.scrolls,started:this.started}:null;this.cancel();this.reviewing=reviewing;this.expanded=expanded;const batch=snapshot(this.d);if(!batch)return false;
     this.plan=titlePlan(batch.rows.map(r=>r.button.firstElementChild!.textContent??''),expanded?hint:undefined);
     this.batch=batch;this.token=token;this.scrolls=budget?.scrolls??0;this.shifted=0;this.seen=new WeakSet();
     // 표시 문구를 복사해 유지하지 않는다. 본문 재사용·변경은 보수적으로 탐색을 끝낸다.
     this.observe(batch);this.signatures=expanded?stamps(batch,token):null;this.started=budget?.started??this.now();this.picked=0;this.last=-Infinity;if(!this.expanded)this.expiry=setTimeout(()=>this.cancel(),60000);return true;}
+  async afterTitle(token:string,hints:string[],live:()=>boolean){
+    if(!this.inPreview||!this.expanded||!this.picked||!this.owned(token)||!live())return false;
+    // 이름이 바뀐 목적지 자체만 다시 열 수 있다. 이전에 ID로 탈락시킨
+    // 행은 동일 객체가 사라져도 고유한 목록 서명으로 제외한다.
+    const rejected=this.plan.order.slice(0,this.picked-1),previous=this.batch;
+    const before=await this.signatures;
+    if(!before||this.batch!==previous||!this.owned(token)||!live()||!this.begin(token,true,hints,true,true))return false;
+    if(!rejected.length)return true;
+    const current=this.batch,after=await this.signatures;
+    if(!after||this.batch!==current||!live()||!this.valid(token))return false;
+    const skip=new Set<number>();
+    for(const i of rejected){
+      const key=before[i],index=after.indexOf(key);
+      if(!key||before.indexOf(key)!==before.lastIndexOf(key)||index<0||index!==after.lastIndexOf(key))return false;
+      skip.add(index);
+    }
+    const hits=this.plan.order.slice(0,this.plan.matches);this.plan={order:this.plan.order.filter(i=>!skip.has(i)),matches:hits.filter(i=>!skip.has(i)).length};return true;
+  }
   owned(token:string){this.drain();return (!this.dirty||this.inPreview)&&!!this.batch&&this.token===token&&(this.expanded||this.now()-this.started<60000);}
   valid(token:string){
     const old=this.batch;this.drain();if(this.dirty)return false;
