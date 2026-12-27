@@ -1,16 +1,36 @@
-import {useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Tree} from '../../src/ui/product/Tree';
-import {mapFixture} from './storyMap';
+import {mapFixture,longName} from './storyMap';
 import '../../src/ui/diagnostics/styles.css';
 import '../../src/ui/product/styles.css';
 
-function Sample({size,column}:{size:number;column:number}){
-  const [selected,select]=useState<string|null>(size===1?null:'n2');
-  const current=size===1?'n0':size===3?'n1':['n0','n5','n8'][column];
-  return <section className="sample"><h2>{size}개 이야기</h2><div className="story"><Tree plot={mapFixture(size)} current={current} selected={selected} select={select}/></div></section>;
+const cases=[
+  {size:1,name:'원본',current:'n0',clean:true},
+  {size:3,name:'같은 지점 · 두 갈래',current:'n1',clean:true},
+  {size:4,name:'공유 분기점 · 세 갈래 (전체 맞춤)',current:'n2',clean:true,fit:true},
+  {size:3,name:'서로 다른 두 분기 시점',current:'n2',clean:true,variant:'multi'},
+  {size:5,name:'4단계 중첩 · 책갈피',current:'n4',clean:false,variant:'chain'},
+  {size:13,name:'복합 분기 · 형제 탐색',current:'n10',clean:false},
+  {size:13,name:'복합 분기 · 전체 맞춤',current:'n5',clean:false,fit:true},
+];
+function Sample({sample}:{sample:typeof cases[number]}){
+  const [selected,select]=useState<string|null>(sample.size===1?null:'n0');
+  const ref=useRef<HTMLDivElement>(null);
+  useEffect(()=>{if(!sample.fit)return;const id=window.setTimeout(()=>{
+    [...(ref.current?.querySelectorAll('button')??[])].find(b=>b.textContent==='전체 맞춤')?.click();
+  },150);return ()=>window.clearTimeout(id);},[sample.fit]);
+  const plot=mapFixture(sample.size);if(sample.clean)plot.scenes=[];
+  if(sample.variant==='multi'){
+    plot.edges[1].anchor=22;plot.scenes=mapFixture(3).scenes.filter(s=>s.node==='n0');
+  }
+  if(sample.variant==='chain'){
+    plot.edges.forEach((e,i)=>{e.parent='n'+i;e.anchor=5+i*7;});plot.nodes.at(-1)!.title=longName;
+  }
+  return <section className="sample"><h2>{sample.name}</h2><div ref={ref} className="story"><Tree plot={plot} current={sample.current} selected={selected} select={select}/></div></section>;
 }
 const widths=[320,400,500],requested=Number(new URLSearchParams(location.search).get('width'));
 function Gallery(){return <main className="gallery">{widths.map(w=><iframe key={w} title={w+'px 미리보기'} style={{width:w}} src={'?width='+w}/>)}</main>;}
-function Pane(){return <div className="pane"><h1>{requested}px</h1>{[1,3,13].map(size=><Sample key={size} size={size} column={widths.indexOf(requested)}/>)}</div>;}
-createRoot(document.querySelector('#root')!).render(widths.includes(requested)?<Pane/>:<Gallery/>);
+function Pane(){return <div className="pane"><h1>{requested}px</h1>{cases.map(sample=><Sample key={sample.name} sample={sample}/>)}</div>;}
+const overview=new URLSearchParams(location.search).has('overview');
+createRoot(document.querySelector('#root')!).render(overview?<div className="overview"><Sample sample={cases[6]}/></div>:widths.includes(requested)?<Pane/>:<Gallery/>);

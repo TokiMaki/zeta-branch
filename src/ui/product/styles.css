@@ -2,29 +2,31 @@
 .story header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0 18px}.story header small,.story .eyebrow{display:block;letter-spacing:.14em;font-size:10px;color:#c5a5e1;font-weight:700}.story h1{font-size:1.38rem}.story h2{font-size:1.06rem;line-height:1.38}.story .surface,.story details{border:1px solid var(--line);border-radius:13px;background:var(--paper);padding:13px;margin:10px 0}.story .empty{padding:25px 16px}.story .empty h2{font-size:1.35rem}.story .primary{background:#d5b2ff;color:#24132e;border-color:#d5b2ff;font-weight:650}.story button:hover:not(:disabled){border-color:#d5b2ff}.story button.primary:hover{background:#e4caff;color:#24132e}.story .actions{gap:7px}.story label{display:grid;gap:4px;margin:8px 0}.story input,.story select,.story textarea{width:100%;min-width:0}.story select{font-weight:600}.story .muted,.story p{font-size:.9rem;color:#c4b9cf}.story p.alert{color:#ffd79a}.story .chip{color:#d9b7ff;font-size:.8rem;font-weight:650}.story .stack{display:grid;gap:6px}.story .candidate{border-color:#a979c5}.story .no{color:#ffb9af}.story .plotbar{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:end}.story .plotbar>button{margin-bottom:8px}
 .story{box-sizing:border-box;width:100%;min-width:0}.story header{margin-bottom:6px}.story .actions{display:flex;flex-wrap:wrap;align-items:center}.story .plotbar{grid-template-columns:minmax(0,1fr) auto}.story .scene-tools{display:flex;flex-wrap:wrap;gap:6px}.story .scene-tools button{flex:1;min-width:105px}.story .scene-detail{overflow-wrap:anywhere}.story .mini{font-size:.78rem;color:#cbbbd5}.story button,.story input{max-width:100%;box-sizing:border-box}
 
-/* Story map: the card is the title; the slim gutter is its route. */
+/* Decision canvas, not a list. All marks and cards are centered on their path. */
 .story .tree{min-width:0;margin:8px 0;border:1px solid #44384f;border-radius:13px;overflow:hidden;background:#17141e}
-.tree>svg{display:block;width:100%;height:min(var(--tree-height),clamp(270px,55vh,490px));background:linear-gradient(115deg,#201a29,#18151f 70%);touch-action:none;cursor:grab;user-select:none}
+.tree>svg{display:block;width:100%;height:min(var(--tree-height),clamp(270px,55vh,490px));background:radial-gradient(circle at 1px 1px,#9e86be1c .8px,transparent 1px) 0 0/16px 16px,radial-gradient(ellipse at 50% 0,#211a2d,#16131e 80%);touch-action:none;cursor:grab;user-select:none}
 .tree>svg:active{cursor:grabbing}
-.tree .segment,.tree .route,.tree .stub{fill:none;stroke:var(--lane);stroke-width:1.5;opacity:.68;stroke-linecap:round;stroke-linejoin:round}
-.tree .historic{stroke-dasharray:3 4}.tree .segment.live,.tree .route.live{stroke:#d6b4ff;stroke-width:2.5;opacity:1}
+.tree .segment,.tree .route{fill:none;stroke:var(--lane);stroke-width:1.65;opacity:.70;stroke-linecap:round;stroke-linejoin:round}
+.tree .historic{stroke-dasharray:3 3}.tree .segment.live,.tree .route.live{stroke:#d9baff;stroke-width:2.7;opacity:1}
 .tree .node,.tree .story-point{cursor:pointer;outline:none}
-.tree .card{fill:#292431;stroke:#4f455b;stroke-width:1}
-.tree .station,.tree .origin-core{fill:var(--lane)}.tree .origin,.tree .junction{stroke:var(--lane);fill:#201b29;stroke-width:2}
-.tree .bookmark{fill:#e1bc85;stroke:#251e25;stroke-width:1}
-.tree .hit{fill:transparent;stroke:transparent;stroke-width:1}
-.tree .story-label,.tree .tree-caption{box-sizing:border-box;font-family:system-ui,'Malgun Gothic',sans-serif;pointer-events:none}
-.tree .story-label{display:flex;height:100%;align-items:center;gap:8px;color:#eeebf5;font-size:14px;font-weight:600;letter-spacing:-.018em}
-.tree .story-label span,.tree .tree-caption{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tree .story-label span{min-width:0;flex:1}
-.tree .story-label b{flex:none;border-radius:4px;background:#4b395f;padding:1px 5px;color:#ecd8ff;font-size:10px;line-height:17px;letter-spacing:0}
-.tree .tree-caption{line-height:22px;color:#b4a8bf;font-size:11px;font-weight:550}
-.tree .scene .tree-caption{color:#d9cdbb;font-size:12px}
-.tree .node.live .card{fill:#352943;stroke:#9977b5}
-.tree .node.live .station{fill:#d8b9ff}
-.tree .node:hover .card{fill:#393040;stroke:#a38ab8}
-.tree .story-point:hover .hit{fill:#302836}
-.tree .node.picked .card,.tree .story-point.picked .hit{stroke:#e0c8fa;stroke-width:2}
-.tree .node:focus-visible .card,.tree .story-point:focus-visible .hit{stroke:#fff;stroke-width:3;stroke-dasharray:4 2}
+.tree .card{fill:#272231;stroke:#7b6792;stroke-width:1.2}
+.tree .port{fill:var(--lane);stroke:#211b2b;stroke-width:1}
+.tree .origin,.tree .junction{stroke:var(--lane);fill:#211b2b;stroke-width:1.8}
+.tree .origin-core,.tree .junction-core{fill:var(--lane)}
+.tree .on-route .origin,.tree .on-route .junction{stroke:#dbbaff;fill:#362a47}
+.tree .on-route .origin-core,.tree .on-route .junction-core{fill:#e0c2ff}
+.tree .bookmark{fill:#deb67e;stroke:#4a372e;stroke-width:1}
+.tree .origin-label,.tree .current-label{fill:#c6b2d7;font:600 11px system-ui,'Malgun Gothic',sans-serif;pointer-events:none}
+.tree .current-label{fill:#e1c4ff;font-weight:700}
+.tree .hit{fill:transparent;stroke:transparent;stroke-width:1.5}
+.tree foreignObject{pointer-events:none}
+.tree .story-label{display:flex;justify-content:center;align-items:center;height:100%;text-align:center;color:#f0ecf7;font:600 13px/16px system-ui,'Malgun Gothic',sans-serif;letter-spacing:-.015em}
+.tree .story-label span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.tree .node.live .card{fill:#3c2851;stroke:#d2a5ff;stroke-width:1.8;filter:drop-shadow(0 0 5px #ba81f345)}
+.tree .node.live .port{fill:#ead3ff}
+.tree .node:hover .card{fill:#41334f;stroke:#b79dd4}
+.tree .story-point:hover .hit{fill:#a68abe20;stroke:#a68abe60}
+.tree .node.picked .card,.tree .story-point.picked .hit{stroke:#f8e6cb;stroke-width:2.3}
+.tree .node:focus-visible .card,.tree .story-point:focus-visible .hit{stroke:#fff;stroke-width:3}
 .tree .map-tools{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:6px 8px;border-top:1px solid #383040}
 .tree .map-tools button{font-size:.8rem;min-height:30px;padding:3px 8px}.tree .map-tools button:nth-child(3){margin-left:auto}
