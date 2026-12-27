@@ -1,4 +1,5 @@
 import {safeProtection} from '../../ui/diagnostics/safeProbe';
+import {safeInputNote,safePost} from '../../zeta/titleInput';
 import {safeFrameNote} from '../../zeta/titleFrames';
 import type {SafeSurface} from '../../zeta/nativeNavigation';
 import {advance,docOf,rootOf,SCAN_TIME,type Run,type Status} from '../../product/savedJourney';
@@ -293,7 +294,7 @@ const runs=new Map<number,Run>();
 const deadlines=new Map<number,ReturnType<typeof setTimeout>>();
 function expireSaved(id:number,r:Run){const old=deadlines.get(id);if(old!==undefined)clearTimeout(old);deadlines.set(id,setTimeout(()=>{if(runs.get(id)===r)revoke(id,r.token);},Math.max(1,r.until-Date.now())));}
 const cleared=new Set<string>();
-const returnStops=new Map<string,{id:number;window:number;until:number;out:Status}>();
+const returnStops=new Map<string,{id:number;window:number;until:number;out:Status;titleAfter?:{doc:string;frame:number;until:number}}>();
 function rememberStop(id:number,r:Run,reason:string,result?:Status){
   const now=Date.now();for(const [k,v] of returnStops)if(v.until<=now)returnStops.delete(k);
   if(returnStops.size>=16)returnStops.delete(returnStops.keys().next().value!);
@@ -348,7 +349,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
   const live=()=>runs.get(id)===r&&!cleared.has(token)&&Date.now()<r.until;
   async function guard(since:number){
     const docs=v.frames.filter(f=>f.visible||f.frameId===0);
-    const ok=await Promise.all(docs.map(f=>send(id,{documentId:f.documentId},'saved-guard',{run:token,since,until:r!.until})));
+    const ok=await Promise.all(docs.map(f=>send(id,{documentId:f.documentId},'saved-guard',{run:token,since,until:r!.until,titleInput:!!r!.titleSession})));
     return ok.length>0&&ok.every(x=>x===true)&&live()&&!(await gateReason(m.windowId,id))&&live();
   }
   const top=(kind:string,extra={})=>send(id,{documentId:root},kind,{run:token,...extra});
@@ -377,7 +378,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     }
     if(r.titleSession){
       const session=r.titleSession,owner=book.plots.flatMap(p=>p.nodes).find(n=>n.id===r.target);
-      const note=async()=>safeFrameNote(await top('saved-title-diagnostic',{doc:r.found?.doc}));
+      const note=async()=>{const d=await top('saved-title-diagnostic',{doc:r.found?.doc});return safeFrameNote(d)+safeInputNote(d&&typeof d==='object'&&'input' in d?d.input:null,'top');};
       const end=async(code:string)=>{const detail=await note();revoke(id,token);return fail('['+code+'] 제타 제목 적용을 멈췄어요. 로컬 갈래와 탐색 제목은 유지돼요.'+detail);};
       if(!r.reviewTitle||owner?.titles?.pending!==session.next||r.saveTitle!==undefined&&owner.title!==r.saveTitle)return end('title-approval-changed');
       const fd=r.found?.doc, visible=!!fd&&v.screen==='preview'&&docOf(v)===fd&&locate(book.plots,evidence(v.capture),true).id===r.target;
@@ -397,7 +398,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
       }
        const latest=await chrome.webNavigation.getFrame({tabId:id,frameId:original.frameId});
        if(!currentDoc(latest,fd,CHILD,0)||!live())return end('title-preview-identity');
-       const next=await top('saved-title-apply',{coveredProof:covered});if(!live()||!['manual-opener','opening-menu','dialog','populated','submitted'].includes(String(next)))return end('title-'+(['actions-menu-unsafe','edit-dialog-unsafe','field-unsafe','old-title-mismatch','input-unavailable','submit-revalidation','run-expired','guard-lost','page-hidden','picker-ownership-lost','frame-replaced','frame-ambiguous','frame-unbound','overlay-proof-missing','overlay-obstruction','titles-invalid','titles-equal','submit-control-unsafe'].includes(String(next))?next:(r.titleStep??'opener')+'-unverified'));r.titleStep=String(next);
+       const next=await top('saved-title-apply',{coveredProof:covered});if(!live()||!['manual-opener','opening-menu','dialog','populated','submitted'].includes(String(next)))return end('title-'+(['manual-pair-expired','manual-menu-scope','actions-menu-unsafe','edit-dialog-unsafe','field-unsafe','old-title-mismatch','input-unavailable','submit-revalidation','run-expired','guard-lost','page-hidden','picker-ownership-lost','frame-replaced','frame-ambiguous','frame-unbound','overlay-proof-missing','overlay-obstruction','titles-invalid','titles-equal','submit-control-unsafe'].includes(String(next))?next:(r.titleStep??'opener')+'-unverified'));r.titleStep=String(next);
       if(next==='submitted'){r.titleSession=undefined;r.verifyTitleOnly=true;r.titleReturning=true;r.titleSubmittedAt=Date.now();return {stage:'title-working',count:r.count,reason:'완료를 한 번 눌렀어요. 목록에서 변경 결과를 재검증하기 전에는 기록을 바꾸지 않아요.'};}
        return {stage:'title-working',count:r.count,reason:next==='opening-menu'?'[title-opener-invoked] 검증된 메뉴 버튼을 한 번 눌렀어요.':next==='manual-opener'?'[title-opener-manual] 확인한 저장 항목의 ⋮를 직접 열어 주세요. 버튼이 불분명하면 제목은 변경하지 않아요.'+await note():'['+'title-'+String(next)+'] 같은 대화와 제목 수정창을 다시 확인하고 있어요.'};
     }
@@ -628,16 +629,26 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
       r.backClickedAt=Date.now();r.returnTrace={...r.returnTrace,click:{native:true,semantic:c.semantic,icon:c.icon,labelled:c.labelled,toolbar:c.toolbar,scope:sender.documentId===r.root?'top':'frame'}};
     }respond({ok:true});return false;
   }
+  if(sender.id===chrome.runtime.id&&sender.tab?.id!=null&&m?.protocol==='zeta-title-input-after-1'){
+    const old=returnStops.get(m.run),a=old?.titleAfter,post=safePost(m.post);
+    if(old&&a&&post&&old.id===sender.tab.id&&old.window===sender.tab.windowId&&sender.documentId===a.doc&&sender.frameId===a.frame&&
+      sender.url&&origin(sender.url)===(a.frame===0?TOP:CHILD)&&(!sender.documentLifecycle||sender.documentLifecycle==='active')&&Date.now()<a.until&&!runs.has(old.id)){
+      old.out={...old.out,reason:old.out.reason?.replace('post=pending','post='+post)};delete old.titleAfter;
+    }respond({ok:true});return false;
+  }
   if(sender.id===chrome.runtime.id&&sender.tab?.id!=null&&m?.protocol==='zeta-saved-interrupt-1'&&typeof m.run==='string'){
     const id=sender.tab.id,r=runs.get(id);
     if(!r||r.token!==m.run||r.window!==sender.tab.windowId||sender.documentId===r.priorRoot||!sender.url||!sender.documentId||sender.frameId===undefined||sender.documentLifecycle&&sender.documentLifecycle!=='active'){respond({ok:true});return false;}
     const scope=sender.frameId===0?TOP:CHILD,doc=sender.documentId;
     if(origin(sender.url)!==scope||sender.frameId===0&&doc!==r.root){respond({ok:true});return false;}
+    let titleTrace=false;
     void chrome.webNavigation.getFrame({tabId:id,frameId:sender.frameId}).then(frame=>{
       if(runs.get(id)!==r||!currentDoc(frame,doc,scope,scope===TOP?-1:0))return;
       if(r.returnTrace)r.returnTrace={...r.returnTrace,result:'unexpected-input-or-navigation'};
-      rememberStop(id,r,r.titleSession?'[title-input-interrupted] 확인한 미리보기 메뉴 이외의 입력이나 이동을 감지했어요. 로컬 기록은 그대로예요.':'직접 입력 또는 예기치 않은 화면 이동으로 탐색을 취소했어요.');revoke(id,r.token);
-    }).catch(()=>{if(runs.get(id)===r)revoke(id,r.token);}).finally(()=>respond({ok:true}));return true;
+      rememberStop(id,r,r.titleSession?'[title-input-interrupted] 확인한 미리보기 메뉴 이외의 입력이나 이동을 감지했어요. 로컬 기록은 그대로예요.'+safeFrameNote(m.frame)+safeInputNote(m.input,scope===TOP?'top':'frame'):'직접 입력 또는 예기치 않은 화면 이동으로 탐색을 취소했어요.');
+      const old=returnStops.get(r.token);if(r.titleSession&&old&&old.out.reason?.includes('post=pending')){old.titleAfter={doc,frame:sender.frameId!,until:Date.now()+1800};titleTrace=true;}
+      revoke(id,r.token);
+    }).catch(()=>{if(runs.get(id)===r)revoke(id,r.token);}).finally(()=>respond({ok:true,titleTrace}));return true;
   }
   if(sender.id===chrome.runtime.id && sender.tab && m?.protocol==='zeta-branch-signal-1'){
     const signal=Object.keys(m).length===2?parseBranchSignal(m.signal):null;

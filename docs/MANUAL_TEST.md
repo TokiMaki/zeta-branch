@@ -1,5 +1,11 @@
 # Phase 1 실제 Chrome 검증 체크리스트
 
+## Phase 2.3.6 · 직접 ⋮ 클릭이 제목 요청을 끊는지 확인
+
+1. 2.3.5 실측은 목적지 1개 → ⋮ 직접 클릭 → title-input-interrupted, clicks=[] / no-surface, 제목 미변경이었다. 최신 dist를 확장 관리에서 다시 로드하고, 보존한 시험 대화 탭과 패널을 새로 연다. 실제 사용 중인 대화에서 반복하지 않는다.
+2. 기존 분기 이름 편집 → 시험 제목 입력 → 기본 해제된 제목 연동 체크 → 저장 **한 번**. 목적지 확인 뒤 자동으로 진행하면 개입하지 않는다. `title-opener-manual`일 때만 그 미리보기의 ⋮를 한 번 직접 누른다.
+3. 같은 방·새 제목이 재확인되면 성공이다. 중단 시 단계 코드와 `[title-input …]`의 event/doc/phase, button/icon/parent/header/nav/name, reason/guard/request/pair, pre/post와 프레임 숫자만 기록한다. 사후 표본이 없으면 pending/unobserved 그대로 둔다. 실제 이름·ID·URL·HTML·화면 원문은 공유하지 않는다. 삭제나 최종 이어하기는 누르지 않고, 제출 여부가 불확실해도 다시 제출하지 않는다.
+
 ## Phase 2.3.5 · 무관한 iframe과 미리보기 제목 대상 구분
 
 1. 2.3.4 실측은 직접 ⋮ 직후 `title-frame-ambiguous`, 사이트 제목 변경 없음이었다. 최신 dist를 확장 관리 화면에서 다시 로드하고 보존한 시험용 탭·패널도 새로 연다.
