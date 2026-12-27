@@ -14,6 +14,10 @@ export function evidence(c:FrameCapture|null|undefined):Mark[]{
 export type Match='same'|'different'|'uncertain';
 export function compareMarks(a:Mark[],b:Mark[],preview=false):Match{
   if(a.length<3 || b.length<3)return 'uncertain';
+  // 같은 채팅에서 같은 위치의 전체 정상 ID 집합이 그대로라면 가상 목록의 빈 칸은 반증이 아니다.
+  // 일부 겹침·미리보기에는 기존 인접 행/오프셋 정책을 유지한다.
+  if(!preview&&a.length===b.length&&new Set(a.map(m=>m.i)).size===a.length&&new Set(a.map(m=>m.h)).size===a.length&&
+    a.every((m,j)=>digest(m.h)&&m.i===b[j].i&&m.h===b[j].h))return 'same';
   const byId=new Map(a.map(m=>[m.h,m.i])), offsets=b.filter(m=>byId.has(m.h)).map(m=>m.i-byId.get(m.h)!);
   if(offsets.length<3 || !offsets.every(x=>x===offsets[0]) || (!preview && offsets[0]!==0) || Math.abs(offsets[0])>1){
     const shared=b.filter(m=>a.some(n=>m.i===n.i)).length;

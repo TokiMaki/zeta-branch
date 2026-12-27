@@ -68,7 +68,12 @@ export const branchShapes=['middle','observed-tail','diverged','unknown'] as con
 export const decisions=['direct-candidate','indirect-candidate','indirect-tail-candidate','no-anchor','anchor-conflict','root-changed','navigation',
   'no-replacement','limited','ambiguous-anchor','anchor-missing','anchor-text','gap','prefix-text','few-texts','id-evidence','shape'] as const;
 export type Decision=typeof decisions[number];
+export interface GapStats {
+  before:Range; after:Range; anchor:number|null; pairs:number; matches:number; conflicts:number; replaced:number; unknown:number;
+  missing:number; missingIndices:number[]; special:number; rechecked:boolean;
+}
 export interface BranchComparison {
+  confirmed?:boolean; waitingEvidence?:boolean; gapStats?:GapStats;
   // v3 내보내기의 기존 전체 집계와 구분되는 기준점까지의 교집합 진단.
   commonRange:Range; commonPairs:number; commonTextMatches:number; commonIdChanges:number; decision:Decision;
   branchShape?:typeof branchShapes[number]; requiresConfirmation?:boolean;
@@ -79,7 +84,7 @@ export interface BranchComparison {
   repeatedAnchor:boolean; candidate:boolean; changed:boolean;
 }
 export interface BranchAttemptView {
-  recoveryStop?:'time-limit'|'retry-limit'|'window-changed';rightClickVerified?:boolean;alias:number; at:number; sourceStatus:SourceStatus; sourceScreen:Screen; commandScope:BranchScope;
+  userConfirmed?:boolean; recoveryStop?:'time-limit'|'retry-limit'|'window-changed';rightClickVerified?:boolean;alias:number; at:number; sourceStatus:SourceStatus; sourceScreen:Screen; commandScope:BranchScope;
   anchorIndex:number|null; link:LinkEvidence; sourceRange:Range; sourceCollectedAt:number|null; sourceIdCount:number;
   effectiveAnchorIndex?:number|null; anchorEvidence?:AnchorEvidence;
   indirectRowIndex?:number|null; comparison:BranchComparison|null; screenChanged:boolean; blockedByNavigation:boolean;
@@ -91,7 +96,7 @@ function sourceRow(sample:BranchSample|null,sig:BranchSignal){
 }
 function knownId(r:Row){return r.normalized && !!r.idHash;}
 function knownText(r:Row){return r.textLength>0 && !!r.textHash;}
-export function compareBranch(source:BranchSample,after:BranchSample,anchor:number|null,evidence:AnchorEvidence=anchor===null?'none':'direct',blocked=false,pairedRightClick=false):BranchComparison {
+export function compareBranch(source:BranchSample,after:BranchSample,anchor:number|null,evidence:AnchorEvidence=anchor===null?'none':'direct',blocked=false,pairedRightClick=false,confirmed=false):BranchComparison {
   const a=source.capture,b=after.capture,left=a.rows.filter(r=>!r.special),right=b.rows.filter(r=>!r.special);
   const old=left.find(r=>r.index===anchor),next=right.find(r=>r.index===anchor);
   const comparison=compareSnapshots({id:'A',name:'',capture:a,createdAt:a.collectedAt},{id:'B',name:'',capture:b,createdAt:b.collectedAt});
@@ -137,7 +142,7 @@ export function compareBranch(source:BranchSample,after:BranchSample,anchor:numb
   const tailIds=distinctIds(left)===left.filter(knownId).length&&distinctIds(right)===right.filter(knownId).length&&
     right.filter(knownId).every(r=>!oldIds.has(r.idHash))&&commonIdChanges+(unknownTail?1:0)===commonPairs;
   const distinctTexts=new Set(leftCommon.map(r=>r.textHash)).size;
-  const decision:Decision=evidence==='conflict'?'anchor-conflict':anchor===null || evidence==='none'?'no-anchor':
+  let decision:Decision=evidence==='conflict'?'anchor-conflict':anchor===null || evidence==='none'?'no-anchor':
     blocked?'navigation':rootChanged?'root-changed':limited?'limited':repeatedAnchor?'ambiguous-anchor':
     indirect && !documentChanged && !frameChanged?'no-replacement':!anchorIncluded?'anchor-missing':
     anchorTextMatch!==true?'anchor-text':!prefixComplete?'gap':commonTextMatches!==commonPairs?'prefix-text':
@@ -146,13 +151,39 @@ export function compareBranch(source:BranchSample,after:BranchSample,anchor:numb
     shortening?(indirect?'indirect-candidate':'direct-candidate'):
     sameTailWindow?(tailIds?(indirect?'indirect-tail-candidate':'direct-candidate'):'id-evidence'):
     !indirect && firstMismatchAfter!==null?'direct-candidate':'shape';
+  // 관찰하지 않은 인덱스는 불일치가 아니다. 실제로 비교한 동일 위치의 정상 행만 증거로 센다.
+  const missingIndices:number[]=[];
+  const span=commonRange?commonRange[1]-commonRange[0]+1:0;
+  const special=new Set([...a.rows,...b.rows].filter(r=>r.special&&commonRange&&r.index>=commonRange[0]&&r.index<=commonRange[1]).map(r=>r.index));
+  const missing=Math.max(0,span-commonPairs-special.size);
+  if(commonRange&&missing){const observed=[...new Set([...indices,...special].filter((n):n is number=>n!==null))].sort((x,y)=>x-y);
+    let start=commonRange[0];
+    for(const n of [...observed,commonRange[1]+1]){for(let k=start;k<n&&missingIndices.length<12;k++)missingIndices.push(k);if(missingIndices.length===12)break;start=n+1;}
+  }
+  const conflicts=common.filter(d=>d.textMatch===false).length+leftCommon.filter(r=>rightCommon.some(n=>n.index===r.index&&knownText(n)&&knownText(r)&&n.textLength!==r.textLength&&n.textHash===r.textHash)).length;
+  const unknown=common.filter(d=>d.idMatch===null).length;
+  const gapStats:GapStats={before:source.range,after:after.range,anchor,pairs:commonPairs,matches:commonTextMatches,conflicts,replaced:commonIdChanges,unknown,missing,missingIndices,special:special.size,rechecked:false};
+  let waitingEvidence=false;
+  const explicit=confirmed&&pairedRightClick&&documentChanged&&!blocked&&!rootChanged&&!limited&&(indirect||evidence==='direct')&&!!old&&knownText(old);
+  if(explicit){
+    const duplicates=distinctIds(left)!==left.filter(knownId).length||distinctIds(right)!==right.filter(knownId).length;
+    const sharedId=right.some(r=>knownId(r)&&oldIds.has(r.idHash));
+    const shape=right.at(-1)?.index===anchor;
+    if(repeatedAnchor)decision='ambiguous-anchor';
+    else if(conflicts)decision=old&&next&&anchorTextMatch===false?'anchor-text':'prefix-text';
+    else if(sharedId||duplicates)decision='id-evidence';
+    else if(!next||anchorTextMatch===null||commonPairs<3||distinctTexts<3||commonTextMatches!==commonPairs||commonIdChanges<3){
+      decision=!next?'anchor-missing':commonIdChanges<3?'id-evidence':'few-texts';waitingEvidence=true;
+    }else if(!shape)decision='shape';
+    else decision=indirect?(left.at(-1)?.index===anchor?'indirect-tail-candidate':'indirect-candidate'):'direct-candidate';
+  }
   const candidate=decision==='direct-candidate' || decision==='indirect-candidate' || decision==='indirect-tail-candidate';
-  const branchShape=!candidate?'unknown':shortening?'middle':sameTailWindow?'observed-tail':'diverged';
+  const branchShape=!candidate?'unknown':explicit?(left.at(-1)?.index===anchor?'observed-tail':'middle'):shortening?'middle':sameTailWindow?'observed-tail':'diverged';
   const changed=rootChanged || documentChanged || frameChanged || contextChanged || idMismatches>0 ||
     comparison.details.some(d=>d.textMatch===false) || comparison.onlyA.length>0 || comparison.onlyB.length>0 ||
     (comparison.alignment==='undetermined' && (source.range?.[0]!==after.range?.[0] || source.range?.[1]!==after.range?.[1]));
   // 정렬 불가일 때 상대편의 삭제·누락이라고 세지 않고 각 표본의 미대응 행만 표시한다.
-  return {commonRange,commonPairs,commonTextMatches,commonIdChanges,decision,branchShape,requiresConfirmation:candidate,anchorIncluded,anchorTextMatch,textMatches:comparison.textMatches,idMatches:comparison.idMatches,idMismatches,pairedUnknownIds,
+  return {confirmed:explicit,waitingEvidence,gapStats,commonRange,commonPairs,commonTextMatches,commonIdChanges,decision,branchShape,requiresConfirmation:candidate,anchorIncluded,anchorTextMatch,textMatches:comparison.textMatches,idMatches:comparison.idMatches,idMismatches,pairedUnknownIds,
     sourceUnknownIds:left.filter(r=>!knownId(r)).length,afterUnknownIds:right.filter(r=>!knownId(r)).length,
     unobservedBefore:comparison.alignment==='undetermined'?left.length:comparison.onlyA.length,
     unobservedAfter:comparison.alignment==='undetermined'?right.length:comparison.onlyB.length,
@@ -165,7 +196,7 @@ function continuous(p:RecentRightClick,s:BranchSample|null){
     s.scope.session!==p.scope.session || s.capture.contextHash!==p.contextHash)return false;
   return s.capture.rows.some(r=>r.index===p.rowIndex && !r.special && (knownId(r)||p.idHash===null&&r.activeSlide&&s.range?.[1]===r.index) && r.idHash===p.idHash && r.textHash===p.textHash);
 }
-type Attempt={view:BranchAttemptView;source:BranchSample|null;sealed:boolean;retry?:{first:BranchSample;checks:number;at:number}};
+type Attempt={pendingAt?:number;rechecked?:boolean;view:BranchAttemptView;source:BranchSample|null;sealed:boolean;retry?:{first:BranchSample;checks:number;at:number}};
 function sameIncompleteWindow(first:BranchSample,next:BranchSample){
   const x=first.scope,y=next.scope,a=first.capture,b=next.capture;
   return x.root===y.root&&x.documentId===y.documentId&&x.frameId===y.frameId&&!!a.contextHash&&a.contextHash===b.contextHash&&
@@ -233,6 +264,7 @@ export class BranchObservation {
       sourceIdCount:source?.capture.rows.filter(knownId).length??0,comparison:null,screenChanged:false,blockedByNavigation:false}};
     this.phase='command-observed';
   }
+  confirm(at:number){const a=this.attempt;if(a&&!a.sealed&&a.view.at===at&&a.view.rightClickVerified)a.view.userConfirmed=true;}
   accept(screen:Screen,after:BranchSample|null,now:number){
     this.expire(now);
     if(this.recent && (screen!=='chat' || !continuous(this.recent,after)))this.recent=null;
@@ -251,9 +283,12 @@ export class BranchObservation {
     }
     if(!after || after.capture.collectedAt<=v.at){this.phase='waiting-after';return;}
     if(!a.source || v.sourceStatus!=='fresh'){this.phase='insufficient';return;}
-    const c=compareBranch(a.source,after,v.effectiveAnchorIndex??null,v.anchorEvidence??'none',v.blockedByNavigation,v.rightClickVerified);
+    const c=compareBranch(a.source,after,v.effectiveAnchorIndex??null,v.anchorEvidence??'none',v.blockedByNavigation,v.rightClickVerified,v.userConfirmed);
     v.screenChanged ||= c.documentChanged || c.frameChanged || c.contextChanged;
+    if(a.pendingAt!==undefined&&after.capture.collectedAt>a.pendingAt)a.rechecked=true;
+    if(c.gapStats)c.gapStats.rechecked=!!a.rechecked;
     v.comparison=c;
+    if(c.waitingEvidence){a.pendingAt??=after.capture.collectedAt;this.phase='waiting-after';return;}
     if(c.candidate){this.phase='comparable';a.sealed=true;a.retry=undefined;}
     else if(!c.changed){this.phase='waiting-after';}
     else {
@@ -271,13 +306,13 @@ export class BranchObservation {
   // 명령 시점 표본은 현재 후보의 일시적인 등록 근거로만 제공한다.
   matchesCurrent(s:BranchSample|null){
     const a=this.attempt,v=a?.view;if(!s||!a?.source||!v?.comparison?.candidate||v.blockedByNavigation)return false;
-    const c=compareBranch(a.source,s,v.effectiveAnchorIndex??null,v.anchorEvidence??'none',v.blockedByNavigation,v.rightClickVerified);
+    const c=compareBranch(a.source,s,v.effectiveAnchorIndex??null,v.anchorEvidence??'none',v.blockedByNavigation,v.rightClickVerified,v.userConfirmed);
     return c.candidate&&c.decision===v.comparison.decision&&c.branchShape===v.comparison.branchShape;
   }
   // 리스 만료 시 아직 짝이 없는 입력은 폐기한다. 검증된 명령의 불변 출발 표본과는 별개다.
   disarm(){this.recent=null;}
   terminal(){const a=this.attempt;return !!a?.sealed&&!a.view.comparison?.candidate;}
-  retrying(){return !!this.attempt?.retry&&!this.attempt.sealed;}
+  retrying(){const a=this.attempt;return !!a&&!a.sealed&&(!!a.retry||a.view.comparison?.waitingEvidence===true);}
   originDoc(){return this.attempt?.source?.scope.documentId;}
   originSample(){return this.attempt?.source??null;}
   originCapture(){return this.attempt?.source?.capture;}

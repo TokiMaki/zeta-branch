@@ -1,3 +1,4 @@
+import {RestartPopupReader} from '../../zeta/restartPopup';
 import {FirstSave,observedFinal,siteTitle} from '../../zeta/firstSave';
 import {compareMarks,evidence,digest} from '../../product/identity';
 import {membershipSample,type Membership} from '../../zeta/titleMembership';
@@ -27,6 +28,8 @@ const topHere=window===window.top && location.origin===TOP;
 const directChild=window!==window.top && window.parent===window.top && location.origin===CHILD;
 const protocol='zeta-branch-runtime-1';
 const state=new Observation();
+const popupReader=new RestartPopupReader(document,(run,event)=>{void chrome.runtime.sendMessage({protocol:'zeta-restart-popup-1',run,...event}).catch(()=>{});});
+window.addEventListener('pagehide',()=>popupReader.clear());
 const branchSignals=new BranchSignalReader(document,topHere?'top':'chat',signal=>{
   void chrome.runtime.sendMessage({protocol:'zeta-branch-signal-1',signal}).catch(()=>{});
 },{read:el=>{
@@ -38,7 +41,13 @@ const branchSignals=new BranchSignalReader(document,topHere?'top':'chat',signal=
   if(!r||r.special||!digest(r.textHash)||(!r.normalized&&!(r.activeSlide&&r.index===c.rows.at(-1)?.index)))return null;
   const witness=inputRowWitness(el),epoch=session,route=location.hash;if(!witness)return null;
    return {still:command=>!!observer&&!document.hidden&&session===epoch&&location.hash===route&&witness(command),session,contextHash:c.contextHash,textHash:r.textHash,row:{index:r.index,idHash:r.idHash,special:false,activeSlide:r.activeSlide}};
-},pair:p=>{void chrome.runtime.sendMessage({protocol:'zeta-branch-pair-1',...p}).catch(()=>{});},failure:(token,seq,reason)=>{void chrome.runtime.sendMessage({protocol:'zeta-branch-input-1',token,seq,reason}).catch(()=>{});}});
+},pair:p=>{
+  // 메뉴 선택과 같은 JS 스택에서 관찰 시작. 프레임이 즉시 사라져도 사용자의
+  // 확인 입력을 별도 왕복 뒤에 읽지 않는다. 부모가 거부한 쌍은 즉시 폐기한다.
+  const run=p.command.token+':'+p.command.seq;
+  void chrome.runtime.sendMessage({protocol:'zeta-branch-pair-1',...p}).then(r=>{if(!r?.ok)popupReader.end(run);},()=>popupReader.end(run));
+  popupReader.bind(p.command.token,run,p.command.at);
+},failure:(token,seq,reason)=>{void chrome.runtime.sendMessage({protocol:'zeta-branch-input-1',token,seq,reason}).catch(()=>{});}});
 let observer:MutationObserver|null=null, debounce=0, lease=0;
 let captureOwner:string|null=null;
 let session=crypto.randomUUID(), slides=new Set<Node>();
@@ -375,16 +384,18 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         if(session!==sessionAtStart) throw Error();
         return {session,capture,forced:m.force===true,stats:state.stats(capture.rows.length),events:state.events};
       }
+      case 'branch-popup-watch':return popupReader.bind(m.token,m.run,m.since);
+      case 'branch-popup-end':popupReader.end(m.run);return true;
       case 'branch-menu-hold': {
         if(!directChild||!observer||document.hidden||typeof m.token!=='string')return null;
         const pending=branchSignals.menuHold(m.token);
-        if(pending){start();branchSignals.arm(m.token,BRANCH_LEASE);}
+        if(pending){start();branchSignals.arm(m.token,BRANCH_LEASE);popupReader.arm(m.token,BRANCH_LEASE);}
         return pending;
       }
       case 'branch-arm':
         if(typeof m.token!=='string' || !/^[a-z0-9-]{1,64}$/i.test(m.token) || document.hidden ||
           m.scope!==(topHere?'top':'chat') || (directChild && !observer))return null;
-        branchSignals.arm(m.token,BRANCH_LEASE);return true;
+        branchSignals.arm(m.token,BRANCH_LEASE);popupReader.arm(m.token,BRANCH_LEASE);return true;
       case 'scene-jump': {
         const epoch=session;
         return scrollVerified(document,location,m.marks,m.proof,()=>directChild&&!document.hidden&&session===epoch&&(!m.run||(guard===m.run&&Date.now()<until)));
@@ -399,7 +410,7 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         return current() && c.visible && c.screen==='chat' && c.contextHash===m.contextHash &&
           c.rows.some(r=>r.index===basis.index && !r.special && r.normalized && r.idHash===basis.idHash && r.textHash===basis.textHash);
       }
-      case 'branch-disarm': branchSignals.disarmToken(m.token);return true;
+      case 'branch-disarm': popupReader.release(m.token);branchSignals.disarmToken(m.token);return true;
       case 'clear-log': state.events.length=0;return true;
       case 'stop':
         // 이전 탭 세대의 비동기 중지가 같은 문서의 새 관찰까지 끊지 않는다.

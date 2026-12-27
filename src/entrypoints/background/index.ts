@@ -45,14 +45,49 @@ async function stopDoc(id:number,doc:string|null,owner?:string) {if(doc) await s
 async function activeId(windowId:number) {return (await chrome.tabs.query({active:true,windowId}))[0]?.id??null;}
 type Grant={token:string;documentId:string;frameId:number;scope:BranchScope;captureSession:string;probe:string|null;seq:number};
 type BranchTab={tracker:BranchObservation;grants:Map<string,Grant>;windowId:number;root:string;screen:Screen;source:BranchSample|null;
-  saved?:boolean;closedInput?:{doc:string;at:number;competing:boolean};landing:Landing;registeredSource?:'unique'|'unverified';skipAlias?:number;gap?:boolean;selection?:{context:string|null;doc:string;session:string;proof:Proof|null;index:number;at:number};product?:{binding:Binding;root:string;doc:string;alias:number};reviewed?:number;renewed:number;lastSignalAt:number;timer:ReturnType<typeof setTimeout>|null};
+  popup?:PopupGate;saved?:boolean;closedInput?:{doc:string;at:number;competing:boolean};landing:Landing;registeredSource?:'unique'|'unverified';skipAlias?:number;gap?:boolean;selection?:{context:string|null;doc:string;session:string;proof:Proof|null;index:number;at:number};product?:{binding:Binding;root:string;doc:string;alias:number};reviewed?:number;renewed:number;lastSignalAt:number;timer:ReturnType<typeof setTimeout>|null};
 const traceTabs=new Map<number,BranchTrace>();
 function traceFor(id:number){let t=traceTabs.get(id);if(!t){t=freshTrace(0);traceTabs.set(id,t);}return t;}
 const branches=new Map<number,BranchTab>();
 function revokeGrant(id:number,g:Grant){void send(id,{documentId:g.documentId},'branch-disarm',{token:g.token});}
+type PopupGate={run:string;at:number;root:string;source:string;frame:number;owner?:string;state:'unseen'|'shown'|'confirm';shownAt?:number;commitAt?:number;commitDoc?:string};
+function stopPopup(id:number,b:BranchTab){
+  const gate=b.popup;if(!gate)return;b.popup=undefined;
+  for(const doc of [gate.root,gate.source])void send(id,{documentId:doc},'branch-popup-end',{run:gate.run});
+}
+function watchPopup(id:number,b:BranchTab,at:number,run:string){
+  stopPopup(id,b);const s=b.tracker.originSample();if(!s||!b.tracker.holdable(Date.now()))return;
+  const gate:PopupGate={run,at,commitAt:b.closedInput?.doc===s.scope.documentId?b.closedInput.at:undefined,root:b.root,source:s.scope.documentId,frame:s.scope.frameId,state:'unseen'};b.popup=gate;
+  for(const doc of [gate.root,gate.source]){const g=b.grants.get(doc);if(g)void send(id,{documentId:doc},'branch-popup-watch',{run:gate.run,token:g.token,since:at});}
+}
+function popupEvent(m:{run?:unknown;step?:unknown;at?:unknown},sender:chrome.runtime.MessageSender){
+  const id=sender.tab?.id,b=id==null?undefined:branches.get(id),g=b?.popup,doc=sender.documentId;
+  if(id==null||!b||!g||!doc||!sender.tab?.active||sender.tab.windowId!==b.windowId||g.run!==m.run||
+    !sender.url||sender.documentLifecycle&&sender.documentLifecycle!=='active'||typeof m.at!=='number'||!Number.isSafeInteger(m.at)||
+    m.at<g.at||m.at>Date.now()||!(doc===g.root&&sender.frameId===0&&origin(sender.url)===TOP||doc===g.source&&sender.frameId===g.frame&&origin(sender.url)===CHILD))return false;
+  const t=traceFor(id);
+  const abort=(reason:string,failed=true)=>{stopPopup(id,b);b.tracker.clear();b.landing={};b.selection=undefined;b.product=undefined;b.reviewed=undefined;b.skipAlias=undefined;
+    mark(t,'사용자 확인',reason,failed);t.terminal='사용자 확인: '+reason;notifyLanding(b.windowId,id);};
+  if(g.owner&&g.owner!==doc){abort('다른 문서의 확인창');return false;}
+  if(m.step==='competing'||m.step==='reused'){abort(m.step==='competing'?'경쟁 확인창 감지':'이전 확인창 재사용');return false;}
+  // 같은 관찰기가 이미 신뢰된 클릭을 확정했다면 닫기 중의 구조 상태는 실행 취소가 아니다.
+  // 독립된 팝업·다른 문서는 위에서 별도로 차단한다.
+  if(m.step==='conflict'){if(g.state==='confirm'&&g.owner===doc)return true;abort('확인창 구조 검증 실패');return false;}
+  if(m.step==='shown'&&g.state!=='unseen'){
+    if(g.owner===doc&&g.shownAt===m.at)return true;
+    abort('다른 확인창 표시 신호');return false;
+  }
+  if(m.step==='shown'&&g.state==='unseen'){
+    if(g.commitAt!==undefined&&m.at>g.commitAt){abort('문서 전환 뒤 확인창 표시');return false;}
+    g.state='shown';g.shownAt=m.at;g.owner=doc;mark(t,'새로하기 확인창','확인창 감지');notifyLanding(b.windowId,id);return true;}
+  if(g.owner!==doc||g.state!=='shown')return false;
+  if(m.step==='cancel'||m.step==='closed'){abort(m.step==='cancel'?'사용자 취소':'확인 없이 닫힘',false);return true;}
+  if(m.step==='confirm'&&(g.commitAt===undefined||!!g.commitDoc&&m.at<g.commitAt&&Date.now()-g.commitAt<3000)){g.state='confirm';mark(t,'사용자 확인','사용자 새로하기 확정');notifyLanding(b.windowId,id);return true;}
+  return false;
+}
 function clearBranch(id:number){
   const b=branches.get(id);if(!b)return;
-  branches.delete(id);if(b.timer!==null)clearTimeout(b.timer);
+  stopPopup(id,b);branches.delete(id);if(b.timer!==null)clearTimeout(b.timer);
   for(const g of b.grants.values())revokeGrant(id,g);b.grants.clear();b.tracker.clear();b.source=null;
 }
 // 짧은 입력 권한만 회수한다. 검증한 명령과 출발점은 탭/상위 문서의 작업이다.
@@ -100,10 +135,12 @@ async function renewBranch(id:number,windowId:number,top:Nav,choice:FrameInfo|nu
   const source=valid && choice && capture?branchSample(capture,{root:top.documentId,documentId:choice.documentId,frameId:choice.frameId,session},Date.now()):null;
   let waiting=false;
   const before=b.tracker.originSample();
-  if(valid&&source&&before&&b.tracker.holdable(now)){
-    const decision=landingSample(b.landing,before,source,b.tracker.view(now).attempt?.effectiveAnchorIndex??null);
+  if(b.popup?.state==='confirm'&&b.registeredSource==='unique')b.tracker.confirm(b.popup.at);
+  if(b.popup?.state==='shown'){waiting=true;}else if(valid&&source&&before&&b.tracker.holdable(now)){
+    const decision=landingSample(b.landing,before,source,b.tracker.view(now).attempt?.effectiveAnchorIndex??null,b.tracker.view(now).attempt?.userConfirmed===true);
     if(decision==='wait')waiting=true;
-    else if(decision!=='compare'){
+    else if(decision==='compare'&&source.scope.documentId!==before.scope.documentId){stopPopup(id,b);}
+    else if(decision!=='compare'){stopPopup(id,b);
       endTrace(traceFor(id),'대화 전환',decision);b.tracker.clear();b.reviewed=undefined;b.skipAlias=undefined;b.product=undefined;b.landing={};
     }
   }
@@ -151,6 +188,7 @@ function acceptPair(m:Record<string,unknown>,sender:chrome.runtime.MessageSender
   const old=traceFor(id),t=freshTrace(old.serial+1);t.lastFailure=old.lastFailure;traceTabs.set(id,t);
   b.skipAlias=undefined;b.product=undefined;b.selection=undefined;b.gap=false;b.landing={};b.saved=false;b.registeredSource=undefined;
   t.commandObserved=true;mark(t,'우클릭','일반 행 확인');mark(t,'새로하기 명령','채팅 명령 감지');mark(t,'출발 이야기','출발 표본·분기 위치 확보');
+  watchPopup(id,b,command.at,command.token+':'+command.seq);
   void readBook().then(book=>{if(branches.get(id)===b&&tracker.originSample()===s&&traceFor(id)===t){
     b.registeredSource=locate(book.plots,evidence(s.capture)).id?'unique':'unverified';
     mark(t,'출발 이야기',b.registeredSource==='unique'?'등록 이야기 한 개 확인':'등록 이야기 식별 불충분',b.registeredSource!=='unique');
@@ -203,7 +241,7 @@ async function acceptSignal(sig:BranchSignal,sender:chrome.runtime.MessageSender
       b.product=undefined;b.gap=false;b.landing={};b.saved=false;
       const basis=b.tracker.originCapture();b.registeredSource=undefined;
       if(b.tracker.holdable(Date.now())&&basis){
-        mark(t,'출발 이야기','출발 표본·분기 위치 확보');
+        mark(t,'출발 이야기','출발 표본·분기 위치 확보');watchPopup(id,b,sig.at,sig.token+':'+sig.seq);
         const book=await readBook().catch(()=>null);
         // 승인 입력의 seq는 이미 소비했다. 새 입력 유효성 대신 같은 작업의 불변 출발 표본을 확인한다.
         if(branches.get(id)===b&&b.tracker.originCapture()===basis&&traceFor(id)===t){
@@ -277,6 +315,18 @@ async function collect(id:number,windowId:number,force:boolean,manual:boolean,ob
   await send(id,root,'arm',{tokens:records.map(r=>r.token),documents:records.map(r=>r.f.documentId)});
   await Promise.all(records.map(r=>send(id,{documentId:r.f.documentId},'probe',{token:r.token})));
   const bound=await send<{hits:string[];unbound:boolean;visibleChildren?:number;attached?:string[]}>(id,root,'bound');
+  const waiting=branches.get(id),gate=waiting?.popup;
+  if(observed&&waiting&&gate?.state==='shown'&&gate.root===top.documentId&&waiting.windowId===windowId){
+    const only=records.length===1?records[0]!.f:null,same=only?.documentId===gate.source&&only.frameId===gate.frame;
+    // 같은 프레임의 첫 커밋을 먼저 받았어도 이전 문서에서 이미 발생한 확정 메시지가 뒤따를 수 있다.
+    // 이 구간에는 어떤 표본도 수집하지 않는다. 새 문서의 입력 또는 커밋 이후 클릭은 승인하지 않는다.
+    const deliveryGap=gate.commitAt!==undefined&&Date.now()-gate.commitAt<3000&&!!gate.commitDoc&&
+      only?.documentId===gate.commitDoc&&only.frameId===gate.frame;
+    if(!deliveryGap&&(!same||gate.commitAt!==undefined)){endTrace(traceFor(id),'사용자 확인','확정 전 대상 변경');clearBranch(id);}
+    else if(await valid()&&waiting.popup===gate&&gate.state==='shown')
+      return {...empty(id,'unknown'),menuPending:true,branch:waiting.tracker.view(Date.now()),
+        frames:[top,...records.map(r=>r.f)].map(f=>({frameId:f.frameId,documentId:f.documentId,screen:'unknown',visible:false}))};
+  }
   const info=async (f:Nav,visible:boolean):Promise<FrameInfo>=>{
     const m=visible?await send<{screen:Screen;visible:boolean}>(id,{documentId:f.documentId},'meta',{force}):null;
     return {frameId:f.frameId,documentId:f.documentId,screen:m?.screen??'unknown',visible:visible && (m?.visible??true)};
@@ -367,13 +417,18 @@ async function collect(id:number,windowId:number,force:boolean,manual:boolean,ob
     stats:verified && reply?reply.stats:emptyCounts(),events:[...h.events].sort((a,b)=>a.at-b.at).slice(-160),
     warnings:verified?capture?.warnings??[]:['표시된 프레임을 확정할 수 없습니다. 겹친 창을 닫거나 다시 수집하세요.']};
 }
+// 현재 문서 목록을 위조하지 않고 같은 분기 시도의 마지막 표시만 이어 준다.
+function displayOrigin(id:number,windowId:number){
+  const b=branches.get(id);if(!b||b.windowId!==windowId||b.saved||!b.tracker.holdable(Date.now()))return undefined;
+  const scope=b.tracker.originSample()?.scope;return scope&&scope.root===b.root?{root:b.root,doc:scope.documentId}:undefined;
+}
 async function query(id:number,windowId:number,manual=false,mayStart=true):Promise<Dashboard>{
   const requested=await intent(id);
   const gate=await gateReason(windowId,id);
   if(gate){
     if(traceTabs.has(id))traceFor(id).focus='paused';pause(id);
     if(gate==='tab-not-active')return staleDashboard(gate);
-    return {...empty(id,'unknown'),branchTrace:traceTabs.get(id),observationIntent:requested,
+    return {...empty(id,'unknown'),displayOrigin:requested?displayOrigin(id,windowId):undefined,branchTrace:traceTabs.get(id),observationIntent:requested,
       observationStatus:requested?'paused':'stopped',observationReason:gate,recentCandidate:await readReview(id)};
   }
   let ctx=contexts.get(id);
@@ -399,7 +454,7 @@ async function query(id:number,windowId:number,manual=false,mayStart=true):Promi
   }
   const stillRequested=requested && await intent(id);
   if(stillRequested&&v.menuPending){ctx.last=Date.now();const t=traceTabs.get(id);
-    return {...v,observationIntent:true,observationStatus:'active',branchTrace:t?structuredClone(t):undefined};
+    return {...v,displayOrigin:displayOrigin(id,windowId),observationIntent:true,observationStatus:'active',branchTrace:t?structuredClone(t):undefined};
   }
   const usable=!v.loadingGap&&!!v.capture && !['unknown','loading','not-connected'].includes(v.screen);
   if(stillRequested && !usable){
@@ -446,7 +501,7 @@ async function query(id:number,windowId:number,manual=false,mayStart=true):Promi
     const right=v.branch?.recentRightClick;
     if(!attempt&&!t.terminal&&t.commandObserved&&!t.steps['분기 판정'])mark(t,'대화 전환','시도 만료 또는 관찰 종료',true);
     if(!attempt&&t.steps['우클릭']&&!t.steps['새로하기 명령']&&!right)mark(t,'새로하기 명령','대응 명령 미관측',true);}
-  return {...v,branchTrace:t?structuredClone(t):undefined,autoSlot,sceneSelection:activeSel&&sel?.proof?{proof:sel.proof,at:sel.at}:undefined,sceneRejectedIndex:activeSel&&sel&&!sel.proof?sel.index:undefined,productBinding,observationIntent:stillRequested,observationStatus:!stillRequested?'stopped':v.observing?'active':'unavailable',
+  return {...v,displayOrigin:stillRequested&&(v.loadingGap||productBinding)?displayOrigin(id,windowId):undefined,branchTrace:t?structuredClone(t):undefined,autoSlot,sceneSelection:activeSel&&sel?.proof?{proof:sel.proof,at:sel.at}:undefined,sceneRejectedIndex:activeSel&&sel&&!sel.proof?sel.index:undefined,productBinding,observationIntent:stillRequested,observationStatus:!stillRequested?'stopped':v.observing?'active':'unavailable',
     observationReason:stillRequested && !usable?'frame-unavailable':undefined,newSession:fresh && v.observing,recentCandidate:recent};
 }
 // 각 패널 요청은 한 단계만 진행한다. 작업자 재시작·패널 닫힘 이후에는 자동 반복하지 않는다.
@@ -896,6 +951,7 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
       revoke(id,r.token);
     }).catch(()=>{if(runs.get(id)===r)revoke(id,r.token);}).finally(()=>respond({ok:true,titleTrace}));return true;
   }
+  if(sender.id===chrome.runtime.id&&m?.protocol==='zeta-restart-popup-1'){respond({ok:popupEvent(m,sender)});return false;}
   if(sender.id===chrome.runtime.id&&sender.tab&&m?.protocol==='zeta-branch-pair-1'){
     const ok=acceptPair(m,sender);
     if(!ok){const command=parseBranchSignal(m.command);if(command?.command)inputFailure(sender,command.token,command.seq,'background 수신 거부');}
@@ -957,6 +1013,11 @@ chrome.windows.onFocusChanged.addListener(windowId=>{
 chrome.webNavigation.onCommitted.addListener(({tabId,frameId,url,documentId,transitionType,transitionQualifiers})=>{
   if(frameId!==0){
     const b=branches.get(tabId),ready=b?.landing.ready;
+    if(b?.popup&&frameId===b.popup.frame&&documentId!==b.popup.source){
+      const g=b.popup;
+      if(g.commitAt===undefined){g.commitAt=Date.now();if(origin(url)===CHILD&&transitionType!=='reload'&&!transitionQualifiers?.includes('forward_back'))g.commitDoc=documentId;}
+      else g.commitDoc=undefined;
+    }
     const source=b?.source;
     if(b&&source&&frameId===source.scope.frameId&&documentId!==source.scope.documentId){
       // 입력 직후 전송한 봉인이 커밋 통지보다 늦게 도착할 수 있다. 이미 찍힌 클릭만

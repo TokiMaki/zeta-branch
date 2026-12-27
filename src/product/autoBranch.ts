@@ -9,7 +9,7 @@ export function autoEvidence(v:Dashboard|null,now=Date.now()){
   if(!v||!x||!v.autoSlot||!v.observing||!v.observationIntent||v.screen!=='chat'||!v.capture?.visible||v.tabId==null||!doc(v,true)||!doc(v)||
     !a?.rightClickVerified||a.at!==x.sourceAt||a.sourceStatus!=='fresh'||a.commandScope!=='chat'||a.blockedByNavigation||a.effectiveAnchorIndex!==x.anchor||a.anchorEvidence!==x.basis||!c?.candidate||
     c.limited||c.repeatedAnchor||c.rootChanged||!c.documentChanged||!c.anchorIncluded||!c.anchorTextMatch||c.branchShape!==x.shape||!['middle','observed-tail'].includes(x.shape)||
-    c.commonPairs<3||(c.commonIdChanges!==c.commonPairs&&!(c.branchShape==='observed-tail'&&c.pairedUnknownIds===1&&c.commonIdChanges>=3&&c.commonIdChanges+1===c.commonPairs))||c.commonTextMatches!==c.commonPairs||now<x.sourceAt||
+    c.commonPairs<3||(c.commonIdChanges!==c.commonPairs&&!(a.userConfirmed&&c.confirmed&&c.commonIdChanges>=3&&c.gapStats?.unknown===c.commonPairs-c.commonIdChanges)&&!(c.branchShape==='observed-tail'&&c.pairedUnknownIds===1&&c.commonIdChanges>=3&&c.commonIdChanges+1===c.commonPairs))||c.commonTextMatches!==c.commonPairs||now<x.sourceAt||
     x.source.some(s=>x.dest.some(d=>s.h===d.h))||compareMarks(x.dest,evidence(v.capture))!=='same')return null;
   return x;
 }

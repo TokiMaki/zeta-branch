@@ -35,6 +35,17 @@ it('합성 iframe의 실제 콘텐츠 처리기가 현재 세션·문맥·행·�
     input('contextmenu',el);input('click',button);expect(pairs()).toHaveLength(1);
     expect(pairs()[0]).toMatchObject({session,contextHash:capture.contextHash,textHash:row.textHash,right:{row:{index:6,idHash:row.idHash}},command:{command:true,row:null}});
     expect(JSON.stringify(pairs()[0])).not.toMatch(/synthetic|message-example|여기서부터/);
+    // 실제 콘텐츠 진입점: 메뉴 입력과 같은 스택에서 활성화된 관찰기는 버튼을 누르지 않는다.
+    const modal=doc.createElement('div');modal.innerHTML='<div data-sentry-component="Popup"><div><h5>여기서부터 새로 할까요?</h5><p>기존 대화는 &apos;이어하기&apos;에서 언제든 다시 할 수 있어요</p><div><button type="button">취소</button><button type="button">새로하기</button></div></div></div>';
+    const steps=()=>runtimeSend.mock.calls.map(c=>c[0]).filter(m=>m.protocol==='zeta-restart-popup-1').map(m=>m.step);
+    doc.body.append(modal);await Promise.resolve();const confirm=modal.querySelectorAll('button')[1]!,nativeClick=vi.spyOn(confirm,'click');
+    expect(steps()).toEqual(['shown']);
+    const popupInput=listeners.mock.calls.filter(c=>c[0]==='click').at(-1)![1] as EventListener;
+    const event={type:'click',button:0,isTrusted:true,composedPath:()=>[confirm,modal,doc]};
+    popupInput({...event,isTrusted:false} as unknown as Event);expect(steps()).toEqual(['shown']);
+    popupInput(event as unknown as Event);expect(steps()).toEqual(['shown','confirm']);expect(nativeClick).not.toHaveBeenCalled();
+    const run=(runtimeSend.mock.calls.map(c=>c[0]).find(m=>m.protocol==='zeta-restart-popup-1'))!.run;
+    expect((await send('branch-popup-end',{run})).ok).toBe(true);modal.remove();
     for(const target of [button.querySelector('span')!,button.querySelector('svg')!,button.querySelector('path')!]){
       const before=pairs().length;
       await send('capture',{observe:true,force:true});

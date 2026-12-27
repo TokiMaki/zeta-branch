@@ -23,9 +23,10 @@ export async function setup(start=0,sourceEnd=12){
     onPort({name:'zeta-product-owner',sender:{id:'ext',url:'chrome-extension://ext/sidepanel.html'},onMessage:{addListener:(f:typeof ownerRead)=>{ownerRead=f;}},onDisconnect:{addListener:(f:typeof ownerClosed)=>{ownerClosed=f;}},postMessage:(v:unknown)=>panelRead(v)} as unknown as chrome.runtime.Port);
     return {onMessage:{addListener:(f:typeof panelRead)=>{panelRead=f;}},onDisconnect:{addListener:(f:typeof panelClosed)=>{panelClosed=f;}},postMessage:(v:unknown)=>ownerRead(v),disconnect:()=>{ownerClosed();panelClosed();}};};
   const tokens=new Map<string,string>();
+  let omitIndices:number[]=[];
   let mapRow:(r:Row)=>Row=r=>r;
   function capture():FrameCapture{return {screen:'chat',rows:Array.from({length:end-start+1},(_,i)=>({index:start+i,idHash:hash(start+i+offset),textHash:hash(1000+start+i),normalized:true,
-    textLength:5,slideCount:0,special:false,activeSlide:false})).map(mapRow),rooms:[],visible:true,collectedAt,contextHash:hash(offset),warnings:[]};}
+    textLength:5,slideCount:0,special:false,activeSlide:false})).map(mapRow).filter(r=>!omitIndices.includes(r.index)),rooms:[],visible:true,collectedAt,contextHash:hash(offset),warnings:[]};}
   const sent=vi.fn(async(_id:number,m:{kind:string;force?:boolean;tokens?:string[];token?:string},target:{documentId?:string})=>{
     let value:unknown;
     switch(m.kind){
@@ -68,7 +69,7 @@ export async function setup(start=0,sourceEnd=12){
     let release!:()=>void,enter!:()=>void;const entered=new Promise<void>(r=>{enter=r;});
     const gate=new Promise<void>(r=>{release=r;});block=async()=>{block=async()=>{};enter();await gate;};return {entered,release};
   },activate:(id:number)=>{active=id;activated({tabId:id,windowId:1});},focus:(id:number)=>{focus=id;focusChanged(id);},
-    close:(id:number)=>removed(id),navigate:(id:number,url:string)=>committed({tabId:id,frameId:0,url}),restart:async()=>{vi.resetModules();await import('../src/entrypoints/background/index');},mapRows:(f:(r:Row)=>Row)=>{mapRow=f;},move:(from:number,to:number)=>{start=from;end=to;collectedAt=Date.now();},invalidateLiveRow:()=>{liveRow=false;},panel,emit,signal,sender,send,sent,localSet,tokens,sessionSet,sessionRemove,armSwitch:()=>{armAction=()=>{child={...child,documentId:'swapped-after-arm'};};},setActive:(v:number)=>{active=v;},hide:()=>{hit=false;},show:()=>{hit=true;},
+    close:(id:number)=>removed(id),navigate:(id:number,url:string)=>committed({tabId:id,frameId:0,url}),restart:async()=>{vi.resetModules();await import('../src/entrypoints/background/index');},omit:(indices:number[])=>{omitIndices=indices;},mapRows:(f:(r:Row)=>Row)=>{mapRow=f;},move:(from:number,to:number)=>{start=from;end=to;collectedAt=Date.now();},invalidateLiveRow:()=>{liveRow=false;},panel,emit,signal,sender,send,sent,localSet,tokens,sessionSet,sessionRemove,armSwitch:()=>{armAction=()=>{child={...child,documentId:'swapped-after-arm'};};},setActive:(v:number)=>{active=v;},hide:()=>{hit=false;},show:()=>{hit=true;},
     unbound:(count:number)=>{unboundVisible=count;},
     childCommit:(qualifiers:string[]=[])=>committed({tabId:1,frameId:child.frameId,url:child.url,documentId:child.documentId,transitionType:'auto_subframe',transitionQualifiers:qualifiers} as Parameters<typeof committed>[0]),
     replace:(from=0,to=10,frameId=child.frameId)=>{offset+=100;child={...child,frameId,documentId:offset===100?'new-child':'replacement-'+offset};start=from;end=to;collectedAt=Date.now();},setScreen:(v:string)=>{screen=v;},notice:(n:string)=>{notice=n;},verified:()=>{adapter=true;},right:(on:boolean)=>{rightMenu=on;},hint:(on:boolean)=>{hint=on;}};

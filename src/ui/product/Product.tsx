@@ -38,12 +38,15 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
   const remembered=useRef<{id:string;tab:number;root:string;doc:string}|null>(null);
   const root=v?.frames.find(f=>f.frameId===0)?.documentId,child=doc(v);
   const old=remembered.current;
-  const retained=!current&&old&&old.tab===v?.tabId&&old.root===root&&v?.frames.some(f=>f.documentId===old.doc)&&
-    (v.menuPending||v.screen==='unknown'||v.screen==='loading'||v.screen==='main'||chat&&(match.ambiguous||match.insufficient)&&child===old.doc)&&nodes.some(n=>n.id===old.id)?old.id:null;
+  const sameAttempt=!!old&&v?.displayOrigin?.root===old.root&&v.displayOrigin.doc===old.doc;
+  const sameFrames=old&&v&&old.root===root&&v.frames.some(f=>f.documentId===old.doc)&&
+    (v.menuPending||v.screen==='unknown'||v.screen==='loading'||v.screen==='main'||chat&&(match.ambiguous||match.insufficient)&&child===old.doc);
+  const retained=!current&&old&&old.tab===v?.tabId&&(sameAttempt||sameFrames)&&nodes.some(n=>n.id===old.id)?old.id:null;
+  const locationPending=!!retained||(!current&&!!v?.displayOrigin)||!!v?.menuPending||!!v?.loadingGap||!v||v.screen==='unknown'||v.screen==='loading';
   const displayCurrent=current??retained;
   useEffect(()=>{
     if(current&&v?.tabId!=null&&root&&child)remembered.current={id:current,tab:v.tabId,root,doc:child};
-    else if(v&&!retained)remembered.current=null;
+    else if(v&&!retained&&v.tabId!==null)remembered.current=null;
   },[current,v?.tabId,root,child,retained]);
   const plot=plots.find(p=>p.id===plotId)??plots.find(p=>p.nodes.some(n=>n.id===displayCurrent))??plots[0];
   const chosen=plot?.nodes.find(n=>n.id===selected)??plot?.nodes.find(n=>n.id===displayCurrent)??plot?.nodes[0];
@@ -170,7 +173,7 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
     return ()=>{active=false;clearTimeout(timer);};
   },[book?.revision,current,high,v?.tabId,form]);
   function startSearch(node:string,checkpoint?:string,reviewTitle=false,saveTitle?:string,verifyOnly=false,view=v){
-    if(retained){setNote('현재 대화를 다시 확인한 뒤 이동해 주세요.');return;}
+    if(locationPending){setNote('현재 대화를 다시 확인한 뒤 이동해 주세요.');return;}
     const root=view?.frames.find(f=>f.frameId===0&&f.visible)?.documentId;
     if(view?.tabId==null){setNote('현재 탭을 확인한 뒤 다시 시도해 주세요.');return;}
     if(!root&&reviewTitle){setNote('로컬 저장 완료 · 상위 문서 미확인 [title-root-unverified]. 실제 제타 제목은 변경하지 않았어요.');return;}
@@ -199,7 +202,7 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
       {chosen.firstSave&&<p>{chosen.firstSave.status==='submitted'?'저장 제목 제출 · 목록 확인 대기':'저장 목록에서 같은 대화 확인'}: {chosen.firstSave.name}</p>}
       {chosen.titles?.hint&&<p>연결된 탐색 제목: {chosen.titles.hint}</p>}
       {chosen.titles?.pending&&<p>제타 제목 적용 대기: {chosen.titles.pending} · 제목 연동 대기 {!cross&&!saving&&<button disabled={v?.tabId==null} onClick={()=>startSearch(chosen.id,undefined,true)}>대상 확인 및 제목 적용 안내</button>}</p>}
-      <div className="actions"><button onClick={()=>open('rename')}>이름 편집</button>{chosen.id!==displayCurrent&&<button className="primary" disabled={v?.tabId==null||!!retained} onClick={()=>startSearch(chosen.id)}>이 대화로 이동</button>}</div></section>}
+      <div className="actions"><button onClick={()=>open('rename')}>이름 편집</button>{chosen.id!==displayCurrent&&<button className="primary" disabled={v?.tabId==null||locationPending} onClick={()=>startSearch(chosen.id)}>이 대화로 이동</button>}</div></section>}
       <details><summary>이야기 모음 및 기록 관리</summary><div className="actions"><button onClick={()=>open('plot')}>플롯 이름 변경</button><button disabled={!allow} onClick={()=>open('manual')}>기존 대화 연결</button><button disabled={!current} onClick={()=>void learn()}>현재 식별 근거 갱신</button><button onClick={()=>open('drop-node')}>선택 이야기 삭제</button><button onClick={()=>open('drop-plot')}>플롯 삭제</button></div></details></>}
     {candidate&&!form&&<section className="surface candidate"><h2>새로운 분기를 감지했어요</h2><p>출발: {nodes.find(n=>n.id===source)?.title} · {binding!.anchor}번 메시지 · {binding!.shape==='observed-tail'?'마지막 관찰 메시지':binding!.shape==='middle'?'중간 메시지':'기준점 확인'} · {binding!.basis==='direct'?'직접 근거':'우클릭 간접 근거'}</p><div className="actions"><button onClick={()=>{ignore(binding!.id);void chrome.storage.session.set({['zeta.product.ignore.'+v?.tabId]:binding!.id}).catch(()=>setFault('무시 상태를 이번 화면에서만 유지합니다.'));}}>무시</button><button className="primary" onClick={()=>open('candidate')}>분기 확인</button></div></section>}
     {v?.recentCandidate&&ignored!==v.recentCandidate.id&&!candidate&&!current&&chat&&!form&&<p>이전 후보 요약만으로 관계를 저장하지 않아요. 출발을 아는 경우 수동으로 연결할 수 있어요.</p>}
