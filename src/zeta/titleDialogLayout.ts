@@ -6,7 +6,7 @@ const tag=(e:Element)=>['button','input','textarea','select','form','a','iframe'
 const flags=(e:Element)=>{
   const a:string[]=[];
   if(e.hasAttribute('tabindex'))a.push('tabindex');
-  if(e.hasAttribute('tabindex')&&[...e.attributes].some(v=>!v.name.startsWith('on')&&!['id','class','style','tabindex','contenteditable','role','form','formaction','aria-haspopup','aria-pressed','aria-expanded','aria-controls','aria-label','aria-labelledby','aria-live','aria-modal','aria-busy','aria-disabled','inert','hidden','data-index'].includes(v.name)))a.push('other-attribute');
+  if(e.hasAttribute('tabindex')&&[...e.attributes].some(v=>!v.name.startsWith('on')&&!['id','class','style','tabindex','contenteditable','role','form','formaction','aria-haspopup','aria-pressed','aria-expanded','aria-controls','aria-label','aria-labelledby','aria-live','aria-modal','aria-busy','aria-disabled','inert','hidden','data-index','bis_skin_checked'].includes(v.name)))a.push('other-attribute');
   if([...e.attributes].some(v=>v.name.startsWith('on'))||(e instanceof HTMLElement&&e.onclick!==null))a.push('handler');
   if(e.hasAttribute('contenteditable'))a.push('editable');
   if(e.hasAttribute('role'))a.push('role');
@@ -19,7 +19,7 @@ const handler=(e:Element)=>[...e.attributes].some(a=>a.name.startsWith('on'));
 export function neutralFocus(e:Element){
   // 음수 탭 순서만으로 안전한 것이 아니다. 동작/의미 속성이 없는 일반 컨테이너로 한정한다.
   return e.matches('div,aside,section')&&tab(e)==='minus-one'&&(e as HTMLElement).onclick===null&&
-    [...e.attributes].every(a=>['tabindex','class','id','style'].includes(a.name));
+    [...e.attributes].every(a=>!a.namespaceURI&&['tabindex','class','id','style','bis_skin_checked'].includes(a.name));
 }
 export function eventConflicts(e:Element){
   const a=['form','formaction','aria-haspopup','aria-pressed','aria-expanded','aria-controls','contenteditable'].filter(k=>e.hasAttribute(k));

@@ -1,4 +1,4 @@
-import {inspectDialog} from './titleDialog';
+import {inspectDialog,type FocusProof} from './titleDialog';
 import type {titlePortal} from './titleOverlay';
 // 확인한 원본 행의 ⋮는 사용자가 연다. 실제 제목/입력값은 진단에 내보내지 않는다.
 import {inspectTitleSurface} from './titleProbe';
@@ -8,8 +8,8 @@ import type {OpenerCode} from './titleFrames';
 import {explicitName,interact,names,previewControls,specific} from './titlePreviewControls';
 import {semanticPreviewBack} from './previewReturn';
 const invalid=(e:Element)=>!!e.closest('[aria-busy="true"],:disabled,[aria-disabled="true"],form,[inert]')||e.hasAttribute('form')||e.hasAttribute('formaction');
-function surface(doc:Document,dialog:boolean){
-  if(dialog){const item=inspectDialog(doc);return item.field&&item.action&&item.box?{field:item.field,action:item.action,box:item.box}:null;}
+function surface(doc:Document,dialog:boolean,proveFocus?:FocusProof){
+  if(dialog){const item=inspectDialog(doc,proveFocus);return item.field&&item.action&&item.box?{field:item.field,action:item.action,box:item.box}:null;}
   let container:Element|undefined;
   const d=inspectTitleSurface(doc,box=>{container=box});
   if(!container||d.reason!=='structure-observed'||d.surface!=='container'||!d.unique||!d.native||d.form||d.disabled||d.surfaces!==1||
@@ -59,7 +59,8 @@ export class TitleApply {
   private manualBox:((box:Element)=>boolean)|null=null;
   private press:{button:HTMLButtonElement;parent:Element;slot:number;until:number;pointer:number|null;primaryDown:boolean;pointerType:string|null}|null=null;
   private waitUntil=0;private spentOpen=false;
-  private cover(){const item=this.state==='menu'?surface(this.doc,false):['dialog','populated'].includes(this.state)?surface(this.doc,true):null;
+  private proveFocus:FocusProof=(box,wrapper)=>this.portal?.()?.focusAllowed(box,wrapper)===true;
+  private cover(){const item=this.state==='menu'?surface(this.doc,false):['dialog','populated'].includes(this.state)?surface(this.doc,true,this.proveFocus):null;
     return item&&this.state==='menu'&&this.manualBox&&!this.manualBox(item.box)?null:item;}
   diagnostic(){if(this.trace?.reason==='accepted-click'&&this.state==='menu')this.trace.post=titleScreen(this.doc);return this.trace;}
   private previousDialog:ReturnType<typeof inspectDialog>['detail']|null=null;
@@ -67,7 +68,7 @@ export class TitleApply {
   dialogDetail(){return this.previousDialog;}
   // 상태를 바꾸거나 사이트에 쓰지 않는다. 수정 1회 뒤 예상한 부분 창에만 총 2회 재표집한다.
   private dialogStatus(){
-    const item=inspectDialog(this.doc);if(item.field&&item.action&&(!exposedControl(item.field)||!exposedControl(item.action)))item.detail.reason='mount-unexposed';
+    const item=inspectDialog(this.doc,this.proveFocus);if(item.field&&item.action&&(!exposedControl(item.field)||!exposedControl(item.action)))item.detail.reason='mount-unexposed';
     return item.detail;
   }
   async settleDialog(still:()=>boolean){
@@ -84,7 +85,7 @@ export class TitleApply {
   overlayReason():string|null{
     if(this.timedOut)return 'dialog-mount-timeout';
     if(!['menu','dialog','populated'].includes(this.state))return 'top-stage';
-    const item=surface(this.doc,this.state!=='menu');
+    const item=surface(this.doc,this.state!=='menu',this.proveFocus);
     if(!item){if(this.state!=='menu')return this.dialogFailure();const d=inspectTitleSurface(this.doc);
       return d.surfaces>1||d.reason==='competing-surface'||[...this.doc.querySelectorAll('[role="alert"],[role="alertdialog"]')].some(visibleControl)?'top-competing':'top-structure';}
     if(this.state!=='menu'&&(!exposedControl(item.action)||!item.field||!exposedControl(item.field)))return this.dialogFailure();
@@ -162,7 +163,7 @@ export class TitleApply {
       this.spentOpen=true;this.state='menu';this.waitUntil=Date.now()+2200;b.click();return 'opening-menu' as const;
     }
     if(this.state==='menu'&&this.waitUntil&&Date.now()>this.waitUntil+2000)return stop('actions-menu-unsafe');
-    const item=surface(this.doc,this.state!=='menu');
+    const item=surface(this.doc,this.state!=='menu',this.proveFocus);
     if(!item&&this.auto&&this.state==='menu'&&Date.now()<this.waitUntil&&inspectTitleSurface(this.doc).reason==='no-visible-markers'&&!this.doc.querySelector('dialog[open],[role="alert"],[role="alertdialog"],[role="dialog"],[aria-modal="true"],[role="menu"]'))return 'opening-menu' as const;
     if(!this.live())return stop(this.issue());
     if(this.state==='menu'&&this.trace?.post==='actions'&&!item)this.trace.post='unsafe-actions';

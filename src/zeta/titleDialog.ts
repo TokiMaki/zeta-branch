@@ -42,7 +42,8 @@ function semantic(b:Element,allowed:readonly string[],glyph:boolean){
 const named=(b:Element,w:string)=>b.textContent?.trim()===w||[b.getAttribute('aria-label'),b.getAttribute('title'),reference(b)].includes(w);
 const tabOK=(e:Element)=>!e.hasAttribute('tabindex')||['0','-1'].includes(e.getAttribute('tabindex')!);
 function promptSeen(box:Element){return [box,...box.querySelectorAll('*')].some(e=>[...e.childNodes].some(n=>n.nodeType===3&&n.textContent?.trim().replace(/\s+/g,' ')===prompt)&&visibleControl(e));}
-export function dialogRoles(box:Element|null){
+export type FocusProof=(box:Element,wrapper:Element)=>boolean;
+export function dialogRoles(box:Element|null,proveFocus?:FocusProof){
   const d=blank();const result={detail:d,field:null as HTMLInputElement|null,action:null as HTMLButtonElement|null,box};const no=(reason:Reason)=>{d.reason=reason;return result;};
   if(!box||!box.isConnected)return no('container-missing');
   if(box.matches('body,html,main,[role="main"]'))return no('container-boundary');
@@ -64,7 +65,10 @@ export function dialogRoles(box:Element|null){
   if(!promptSeen(box))return no('prompt');if(every.length!==all.length)return no('hidden-control');if(d.nested)return no('nested');
   if([...box.querySelectorAll('[role]')].some(e=>!all.includes(e)&&!['none','presentation','img','group','heading'].includes(e.getAttribute('role')??'')))return no('role');
   if(sample.hasConflict)return no('control-conflict');if(sample.boxBlocked)return no('container-self');if(sample.ancestorBlocked)return no('container-ancestor');
-  if(sample.focusOnly)return no('focus-unverified');
+  if(sample.focusOnly){
+    const {box:own,ancestors}=sample.observed,focus=box.parentElement?.parentElement;
+    if(own.gate!=='plain'||ancestors.length!==1||ancestors[0].depth!==2||ancestors[0].gate!=='focus-only'||!focus||!proveFocus?.(box,focus))return no('focus-unverified');
+  }
   if(all.some(e=>!tabOK(e)))return no('tabindex');
   if(fields.length>1)return no('input-count');if(cancel.length>1)return no('cancel-count');if(done.length>1)return no('complete-count');
   const input=fields[0],primary=[...cancel,...done];
@@ -91,9 +95,9 @@ export function dialogRoles(box:Element|null){
   if(all.some(busy)||done.some(state))return no('mount-disabled');
   result.field=input as HTMLInputElement;result.action=done[0] as HTMLButtonElement;return no('ready');
 }
-export function inspectDialog(doc:Document){
+export function inspectDialog(doc:Document,proveFocus?:FocusProof){
   let box:Element|null=null;const d=inspectTitleSurface(doc,undefined,b=>{box=b;});
-  const result=dialogRoles(box);const refuse=(reason:Reason)=>{result.detail.reason=reason;result.field=null;result.action=null;return result;};
+  const result=dialogRoles(box,proveFocus);const refuse=(reason:Reason)=>{result.detail.reason=reason;result.field=null;result.action=null;return result;};
   if(d.surfaces>1||d.reason==='competing-surface'||[...doc.querySelectorAll('[role="alert"],[role="alertdialog"]')].some(visibleControl))return refuse('competing');
   if(result.detail.reason==='ready'&&(d.reason!=='structure-observed'||d.screen!=='title-dialog'||!d.promptSeen||!d.unique||!d.native||d.form||d.surface!=='container'||d.edit||d.remove))return refuse('container-proof');
   return result;

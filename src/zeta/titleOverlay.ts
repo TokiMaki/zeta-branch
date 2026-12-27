@@ -42,6 +42,7 @@ export function titlePortal(doc:Document,frame:HTMLIFrameElement,owner:Element,b
     },
     nested:(box:Element)=>nested.pinned()||nested.matches(box),
     candidate:(box:Element)=>!!find(box),
+    focusAllowed:nested.focusAllowed,
     editing:(box:Element)=>nested.armed(box),
     mask(box:Element,e:Element|null){if(nested.pinned())return nested.mask(box,e);const p=pinned&&find(box);return !!p&&e===p.shade;},
     bound(box:Element,dialog=false){if(nested.pinned())return nested.bound(box,dialog);if(!pinned)return true;const now=find(box);if(!now)return false;pinned=now;return true;},

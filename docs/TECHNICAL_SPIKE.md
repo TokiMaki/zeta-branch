@@ -1,5 +1,11 @@
 # 기술 검증 계획
 
+## Phase 2.3.14 · 사용자 실패에서 출발한 제목창 인계 검증
+
+기존 제품 통합 fixture의 전체 F12 입력 묶음에 실측 조상을 결합했다: 제목창·배경·포커스 래퍼·host·BODY의 자식 수 3/1/1/3/16. 표식 있는 수정 전 fixture는 실제와 같은 depth 2의 reject(tabindex, other-attribute), plain box, conflicts 없음, observedAddon=true, 4/1/1/1/1(visible/fields/cancel/complete/extras)을 냈다. 표식만 제거해도 focus-unverified였다.
+
+원래 분기에서 연동 체크·저장 → 수동 ⋮ → 4중 메뉴에서 자동 제목 수정 → 메뉴·4층 이탈 → 포커스 래퍼 속 창 → 새 제목 입력·완료 → 동일 대상 새 제목 재확인을 실제 패널/콘텐츠 처리기로 통과했다. 표식 유무 각각 편집/입력/완료 1회, 부가 버튼 클릭·포커스·입력/삭제/최종 이어하기 0회다. 같은 fixture에서 위험 속성 또는 경쟁 형제 추가 시 입력 전 중단했다. 이 합성 검증은 실제 계정 조작·브라우저 렌더링 결과가 아니다.
+
 ## Phase 2.3.13 보완 · 축약본과 F12 속성 전체를 각각 재현
 
 같은 입력 묶음이어도 기존 속성 검사는 통과하지 못했다. 별도의 F12 fixture에는 label/input/button의 관찰된 Sentry 속성, 입력 영역 div 표식, SVG 기본 선언과 fill, path의 선 색·끝·연결·굵기가 모두 들어 있다. 변경 전 신규 통합 10개 중 정상 3개는 입력 전 `title-overlay-dialog-extra`; 위험한 변형 7개는 거부됐다. 변경 뒤 10개 모두 기대 결과와 일치했다.

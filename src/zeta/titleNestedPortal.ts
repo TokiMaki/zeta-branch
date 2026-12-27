@@ -1,3 +1,4 @@
+import {neutralFocus} from './titleDialogLayout';
 import {dialogRoles} from './titleDialog';
 // 실측상 새 div 네 개가 정확한 메뉴와 기존 body 자식 host 사이를 잇는다.
 // 기존 host/body는 앵커일 뿐 가림 마스크가 아니다.
@@ -11,6 +12,40 @@ export function nestedTitlePortal(doc:Document,old:WeakSet<Element>|null,roots:E
     ownerOK:()=>boolean,hits:()=>Array<Element|null>){
   const children=new Map(roots.filter(e=>e.childElementCount<=64).map(e=>[e,[...e.children]]));
   let menuAtEdit:Branch|null=null;let pin:Branch|null=null,expectDialog=false,editBaseline:WeakSet<Element>|null=null;
+  // BODY > host > [focus] > shade > dialog. focus는 오직 현재 편집에서 증명한 객체이며 마스크가 아니다.
+  function shortPath(box:Element){
+    const shade=box.parentElement,middle=shade?.parentElement;if(!shade||!middle)return null;
+    if(middle.parentElement===doc.body)return {shade,host:middle,focus:null,outer:shade};
+    if(middle.parentElement?.parentElement===doc.body&&middle.localName==='div'&&middle.hasAttribute('tabindex'))
+      return {shade,host:middle.parentElement,focus:middle,outer:middle};
+    return null;
+  }
+  type Path=NonNullable<ReturnType<typeof shortPath>>;
+  const attrs=(e:Element,names:string[])=>e instanceof HTMLElement&&e.onclick===null&&[...e.attributes].every(a=>!a.namespaceURI&&names.includes(a.name));
+  function shortProof(box:Element,path:Path,samples:Array<Element|null>){
+    const {shade,host,focus,outer}=path,layers=focus?[shade,focus]:[shade];
+    const bad=(reason:string)=>({reason,layers,value:null as Branch|null});
+    if(!old||!pin||!ownerOK()||!owner.contains(frame)||!owner.contains(button)||!doc.body.contains(box)||old.has(box))return bad('owner-moved');
+    if(box.localName!=='div'||!passive(shade)||!passive(host)||shade.childElementCount!==1||shade.firstElementChild!==box||host.contains(owner)||owner.contains(host))return bad('dialog-shape');
+    if(focus&&(!neutralFocus(focus)||focus.childElementCount!==1||focus.firstElementChild!==shade||
+      [...focus.childNodes].some(n=>n.nodeType===3&&n.textContent?.trim())||
+      !attrs(host,['class','style','id','bis_skin_checked'])||
+      !attrs(shade,['class','style','data-sentry-element','data-sentry-component','data-sentry-source-file','bis_skin_checked'])||
+      !attrs(box,['class','style','data-sentry-element','data-sentry-source-file','bis_skin_checked'])))return bad('dialog-shape');
+    if(!pin.short&&(!expectDialog||!editBaseline||pin.dialog||pin.box.isConnected||pin.layers.some(e=>e.isConnected)))return bad('dialog-transition');
+    if(pin.short&&(pin.host!==host||pin.box!==box||!same(pin.layers,layers)))return bad('dialog-swapped');
+    const freshHost=pin.short?!!pin.newHost:!roots.includes(host),editObjects=pin.short?pin.editObjects:editBaseline;
+    if(!editObjects||editObjects.has(box)||layers.some(e=>editObjects.has(e)||old.has(e))||freshHost&&editObjects.has(host)||
+      [...box.querySelectorAll('*')].some(e=>editObjects.has(e)))return bad('dialog-reused');
+    if(!same([...doc.body.children].filter(e=>!freshHost||e!==host),roots))return bad('competing-root');
+    if(freshHost?host.childElementCount!==1:!children.has(host)||!same([...host.children].filter(e=>e!==outer),children.get(host)!))return bad('dialog-host');
+    if(!pin.short&&host!==pin.host&&!same([...pin.host.children],children.get(pin.host)??[]))return bad('dialog-transition');
+    if(box.querySelectorAll('*').length>128)return bad('surface-limit');
+    const now=doc.body.querySelectorAll('*');if(now.length>12000)return bad('baseline-limit');
+    if([...now].some(e=>!old.has(e)&&!(freshHost&&e===host)&&!outer.contains(e))||[...outer.querySelectorAll('*')].some(e=>old.has(e)))return bad('competing-layer');
+    if(samples.length!==5||!samples.some(e=>e===shade)||!samples.every(e=>!!e&&(e===shade||box.contains(e))))return bad('dialog-hits');
+    return {reason:'ok',layers,value:{host,layers,box,dialog:true,short:true,newHost:freshHost,editObjects}};
+  }
   function inspect(box:Element,dialog:boolean,samples:Array<Element|null>){
     const layers:Element[]=[];let n=box.parentElement;
     while(n&&n!==doc.body&&old&&!old.has(n)&&layers.length<7){layers.push(n);n=n.parentElement;}
@@ -18,26 +53,11 @@ export function nestedTitlePortal(doc:Document,old:WeakSet<Element>|null,roots:E
     if(!old)return reject('baseline-limit');
     if(!ownerOK()||!owner.contains(frame)||!owner.contains(button))return reject('owner-moved');
     if(!doc.body.contains(box)||old.has(box))return reject('surface-old');
-    // 실제 제목창의 배경/host는 메뉴의 네 층과 다르다. 정적인 모양이 아니라 수정 직전 표본과 5개 실제 적중점으로 한 번만 인계한다.
-    const shade=box.parentElement,shortHost=shade?.parentElement;
-    if(dialog&&pin&&shade&&shortHost?.parentElement===doc.body&&box.localName==='div'){
-      const shortLayers=[shade],bad=(reason:string)=>({reason,layers:shortLayers,value:null as Branch|null});
-      if(!passive(shade)||!passive(shortHost)||shade.children.length!==1||shade.firstElementChild!==box||
-        shortHost.contains(owner)||owner.contains(shortHost))return bad('dialog-shape');
-      if(!pin.short&&(!expectDialog||!editBaseline||pin.dialog||pin.box.isConnected||pin.layers.some(e=>e.isConnected)))return bad('dialog-transition');
-      if(pin.short&&(pin.host!==shortHost||pin.box!==box||pin.layers[0]!==shade))return bad('dialog-swapped');
-      const freshHost=pin.short?!!pin.newHost:!roots.includes(shortHost);
-      const editObjects=pin.short?pin.editObjects:editBaseline;
-      if(!editObjects||editObjects.has(box)||editObjects.has(shade)||freshHost&&editObjects.has(shortHost)||[...box.querySelectorAll('*')].some(e=>editObjects.has(e)))return bad('dialog-reused');
-      if(!same([...doc.body.children].filter(e=>!freshHost||e!==shortHost),roots))return bad('competing-root');
-      if(freshHost?shortHost.childElementCount!==1:!children.has(shortHost)||!same([...shortHost.children].filter(e=>e!==shade),children.get(shortHost)!))return bad('dialog-host');
-      if(!pin.short&&shortHost!==pin.host&&!same([...pin.host.children],children.get(pin.host)??[]))return bad('dialog-transition');
-      if(box.querySelectorAll('*').length>128||!dialogRoles(box).action)return bad('surface-controls');
-      const now=doc.body.querySelectorAll('*');if(now.length>12000)return bad('baseline-limit');
-      if([...now].some(e=>!old.has(e)&&!(freshHost&&e===shortHost)&&!shade.contains(e))||
-         [...shade.querySelectorAll('*')].some(e=>old.has(e)))return bad('competing-layer');
-      if(samples.length!==5||!samples.some(e=>e===shade)||!samples.every(e=>!!e&&(e===shade||box.contains(e))))return bad('dialog-hits');
-      return {reason:'ok',layers:shortLayers,value:{host:shortHost,layers:shortLayers,box,dialog:true,short:true,newHost:freshHost,editObjects}};
+    const path=shortPath(box);
+    if(dialog&&pin&&path){
+      const proof=shortProof(box,path,samples);if(!proof.value)return proof;
+      if(!dialogRoles(box,(_,w)=>!!path.focus&&w===path.focus).action)return {...proof,reason:'surface-controls',value:null};
+      return proof;
     }
     if(pin?.short)return reject('dialog-swapped');
     if(layers.length!==4)return reject('layer-depth');
@@ -74,6 +94,7 @@ export function nestedTitlePortal(doc:Document,old:WeakSet<Element>|null,roots:E
     // 이 형태라면 예전 '메뉴 자체가 프레임을 덮는다'는 빠른 경로로 거부를 우회하지 않는다.
     matches(box:Element){let n:Element|null=box;for(let i=0;i<5;i++){n=n?.parentElement??null;if(n?.localName!=='div')return false;}
       return n?.parentElement===doc.body&&!owner.contains(box)&&!n.contains(owner);},
+    focusAllowed(box:Element,wrapper:Element){const path=shortPath(box);return !!path&&path.focus===wrapper&&!!shortProof(box,path,hits()).value;},
     read:(box:Element,dialog:boolean,samples:Array<Element|null>)=>inspect(box,dialog,samples),
     claim(box:Element){const v=inspect(box,false,hits()).value;if(!v)return false;pin=v;return true;},
     armed(box:Element){if(!pin||pin.dialog||pin.box!==box)return;const all=doc.body.querySelectorAll('*');
@@ -81,7 +102,7 @@ export function nestedTitlePortal(doc:Document,old:WeakSet<Element>|null,roots:E
     bound(box:Element,dialog:boolean){if(!pin)return true;const v=inspect(box,dialog,hits()).value;if(!v)return false;pin=v;
       if(dialog){expectDialog=false;editBaseline=null;}return true;},
     mask:(box:Element,e:Element|null)=>!!e&&pin?.box===box&&(pin.short?e===pin.layers[0]:pin.layers.slice(1).includes(e)),
-    transition(box:Element){const shade=box.parentElement,host=shade?.parentElement,baseline=pin?.editObjects??editBaseline;
+    transition(box:Element){const path=shortPath(box),shade=path?.shade,host=path?.host,baseline=pin?.editObjects??editBaseline;
       if(!menuAtEdit||!baseline||!shade||!host||host.parentElement!==doc.body)return null;
       const age=(e:Element)=>baseline.has(e)?'before-edit':'new-after-edit';
       return {host:host===menuAtEdit.host?'same-menu-host':age(host)==='before-edit'?'other-existing':'new-after-edit',surface:age(box),backdrop:age(shade),menuGone:!menuAtEdit.box.isConnected,layersGone:menuAtEdit.layers.every(v=>!v.isConnected)};},
