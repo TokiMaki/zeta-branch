@@ -1,3 +1,4 @@
+import {inspectDialog} from './titleDialog';
 import type {titlePortal} from './titleOverlay';
 // 확인한 원본 행의 ⋮는 사용자가 연다. 실제 제목/입력값은 진단에 내보내지 않는다.
 import {inspectTitleSurface} from './titleProbe';
@@ -8,6 +9,7 @@ import {explicitName,interact,names,previewControls,specific} from './titlePrevi
 import {semanticPreviewBack} from './previewReturn';
 const invalid=(e:Element)=>!!e.closest('[aria-busy="true"],:disabled,[aria-disabled="true"],form,[inert]')||e.hasAttribute('form')||e.hasAttribute('formaction');
 function surface(doc:Document,dialog:boolean){
+  if(dialog){const item=inspectDialog(doc);return item.field&&item.action&&item.box?{field:item.field,action:item.action,box:item.box}:null;}
   let container:Element|undefined;
   const d=inspectTitleSurface(doc,box=>{container=box});
   if(!container||d.reason!=='structure-observed'||d.surface!=='container'||!d.unique||!d.native||d.form||d.disabled||d.surfaces!==1||
@@ -15,10 +17,8 @@ function surface(doc:Document,dialog:boolean){
   if([...doc.querySelectorAll('[role="alert"],[role="alertdialog"]')].some(visibleControl))return null;
   const all=[...container.querySelectorAll(interact)].filter(visibleControl);
   const btn=(word:string)=>all.filter((e):e is HTMLButtonElement=>e instanceof HTMLButtonElement&&e.textContent?.trim()===word&&(!e.hasAttribute('aria-label')||e.getAttribute('aria-label')===word)&&!e.hasAttribute('aria-labelledby')&&!e.hasAttribute('role')&&!e.form&&!invalid(e));
-  if(all.some(invalid)||all.length!==(dialog?3:2)||all.some(e=>e.querySelector(interact)))return null;
-  if(!dialog){const edit=btn('제목 수정');return d.edit===1&&d.remove===1&&!d.fields&&edit.length===1&&btn('대화 삭제').length===1?{box:container,action:edit[0],field:null}:null;}
-  const save=btn('완료'),inputs=all.filter((e):e is HTMLInputElement=>e instanceof HTMLInputElement&&e.type==='text'&&!e.readOnly&&!e.form&&!e.hasAttribute('list'));
-  return d.promptSeen&&d.fields===1&&d.fieldType==='text-input'&&!d.edit&&!d.remove&&save.length===1&&btn('취소').length===1&&inputs.length===1?{box:container,action:save[0],field:inputs[0]}:null;
+  if(all.some(invalid)||all.length!==2||all.some(e=>e.querySelector(interact)))return null;
+  const edit=btn('제목 수정');return d.edit===1&&d.remove===1&&!d.fields&&edit.length===1&&btn('대화 삭제').length===1?{box:container,action:edit[0],field:null}:null;
 }
 function scopedMenu(doc:Document,frame:HTMLIFrameElement|null,reason:(r:OpenerCode)=>void){
   const v=previewControls(doc,frame,null,why=>reason(why.endsWith('duplicate')||why==='opener-ambiguous'?'duplicate':why==='opener-missing'?'missing':why==='scope-frame'?'target':'scope'));
@@ -62,13 +62,34 @@ export class TitleApply {
   private cover(){const item=this.state==='menu'?surface(this.doc,false):['dialog','populated'].includes(this.state)?surface(this.doc,true):null;
     return item&&this.state==='menu'&&this.manualBox&&!this.manualBox(item.box)?null:item;}
   diagnostic(){if(this.trace?.reason==='accepted-click'&&this.state==='menu')this.trace.post=titleScreen(this.doc);return this.trace;}
+  private previousDialog:ReturnType<typeof inspectDialog>['detail']|null=null;
+  private waits=0;private timedOut=false;
+  dialogDetail(){return this.previousDialog;}
+  // 상태를 바꾸거나 사이트에 쓰지 않는다. 수정 1회 뒤 예상한 부분 창에만 총 2회 재표집한다.
+  private dialogStatus(){
+    const item=inspectDialog(this.doc);if(item.field&&item.action&&(!exposedControl(item.field)||!exposedControl(item.action)))item.detail.reason='mount-unexposed';
+    return item.detail;
+  }
+  async settleDialog(still:()=>boolean){
+    const started=Date.now();while(this.state==='dialog'&&still()&&!this.timedOut){
+      const v=this.dialogStatus();this.previousDialog=v;
+      if(v.reason!=='mount-incomplete'&&v.reason!=='mount-disabled'&&v.reason!=='mount-unexposed'||this.waits>=2)return;
+      this.waits++;await new Promise<void>(ok=>setTimeout(ok,65));
+      if(Date.now()-started>250){this.timedOut=true;this.previousDialog={...v,reason:'mount-timeout'};return;}
+    }
+  }
+  private dialogFailure(){const d=this.dialogStatus();
+    if(this.waits>=2&&(d.reason==='mount-incomplete'||d.reason==='mount-disabled'||d.reason==='mount-unexposed'))d.reason='mount-timeout';
+    this.previousDialog=d;return 'dialog-'+d.reason;}
   overlayReason():string|null{
+    if(this.timedOut)return 'dialog-mount-timeout';
     if(!['menu','dialog','populated'].includes(this.state))return 'top-stage';
     const item=surface(this.doc,this.state!=='menu');
-    if(!item){const d=inspectTitleSurface(this.doc);
+    if(!item){if(this.state!=='menu')return this.dialogFailure();const d=inspectTitleSurface(this.doc);
       return d.surfaces>1||d.reason==='competing-surface'||[...this.doc.querySelectorAll('[role="alert"],[role="alertdialog"]')].some(visibleControl)?'top-competing':'top-structure';}
+    if(this.state!=='menu'&&(!exposedControl(item.action)||!item.field||!exposedControl(item.field)))return this.dialogFailure();
     if(this.state==='menu'&&this.manualBox&&!this.manualBox(item.box))return this.portal?.()?.candidate(item.box)?'obstruction':'top-membership';
-    return this.portal?.()?.bound(item.box)===false?'top-membership':null;
+    return this.portal?.()?.bound(item.box,this.state!=='menu')===false?'top-membership':null;
   }
   overlay(){return this.overlayReason()===null;}
   coverMask(){const box=this.cover()?.box;if(!box)return null;
@@ -130,6 +151,7 @@ export class TitleApply {
   step(){
     const stop=(code:string)=>{this.reason=code;this.state='stopped';return 'stopped' as const};
     if(this.state==='submitted'||this.state==='stopped')return this.state;
+    if(this.timedOut)return stop('dialog-mount-timeout');
     if(this.trace?.reason==='accepted-click'&&this.state==='menu')this.trace.post=titleScreen(this.doc);
     if(!this.live())return stop(this.issue());
     if(!this.old||!this.next||this.next.length>120||this.old.length>120||/[\r\n]/.test(this.next))return stop('titles-invalid');
@@ -144,9 +166,10 @@ export class TitleApply {
     if(!item&&this.auto&&this.state==='menu'&&Date.now()<this.waitUntil&&inspectTitleSurface(this.doc).reason==='no-visible-markers'&&!this.doc.querySelector('dialog[open],[role="alert"],[role="alertdialog"],[role="dialog"],[aria-modal="true"],[role="menu"]'))return 'opening-menu' as const;
     if(!this.live())return stop(this.issue());
     if(this.state==='menu'&&this.trace?.post==='actions'&&!item)this.trace.post='unsafe-actions';
+    if(this.state!=='menu'&&(!item||!item.field||!exposedControl(item.action)||!exposedControl(item.field)))return stop(this.dialogFailure());
     if(!item||!exposedControl(item.action))return stop(this.state==='menu'?'actions-menu-unsafe':this.state==='dialog'?'edit-dialog-unsafe':'submit-control-unsafe');
-    if(this.portal?.()?.bound(item.box)===false)return stop('overlay-top-membership');
-    if(this.state==='menu'){if(this.manualBox&&!this.manualBox(item.box))return stop('manual-menu-scope');this.state='dialog';item.action.click();return 'dialog' as const;}
+    if(this.portal?.()?.bound(item.box,this.state!=='menu')===false)return stop('overlay-top-membership');
+    if(this.state==='menu'){if(this.manualBox&&!this.manualBox(item.box))return stop('manual-menu-scope');this.portal?.()?.editing(item.box);this.state='dialog';item.action.click();return 'dialog' as const;}
     const input=item.field;if(!input||!exposedControl(input)||input.maxLength>=0&&this.next.length>input.maxLength)return stop('field-unsafe');
     if(this.state==='dialog'){
       if(input.value!==this.old)return stop('old-title-mismatch');const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;

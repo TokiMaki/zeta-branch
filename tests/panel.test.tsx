@@ -508,3 +508,15 @@ it('2.3.2 같은 방 이동 요청의 일시적인 탭 미확인과 후속 중�
  await act(async()=>{await vi.advanceTimersByTimeAsync(1250)});expect(host.textContent).toContain('목적지 대화 도착 확인');expect(host.textContent).toContain('2개 항목 확인');
  expect(vi.mocked(panel.savedTravel).mock.calls.map(c=>c[0])).toEqual(['saved-start','saved-step','saved-result']);
 });
+
+it('열린 메뉴 및 종료 직전 구조만 선별 복사하며 제품 탐색/입력은 시작하지 않는다',async()=>{
+  view={...dashboard(),observing:false};const write=vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:write}});
+  try{vi.mocked(panel.titleProbe).mockResolvedValue({top:null,frame:null,frameReason:'no-visible-frame',membership:{current:{version:1,basis:'unbound',parents:[{tag:'PRIVATE-TAG',role:'PRIVATE-ROLE',children:4,age:'unknown'}],id:'PRIVATE-ID'},lastFailure:{version:1,basis:'accepted-input',gates:{host:'origin',wrapper:'PRIVATE-WRAPPER'},hits:[{member:'shade-candidate',coordinate:12345678}]}}} as unknown as Awaited<ReturnType<typeof panel.titleProbe>>);
+    await mount();await click('로그');await click('현재 구조만 확인');expect(write).not.toHaveBeenCalled();
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="메뉴 소속 구조 복사"]')!.click());
+    const sample=JSON.parse(write.mock.calls[0][0]);expect(sample.current.parents).toEqual([{tag:'other',role:'other',children:4,age:'unknown'}]);
+    expect(sample.lastFailure.gates).toMatchObject({host:'origin',wrapper:'unknown'});expect(sample.lastFailure.hits[0].member).toBe('shade-candidate');
+    expect(write.mock.calls[0][0]).not.toMatch(/PRIVATE|12345678/);expect(host.textContent).not.toContain('PRIVATE');expect(panel.savedTravel).not.toHaveBeenCalled();expect(panel.setObservation).not.toHaveBeenCalled();
+  }finally{Reflect.deleteProperty(navigator,'clipboard');}
+});

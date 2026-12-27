@@ -1,3 +1,4 @@
+import {safeMembershipPair} from '../../zeta/titleMembership';
 import {CopyDiag} from './CopyDiag';
 import {safeTitle,safeProtection} from './safeProbe';
 import {Product} from '../product/Product';
@@ -116,7 +117,7 @@ function BranchDetails({value:v,reset,busy}:{value:BranchView;reset:()=>void;bus
 }
 
 export function App({product=false}:{product?:boolean}={}) {
-  const [titleDiag,setTitleDiag]=useState(''),[protect,setProtect]=useState('');
+  const [titleDiag,setTitleDiag]=useState(''),[protect,setProtect]=useState(''),[membership,setMembership]=useState('');
   const probeEpoch=useRef(0);
   const [developer,setDeveloper]=useState(false);
   const [tab,choose]=useState<Tab>('관찰'), [view,setView]=useState<Dashboard|null>(null), [items,setItems]=useState<Snapshot[]>([]);
@@ -169,7 +170,7 @@ export function App({product=false}:{product?:boolean}={}) {
   },[]);
   useEffect(()=>{
     alive.current=true;refresh();void reload();
-    function changed(){probeEpoch.current++;setTitleDiag('');setProtect('');retries.current=0;epoch.current++;inFlight.current=null;active.current=null;setView(null);setFault('');setNote('');setReading(false);if(!document.hidden)refresh();}
+    function changed(){probeEpoch.current++;setTitleDiag('');setProtect('');setMembership('');retries.current=0;epoch.current++;inFlight.current=null;active.current=null;setView(null);setFault('');setNote('');setReading(false);if(!document.hidden)refresh();}
     const updated=(id:number,info:chrome.tabs.TabChangeInfo)=>{if(id===active.current?.tabId&&(info.status||info.url))changed();};
     let ownerWindow:number|undefined,disposed=false,lastFocus:number|undefined;
     void chrome.windows.getCurrent().then(w=>{if(!disposed)ownerWindow=w.id;}).catch(()=>{});
@@ -288,7 +289,8 @@ export function App({product=false}:{product?:boolean}={}) {
       <button disabled={!items.some(s=>s.id===a)||!items.some(s=>s.id===b)||a===b} onClick={compare}>비교 실행</button>
       {items.length<2&&<p className="subtle">비교하려면 스냅샷 두 개를 저장하세요.</p>}</Card>{details&&<ComparisonDetails value={details}/>}</>}
     {tab==='로그'&&<details><summary>제목 수정 구조 진단 (읽기 전용)</summary><button disabled={view?.tabId==null} onClick={async()=>{if(view?.tabId==null)return;const gen=++probeEpoch.current,id=view.tabId;const current=()=>alive.current&&gen===probeEpoch.current&&active.current?.tabId===id;
-      try{const result=await titleProbe(id);if(!current())return;setTitleDiag(result?JSON.stringify(safeTitle(result),null,2):'표면 미확인');setProtect(result?.protection?JSON.stringify(safeProtection(result.protection),null,2):'');}catch{if(current()){setTitleDiag('연결 미확인');setProtect('');}}}}>현재 구조만 확인</button><pre>{titleDiag}</pre><CopyDiag text={titleDiag} label="제목 진단"/><p>top은 상위 문서, frame은 현재 유일하게 보이는 승인된 프레임이에요. 자동 입력이나 저장 증거가 아니에요.</p>
+      try{const result=await titleProbe(id);if(!current())return;const samples=safeMembershipPair(result?.membership);setMembership(result&&(samples.current||samples.lastFailure)?JSON.stringify(samples,null,2):'');setTitleDiag(result?JSON.stringify(safeTitle(result),null,2):'표면 미확인');setProtect(result?.protection?JSON.stringify(safeProtection(result.protection),null,2):'');}catch{if(current()){setTitleDiag('연결 미확인');setProtect('');setMembership('');}}}}>현재 구조만 확인</button><pre>{titleDiag}</pre><CopyDiag text={titleDiag} label="제목 진단"/><p>top은 상위 문서, frame은 현재 유일하게 보이는 승인된 프레임이에요. 자동 입력이나 저장 증거가 아니에요.</p>
+      <h3>메뉴 소속 구조 · 읽기 전용</h3><p>메뉴를 연 채 ‘현재 구조만 확인’을 누르세요. current는 현재, lastFailure는 같은 문서에서 보존한 직전 실패입니다. 이전 입력 자료가 없으면 unknown으로 표시합니다.</p><pre>{membership||'구조 표본 없음'}</pre><CopyDiag text={membership} label="메뉴 소속 구조"/>
       <h3>직전 직접 이어하기 · 저장 보호 진단</h3><pre>{protect||'기록 미확인'}</pre><CopyDiag text={protect} label="저장 보호 진단"/><p>이동 안내에서 직접 누른 뒤 같은 탭에서 확인하세요. 저장 선택지를 조작하지 않아요. 확인창 미관찰은 저장 완료를 뜻하지 않아요.</p></details>}
     {tab==='로그'&&<Card title="진단 이벤트"><p className="subtle">{view?.observing?'관찰 중 · 자동 갱신':'관찰 중지 · 자동 갱신 안 함'}</p>
       <div className="actions"><button disabled={busy||!view?.events.length} onClick={()=>tabAction('reset')}>로그 초기화</button>

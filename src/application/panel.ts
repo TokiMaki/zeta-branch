@@ -7,7 +7,7 @@ import {eventNames, type Dashboard} from './observation';
 import {sanitized,snapshots} from '../storage/snapshots';
 export type { Dashboard } from './observation';
 
-export const titleProbe=(expectedTabId:number)=>request<{top:import('../zeta/titleProbe').TitleProbe|null;frame:import('../zeta/titleProbe').TitleProbe|null;frameReason:string;protection:ReturnType<import('../zeta/protectionTrace').ProtectionTrace['read']>}|null>({kind:'saved-title-probe',expectedTabId});
+export const titleProbe=(expectedTabId:number)=>request<{top:import('../zeta/titleProbe').TitleProbe|null;frame:import('../zeta/titleProbe').TitleProbe|null;frameReason:string;membership?:ReturnType<typeof import('../zeta/titleMembership').safeMembershipPair>;protection:ReturnType<import('../zeta/protectionTrace').ProtectionTrace['read']>}|null>({kind:'saved-title-probe',expectedTabId});
 type PanelRequest={kind:'saved-title-probe';expectedTabId:number}|{kind:'saved-start'|'saved-step'|'saved-cancel'|'saved-approve-title'|'saved-result';expectedTabId:number;expectedDoc:string;checkpoint?:string;node?:string;sequential?:boolean;reviewTitle?:boolean;titleIntent?:'checked-save'|'pending-review';saveTitle?:string;verifyOnly?:boolean;run:string;preserved?:boolean;automatic?:boolean}|{kind:'scene-jump';checkpoint:string;expectedTabId:number;expectedDoc:string}|{kind:'query';force?:boolean;expectedTabId?:number}|{kind:'reset'|'branch-reset'|'review-clear';expectedTabId:number}|{kind:'toggle';enabled:boolean;expectedTabId:number};
 async function request<T>(msg:PanelRequest):Promise<T> {
   const windowId=(await chrome.windows.getCurrent()).id;

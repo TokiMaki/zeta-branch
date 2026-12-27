@@ -1,4 +1,5 @@
 import {compareMarks,evidence,digest} from '../../product/identity';
+import {membershipSample,type Membership} from '../../zeta/titleMembership';
 import {titlePortal} from '../../zeta/titleOverlay';
 import {TitleApply,safeAutoMenu,manualPreviewControl} from '../../zeta/titleApply';
 import {afterInput,eventTrace,titleScreen,type TitleInputTrace} from '../../zeta/titleInput';
@@ -82,13 +83,15 @@ function hit(iframe:HTMLIFrameElement) {
   return [[0.5,0.5],[0.25,0.25],[0.75,0.25],[0.25,0.75],[0.75,0.75]].some(([x,y])=>
     document.elementFromPoint(l+(r-l)*x,t+(d-t)*y)===iframe);
 }
-function coveredBy(frame:HTMLIFrameElement,expected:(e:Element|null)=>boolean,allowFrameOnly=false){
-  if(document.hidden||!frame.isConnected||typeof document.elementFromPoint!=='function')return false;
-  for(let el:Element|null=frame;el;el=el.parentElement){const s=getComputedStyle(el);if(s.display==='none'||s.visibility!=='visible'||Number(s.opacity)===0)return false;}
+function frameHits(frame:HTMLIFrameElement):Array<Element|null>{
+  if(document.hidden||!frame.isConnected||typeof document.elementFromPoint!=='function')return [];
+  for(let el:Element|null=frame;el;el=el.parentElement){const s=getComputedStyle(el);if(s.display==='none'||s.visibility!=='visible'||Number(s.opacity)===0)return [];}
   const b=frame.getBoundingClientRect(),l=Math.max(0,b.left),r=Math.min(innerWidth,b.right),t=Math.max(0,b.top),d=Math.min(innerHeight,b.bottom);
-  if(r-l<2||d-t<2)return false;
-  const hits=[[.5,.5],[.25,.25],[.75,.25],[.25,.75],[.75,.75]].map(([x,y])=>document.elementFromPoint(l+(r-l)*x,t+(d-t)*y));
-  return (allowFrameOnly||hits.some(expected))&&hits.every(e=>e===frame||expected(e));
+  if(r-l<2||d-t<2)return [];
+  return [[.5,.5],[.25,.25],[.75,.25],[.25,.75],[.75,.75]].map(([x,y])=>document.elementFromPoint(l+(r-l)*x,t+(d-t)*y));
+}
+function coveredBy(frame:HTMLIFrameElement,expected:(e:Element|null)=>boolean,allowFrameOnly=false){
+  const hits=frameHits(frame);return hits.length===5&&(allowFrameOnly||hits.some(expected))&&hits.every(e=>e===frame||expected(e));
 }
 type FrameArm={until:number;tokens:Set<string>;bindings:Map<string,HTMLIFrameElement>;documents?:Map<string,string>};
 let arm:FrameArm|null=null,diagArm:FrameArm|null=null;
@@ -112,6 +115,21 @@ for(const k of ['pointerdown','touchstart','keydown','wheel','input','submit','c
 function boundOnly(){const fs=arm&&arm.until>Date.now()?[...arm.bindings.values()].filter(hit):[];
   return fs.length===1&&[...document.querySelectorAll('iframe')].filter(hit).length===1?fs[0]:null;}
 let titleGuard=false;let guard='',until=0,lastInput=0;let writer:{run:string;tool:TitleApply;overlayCheck:()=>string|true;proof:(value:boolean)=>void;diagnosis:()=>FrameNumbers&{opener?:OpenerCode;input?:TitleInputTrace}}|null=null;
+// 한 상위 문서에만 보존. 실행 토큰·제목·DOM은 실패 결과에 담지 않는다.
+let membershipReader:((box:Element,screen:string)=>Membership|null)|null=null,readerTimer=0;
+let lastTimer=0,lastMembership:{at:number;value:Membership}|null=null;
+function clearMembership(){window.clearTimeout(readerTimer);window.clearTimeout(lastTimer);membershipReader=null;lastMembership=null;}
+for(const event of ['pagehide','hashchange','popstate'])window.addEventListener(event,clearMembership);
+function readMenuMembership(probeToken?:unknown){if(document.hidden||!topHere)return null;let box:Element|undefined;
+  const {screen,reason}=inspectTitleSurface(document,b=>{box=b;});
+  if(!box||reason!=='structure-observed'||screen!=='actions-menu')return null;
+  const f=typeof probeToken==='string'&&diagArm?.tokens.has(probeToken)&&diagArm&&diagArm.until>Date.now()&&diagArm.tokens.size===1&&diagArm.bindings.size===1?[...diagArm.bindings.values()][0]:null;
+  return membershipReader?.(box,screen)??membershipSample(document,box,screen,undefined,f?.isConnected?{frame:f,hits:()=>frameHits(f)}:undefined);
+}
+function keepMembership(failedAt:'top-membership'|'obstruction'|'manual-menu-scope'){
+  const value=readMenuMembership();if(!value)return;lastMembership={at:Date.now(),value:{...value,failedAt}};window.clearTimeout(lastTimer);
+  lastTimer=window.setTimeout(()=>{lastMembership=null;},600000);
+}
 const trace=new ProtectionTrace(document);
 let finalVerified='',finalStillVerified:(()=>boolean)|null=null;
 let manualHop:{run:string;at:number;kinds:Set<string>}|null=null;
@@ -173,7 +191,17 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         const again=clean();if(again)return bad(again);if(cap.screen!=='preview')return bad('child-screen');
         const match=compareMarks(m.marks,evidence(cap),true);return match==='same'||bad(match==='different'?'child-id-different':'child-id-insufficient');
       }
-      case 'saved-title-overlay':return topHere&&writer&&writer.run===m.run&&guard===m.run&&Date.now()<until&&!document.hidden?writer.overlayCheck():'top-request';
+      case 'saved-title-overlay':{
+        if(!topHere||!writer||writer.run!==m.run||guard!==m.run||Date.now()>=until||document.hidden)return 'top-request';
+        const w=writer;const current=()=>writer===w&&guard===m.run&&Date.now()<until&&!document.hidden&&picker.owned(m.run);
+        await w.tool.settleDialog(current);if(!current())return 'top-request';
+        const result=w.overlayCheck();if(result==='top-membership'||result==='obstruction')keepMembership(result);return result;
+      }
+      case 'saved-title-membership':{
+        if(!topHere||document.hidden)return null;
+        if(lastMembership&&Date.now()-lastMembership.at>600000)lastMembership=null;
+        return {current:readMenuMembership(m.probeToken),lastFailure:lastMembership?.value??null};
+      }
       case 'saved-title-closed':{
         if(!topHere||guard!==m.run||document.hidden||Date.now()>=until)return false;
         const title=inspectTitleSurface(document);if(title.screen==='title-dialog'&&title.reason==='structure-observed')return 'dialog';
@@ -204,7 +232,7 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
           const b=safeAutoMenu(document,frame,code=>{opener=code;});if(b&&!exposedControl(b)){opener='occluded';return null;}return b;};
         writer={run:m.run,overlayCheck:()=>{const cur=view();if(!cur.connected)return 'frame-replaced';if(cur.competing)return 'frame-ambiguous';
           const tool=writer?.tool;if(!tool||!picker.owned(m.run))return 'top-request';const why=tool.overlayReason();if(why)return why;
-          const mask=tool.coverMask();return !!mask&&coveredBy(frame,mask,cur.visible)||'obstruction';},proof:value=>{coveredProof=value;},diagnosis:()=>({...view().numbers,...(opener?{opener}:{}),...(writer?.tool.diagnostic()?{input:writer.tool.trace!}:{})}),
+          const mask=tool.coverMask();return !!mask&&coveredBy(frame,mask,cur.visible)||'obstruction';},proof:value=>{coveredProof=value;},diagnosis:()=>({...view().numbers,dialog:writer?.tool.dialogDetail(),...(opener?{opener}:{}),...(writer?.tool.diagnostic()?{input:writer.tool.trace!}:{})}),
           tool:new TitleApply(document,m.old,m.next,()=>picker.reviewedMenu(m.run,m.old),live,
           m.auto===true?auto:undefined,(target,reject,counts)=>{
             if(!bound()){reject?.('preview-proof');return null;}
@@ -212,8 +240,11 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
             if(b&&!proven()){reject?.('preview-proof');return null;}return b;
           },issue,target=>{
             let shell:Element|null=null;const b=proven()?manualPreviewControl(document,frame,target,el=>{shell=el;}):null;
-            if(!b||!shell)return null;const owner:Element=shell,parent=owner.parentElement;portal=titlePortal(document,frame,owner,b);
-            return box=>owner.isConnected&&owner.contains(frame)&&owner.parentElement===parent&&(owner.contains(box)||
+            if(!b||!shell)return null;const owner:Element=shell,parent=owner.parentElement;portal=titlePortal(document,frame,owner,b,()=>frameHits(frame));
+            const observed=portal;window.clearTimeout(readerTimer);
+            membershipReader=(box,screen)=>observed.read(box,screen,()=>frameHits(frame));
+            readerTimer=window.setTimeout(()=>{membershipReader=null;},120000);
+            return box=>owner.isConnected&&owner.contains(frame)&&owner.parentElement===parent&&(portal?.nested(box)?portal.claim(box,mask=>coveredBy(frame,mask)):owner.contains(box)||
               parent!==document.body&&(owner.nextElementSibling===box||owner.previousElementSibling===box)||
               coveredBy(frame,el=>!!el&&box.contains(el))||portal?.claim(box,mask=>coveredBy(frame,mask))===true||
               // 이미 결속한 레이어의 불명 가림점은 소속 실패가 아닌 가림 실패로 보낸다.
@@ -222,7 +253,9 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
       }
       case 'saved-title-apply':{
         const w=writer;if(!topHere||!w||w.run!==m.run||guard!==m.run)return 'guard-lost';if(Date.now()>=until)return 'run-expired';
-        w.proof(m.coveredProof===true);try{const res=w.tool.step();return res==='stopped'&&w.tool.reason?w.tool.reason:res;}finally{w.proof(false);}
+        const current=()=>writer===w&&guard===m.run&&Date.now()<until&&!document.hidden&&picker.owned(m.run);
+        await w.tool.settleDialog(current);if(!current())return 'guard-lost';
+        w.proof(m.coveredProof===true);try{const res=w.tool.step();if(res==='stopped'&&['overlay-top-membership','manual-menu-scope','overlay-obstruction'].includes(w.tool.reason))keepMembership(w.tool.reason==='manual-menu-scope'?'manual-menu-scope':w.tool.reason==='overlay-obstruction'?'obstruction':'top-membership');return res==='stopped'&&w.tool.reason?w.tool.reason:res;}finally{w.proof(false);}
       }
       case 'saved-title-probe':return !document.hidden?inspectTitleSurface(document):null;
       case 'saved-protection-read':return topHere&&!document.hidden?trace.read():null;

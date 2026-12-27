@@ -1,3 +1,5 @@
+import {dialogCode,dialogNote} from '../../zeta/titleDialog';
+import {safeMembershipPair} from '../../zeta/titleMembership';
 import {overlayCode} from '../../zeta/titleOverlay';
 import {safeProtection} from '../../ui/diagnostics/safeProbe';
 import {safeInputNote,safePost} from '../../zeta/titleInput';
@@ -379,7 +381,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     }
     if(r.titleSession){
       const session=r.titleSession,owner=book.plots.flatMap(p=>p.nodes).find(n=>n.id===r.target);
-      const note=async()=>{const d=await top('saved-title-diagnostic',{doc:r.found?.doc});return safeFrameNote(d)+safeInputNote(d&&typeof d==='object'&&'input' in d?d.input:null,'top');};
+      const note=async()=>{const d=await top('saved-title-diagnostic',{doc:r.found?.doc});return safeFrameNote(d)+safeInputNote(d&&typeof d==='object'&&'input' in d?d.input:null,'top')+dialogNote(d&&typeof d==='object'&&'dialog' in d?d.dialog:null);};
       const end=async(code:string)=>{const detail=await note();revoke(id,token);return fail('['+code+'] 제타 제목 적용을 멈췄어요. 로컬 갈래와 탐색 제목은 유지돼요.'+detail);};
       if(!r.reviewTitle||owner?.titles?.pending!==session.next||r.saveTitle!==undefined&&owner.title!==r.saveTitle)return end('title-approval-changed');
       const fd=r.found?.doc, visible=!!fd&&v.screen==='preview'&&docOf(v)===fd&&locate(book.plots,evidence(v.capture),true).id===r.target;
@@ -403,7 +405,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
       }
        const latest=await chrome.webNavigation.getFrame({tabId:id,frameId:original.frameId});
        if(!currentDoc(latest,fd,CHILD,0)||!live())return end('title-preview-identity');
-       const next=await top('saved-title-apply',{coveredProof:covered});if(!live()||!['manual-opener','opening-menu','dialog','populated','submitted'].includes(String(next)))return end('title-'+(['manual-pair-expired','manual-menu-scope','actions-menu-unsafe','edit-dialog-unsafe','field-unsafe','old-title-mismatch','input-unavailable','submit-revalidation','run-expired','guard-lost','page-hidden','picker-ownership-lost','frame-replaced','frame-ambiguous','frame-unbound','overlay-top-membership','overlay-top-structure','overlay-top-competing','overlay-top-stage','overlay-proof-missing','overlay-obstruction','titles-invalid','titles-equal','submit-control-unsafe'].includes(String(next))?next:(r.titleStep??'opener')+'-unverified'));r.titleStep=String(next);
+       const next=await top('saved-title-apply',{coveredProof:covered});if(!live()||!['manual-opener','opening-menu','dialog','populated','submitted'].includes(String(next)))return end('title-'+(['manual-pair-expired','manual-menu-scope','actions-menu-unsafe','edit-dialog-unsafe','field-unsafe','old-title-mismatch','input-unavailable','submit-revalidation','run-expired','guard-lost','page-hidden','picker-ownership-lost','frame-replaced','frame-ambiguous','frame-unbound','overlay-top-membership','overlay-top-structure','overlay-top-competing','overlay-top-stage','overlay-proof-missing','overlay-obstruction','titles-invalid','titles-equal','submit-control-unsafe'].includes(String(next))||dialogCode(next)?next:(r.titleStep??'opener')+'-unverified'));r.titleStep=String(next);
       if(next==='submitted'){r.titleSession=undefined;r.verifyTitleOnly=true;r.titleReturning=true;r.titleSubmittedAt=Date.now();return {stage:'title-working',count:r.count,reason:'완료를 한 번 눌렀어요. 목록에서 변경 결과를 재검증하기 전에는 기록을 바꾸지 않아요.'};}
        return {stage:'title-working',count:r.count,reason:next==='opening-menu'?'[title-opener-invoked] 검증된 메뉴 버튼을 한 번 눌렀어요.':next==='manual-opener'?'[title-opener-manual] 확인한 저장 항목의 ⋮를 직접 열어 주세요. 버튼이 불분명하면 제목은 변경하지 않아요.'+await note():'['+'title-'+String(next)+'] 같은 대화와 제목 수정창을 다시 확인하고 있어요.'};
     }
@@ -578,9 +580,11 @@ async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTa
           if(currentDoc(same,chosen.f.documentId,CHILD,0)&&hits&&!hits.unbound&&hits.hits?.length===1&&hits.hits[0]===chosen.t){frame=sample;frameReason=sample?'sampled':'content-unavailable';}else frameReason='frame-changed';
         }else frameReason=found?.unbound||Number(found?.hits?.length)>1?'ambiguous-frame':'no-visible-frame';
       }else if(children.length)frameReason='frame-unavailable';
+      const sameChild=children.length===1&&currentDoc(await chrome.webNavigation.getFrame({tabId:id,frameId:children[0].frameId}),children[0].documentId,CHILD,0);
+      const membership=safeMembershipPair(await send(id,root,'saved-title-membership',{probeToken:sameChild?recs[0]?.t:undefined}));
       const protection=await send<ReturnType<import('../../zeta/protectionTrace').ProtectionTrace['read']>>(id,root,'saved-protection-read');
       const again=await chrome.webNavigation.getFrame({tabId:id,frameId:0});
-      return currentDoc(again,id0.documentId,TOP,-1)&&!(await gateReason(m.windowId,id))?{top,frame,frameReason,protection:(()=>{const x=finishedTraces.get(id);return x&&x.root===id0.documentId&&x.until>Date.now()&&(x.data.destinationVerified||!protection)?x.data:protection;})()}:null;
+      return currentDoc(again,id0.documentId,TOP,-1)&&!(await gateReason(m.windowId,id))?{top,frame,frameReason,membership,protection:(()=>{const x=finishedTraces.get(id);return x&&x.root===id0.documentId&&x.until>Date.now()&&(x.data.destinationVerified||!protection)?x.data:protection;})()}:null;
     }
     if(m.kind==='saved-start'||m.kind==='saved-step'||m.kind==='saved-approve-title'||m.kind==='saved-result')return savedStep(id,m);
     if(m.kind==='scene-jump'){
