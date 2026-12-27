@@ -82,7 +82,7 @@ export function Scenes({book,plot,view:v,current,selected,select,find,save,savin
        {action.kind==='add'&&<p>{action.proof.index===observed?'현재 관찰된 마지막 메시지':'선택한 메시지'} · #{action.proof.index}</p>}
        {action.kind==='confirm'&&<p>출발: {chosen?.title} (#{chosen?.index}) → {action.destination?plot.nodes.find(n=>n.id===action.destination)?.title:'새로 등록할 대화'}. {action.destination?'기존 부모 연결을 이 장면으로 재지정합니다.':'직접 확인한 관계로 저장합니다.'}</p>}
        {!(action.kind==='confirm'&&action.destination)&&<><label>{action.kind==='confirm'?'새 갈래 이름':'체크포인트 제목'}<input maxLength={80} value={title} onChange={e=>setTitle(e.target.value)}/></label><label>한 줄 메모 (선택)<input maxLength={240} value={memo} onChange={e=>setMemo(e.target.value)}/></label></>}
-       {action.kind==='confirm'&&!action.destination&&<label><input type="checkbox" checked={applyTitle} onChange={e=>wantTitle(e.target.checked)}/>제타 저장 대화 제목에도 적용 (목적지 확인 후 직접 적용)</label>}
+       {action.kind==='confirm'&&!action.destination&&<label><input type="checkbox" checked={applyTitle} onChange={e=>wantTitle(e.target.checked)}/>제타 저장 대화 제목에도 적용 (연결 확인을 누르면 이 갈래의 실제 제타 제목을 입력한 이름으로 한 번 변경)</label>}
        <button className="primary" disabled={saving} onClick={()=>void submit()}>{action.kind==='confirm'?'이 관계로 연결 확인':'체크포인트 저장'}</button></>}
       <button disabled={saving} onClick={()=>setAction(null)}>취소</button></section>}
     {notice&&<p role="status">{notice}</p>}

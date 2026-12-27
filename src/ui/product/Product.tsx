@@ -63,6 +63,12 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
       if(!alive.current)return false;seq.current++;setBook(next);setForm(null);setNote('이 기기에 저장했어요.');
       if((op as Op|null)?.kind==='root'){const p=next.plots.at(-1)!;switchPlot(p.id);select(p.nodes[0].id);}
       if((op as Op|null)?.kind==='branch'){const p=next.plots.find(p=>p.id===(op as Extract<Op,{kind:'branch'}>).plot)!;switchPlot(p.id);select(p.nodes.at(-1)!.id);}
+      // 방금 성공한 저장에서만 권한을 만들고, 저장소를 읽거나 패널을 다시 열 때는 복원하지 않는다.
+      const saved=op as Op|null;
+      if(saved&&(saved.kind==='root'||saved.kind==='branch'||saved.kind==='rename')&&saved.titles?.pending){
+        const node=saved.kind==='root'?next.plots.at(-1)?.nodes[0]:saved.kind==='branch'?next.plots.find(p=>p.id===saved.plot)?.nodes.at(-1):next.plots.find(p=>p.id===saved.plot)?.nodes.find(n=>n.id===saved.node);
+        if(node&&node.title===saved.titles.pending&&node.titles?.pending===node.title)startSearch(node.id,undefined,true,node.title);
+      }
       return true;
     }catch(e){if(alive.current){setFault(e instanceof Error?e.message:'저장하지 못했습니다.');}return false;}
     finally{lock.current=false;if(alive.current)setSaving(false);}
@@ -103,11 +109,12 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
     }).then(b=>{if(active&&alive.current)setBook(b);}).catch(()=>{});},250);
     return ()=>{active=false;clearTimeout(timer);};
   },[book?.revision,current,high,v?.tabId,form]);
-  function startSearch(node:string,checkpoint?:string,reviewTitle=false){
+  function startSearch(node:string,checkpoint?:string,reviewTitle=false,saveTitle?:string,verifyOnly=false){
     const root=v?.frames.find(f=>f.frameId===0&&f.visible)?.documentId;
     if(v?.tabId==null){setNote('현재 탭을 확인한 뒤 다시 시도해 주세요.');return;}
+    if(!root&&reviewTitle){setNote('로컬 저장 완료 · 상위 문서 미확인 [title-root-unverified]. 실제 제타 제목은 변경하지 않았어요.');return;}
     if(!root){setCross(null);travel({tab:v.tabId,target:node,preview:false,previous:''});setNote('상위 문서를 검증하지 못해 자동 탐색 대신 수동 찾기로 전환했어요.');return;}
-    travel(null);setNote('');setCross({run:crypto.randomUUID(),expectedTabId:v.tabId,expectedDoc:root,checkpoint,node,reviewTitle,sequential});
+    travel(null);setNote('');setCross({run:crypto.randomUUID(),expectedTabId:v.tabId,expectedDoc:root,checkpoint,node,reviewTitle,saveTitle,verifyOnly,sequential});
   }
   const allow=!!book&&!!chat&&!current&&!match.ambiguous&&!match.insufficient&&m.length>=3;
   const message=chat?(currentTitle?'현재 · '+currentTitle:candidate?'새 분기 · 등록 대기':match.ambiguous||match.insufficient?'현재 이야기를 확인할 수 없어요':'등록되지 않은 대화'):v?.screen==='preview'?'저장 대화 미리보기':v?.screen==='saved-rooms'?'저장 대화 목록':'제타에서 대화를 열어 주세요.';
@@ -126,13 +133,13 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
       {!plot.scenes.some(s=>s.id===selected)&&!/^(start|entry|fork):/.test(selected)&&<section className="surface"><small className="eyebrow">선택한 이야기</small><h2>{chosen.title}</h2><p>{from?from.title+' · '+(edge?.anchor!=null?edge.anchor+'번 메시지에서 분기':'사용자가 지정한 갈래'):'이 플롯의 시작 이야기'}</p>
       {edge&&<><span className="chip">{edge.method==='confirmed'?'감지 후 사용자 확인':'사용자 직접 등록'}</span>{edge.choice&&<p>{edge.choice}</p>}{edge.origin&&edge.method==='manual'&&<p>최초 감지 후 확인한 출발: {plot.nodes.find(n=>n.id===edge.origin!.parent)?.title} · #{edge.origin.anchor}. 지금 표시한 연결은 사용자가 재지정했어요.</p>}</>}
       {chosen.titles?.hint&&<p>연결된 탐색 제목: {chosen.titles.hint}</p>}
-      {chosen.titles?.pending&&<p>제타 제목 적용 대기: {chosen.titles.pending} <button disabled={v?.tabId==null} onClick={()=>startSearch(chosen.id,undefined,true)}>대상 확인 및 제목 적용 안내</button></p>}
+      {chosen.titles?.pending&&<p>제타 제목 적용 대기: {chosen.titles.pending} {!cross&&<button disabled={v?.tabId==null} onClick={()=>startSearch(chosen.id,undefined,true)}>대상 확인 및 제목 적용 안내</button>}</p>}
       <div className="actions"><button onClick={()=>open('rename')}>이름 편집</button>{chosen.id!==current&&<button className="primary" disabled={v?.tabId==null} onClick={()=>startSearch(chosen.id)}>이 대화로 이동</button>}</div></section>}
       <details><summary>플롯 및 기록 관리</summary><div className="actions"><button onClick={()=>open('plot')}>플롯 이름 변경</button><button disabled={!allow} onClick={()=>open('manual')}>현재 대화 수동 연결</button><button disabled={!current} onClick={()=>void learn()}>현재 식별 근거 갱신</button><button onClick={()=>open('drop-node')}>선택 이야기 삭제</button><button onClick={()=>open('drop-plot')}>플롯 삭제</button></div></details></>}
     {candidate&&!form&&<section className="surface candidate"><h2>새로운 분기를 감지했어요</h2><p>출발: {nodes.find(n=>n.id===source)?.title} · {binding!.anchor}번 메시지 · {binding!.shape==='observed-tail'?'마지막 관찰 메시지':binding!.shape==='middle'?'중간 메시지':'기준점 확인'} · {binding!.basis==='direct'?'직접 근거':'우클릭 간접 근거'}</p><div className="actions"><button onClick={()=>{ignore(binding!.id);void chrome.storage.session.set({['zeta.product.ignore.'+v?.tabId]:binding!.id}).catch(()=>setFault('무시 상태를 이번 화면에서만 유지합니다.'));}}>무시</button><button className="primary" onClick={()=>open('candidate')}>분기 확인</button></div></section>}
     {v?.recentCandidate&&ignored!==v.recentCandidate.id&&!candidate&&!current&&chat&&!form&&<p>이전 후보 요약만으로 관계를 저장하지 않아요. 출발을 아는 경우 수동으로 연결할 수 있어요.</p>}
     {cross&&<CheckpointSearch key={cross.run} request={cross}
-      close={()=>setCross(null)} manual={()=>{setCross(null);travel({tab:cross.expectedTabId,target:cross.node,preview:false,previous:''});}}/>}
+      retry={cross.saveTitle?(verifyOnly)=>startSearch(cross.node,undefined,true,cross.saveTitle,verifyOnly):undefined} close={()=>setCross(null)} manual={()=>{setCross(null);travel({tab:cross.expectedTabId,target:cross.node,preview:false,previous:''});}}/>}
     {journey&&target&&<section className="surface"><small className="eyebrow">저장 대화 찾기</small><h2>{target.title} 찾는 중</h2><p>{v?.screen==='saved-rooms'?'저장 항목을 선택해 미리보기를 확인해 주세요.':v?.screen==='preview'?preview==='same'&&match.id===target.id?'선택한 대화가 일치합니다. 제타에서 대화 이어하기를 눌러 주세요.':preview==='different'?'다른 이야기입니다. 다른 저장 항목을 확인해 주세요.':'현재 미리보기만으로는 확인할 수 없습니다.':journey.preview?'도착 대화를 확인 중입니다. 일치하지 않으면 다른 저장 항목을 확인해 주세요.':'현재 대화의 보존 상태를 먼저 확인하고 제타의 이어하기 목록을 열어 주세요.'}</p>{!v?.observing&&<p>관찰을 중지한 상태라면 화면을 바꾼 뒤 ‘다시 확인’을 눌러 주세요.</p>}<p>저장된 갈래를 찾는 기능이에요. 목적지 도착 후 체크포인트의 ‘이 장면으로 이동’을 누르면 검증된 행만 찾아가요.</p><button onClick={()=>travel(null)}>찾기 취소</button></section>}
     {form&&<section className="surface" aria-label="등록 및 편집"><h2>{{root:'현재 대화 등록',candidate:'감지한 분기 등록',manual:'출발 이야기 직접 지정',rename:'이야기 편집',plot:'플롯 이름 편집','drop-node':'이 이야기 기록을 지울까요?','drop-plot':'이 플롯 전체를 지울까요?'}[form]}</h2>
       {form.startsWith('drop')?<p>확장에 저장된 {form==='drop-plot'?'이 플롯의 모든 갈래와 연결':'선택한 갈래'}만 삭제해요. 되돌릴 수 없으며 제타 대화와 진단 스냅샷은 그대로예요.</p>:<>
@@ -140,10 +147,10 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
         {form==='manual'&&<label>출발 이야기<select value={parent} onChange={e=>setParent(e.target.value)}><option value="">직접 선택해 주세요</option>{plot?.nodes.map(n=><option key={n.id} value={n.id}>{n.title}</option>)}</select></label>}
         {form==='candidate'&&<p>출발: {nodes.find(n=>n.id===source)?.title??'미확인'} · 기준 {binding?.anchor??'미확인'}번. 이 관계가 맞는지 확인해 주세요.</p>}
         <label>{form==='plot'?'플롯 이름':'이야기 이름'}<input maxLength={80} value={title} onChange={e=>setTitle(e.target.value)}/></label>
-        {form!=='plot'&&<details open={applyTitle||undefined}><summary>저장 대화 제목 연동 (선택)</summary>
-          <label>제타에서 이미 지정한 탐색 제목<input maxLength={120} value={hint} onChange={e=>setHint(e.target.value)} placeholder="미등록 시 순차 탐색"/></label>
+        {form!=='plot'&&<> <details><summary>탐색 제목 지정 (선택)</summary>
+          <label>제타에서 이미 지정한 탐색 제목<input maxLength={120} value={hint} onChange={e=>setHint(e.target.value)} placeholder="미등록 시 순차 탐색"/></label></details>
           <label><input type="checkbox" checked={applyTitle} onChange={e=>wantTitle(e.target.checked)}/>제타 저장 대화 제목에도 적용</label>
-          <p>{applyTitle?'변경할 제목: '+title+' · 저장 후 대상 미리보기에서 기존 제목을 대조해요. 두 제목을 확인해 승인한 뒤 ⋮를 직접 열어 주세요.':'체크하지 않으면 제타 제목을 변경하지 않아요. 탐색 제목은 순서에만 쓰며 체크포인트 이름과는 별개예요.'}</p></details>}
+          <p>{applyTitle?'변경할 제목: '+title+' · 저장 후 대상 미리보기에서 기존 제목을 대조해요. 이 상태로 저장하면 확인된 해당 제타 대화의 실제 제목을 이 이름으로 한 번 변경해요.':'체크하지 않으면 제타 제목을 변경하지 않아요. 탐색 제목은 순서에만 쓰며 체크포인트 이름과는 별개예요.'}</p></>}
         {(form==='manual'||form==='candidate'||form==='rename'&&edge)&&<label>선택 기록 (선택)<input maxLength={240} value={choice} onChange={e=>setChoice(e.target.value)}/></label>}</>}
       <div className="actions"><button onClick={()=>setForm(null)} disabled={saving}>취소</button><button disabled={saving||form==='candidate'&&!candidate} className="primary" onClick={()=>void save()}>{form.startsWith('drop')?'삭제 확인':form==='candidate'||form==='manual'?'분기 등록':'저장'}</button></div></section>}
   </main>;

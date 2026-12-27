@@ -1,4 +1,5 @@
-import {TitleApply,previewMenu} from '../../zeta/titleApply';
+import {compareMarks,evidence} from '../../product/identity';
+import {TitleApply,previewMenu,safeAutoMenu,manualPreviewControl} from '../../zeta/titleApply';
 import {ChatMenuOpener} from '../../zeta/chatMenuOpener';
 import {PreviewReturn} from '../../zeta/previewReturn';
 import {ContinueOnce,verifiedFinal} from '../../zeta/continueGate';
@@ -135,6 +136,11 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
       case 'saved-arrival':if(guard!==m.run||!Number.isSafeInteger(m.until)||m.until<=Date.now()||m.until>Date.now()+65000)return false;picker.cancel();until=m.until;arrival=true;return true;
       case 'saved-owned':return topHere&&guard===m.run&&Date.now()<until&&picker.owned(m.run);
       case 'saved-title-frame-clear':return directChild&&guard===m.run&&!document.hidden&&Date.now()<until&&probe.read(null).notice==='clear'&&!inspectTitleSurface(document).surfaces;
+      case 'saved-title-proof':{
+        if(!directChild||document.hidden||guard!==m.run||Date.now()>=until||!Array.isArray(m.marks)||!m.marks.length||m.marks.length>128||probe.read(null).notice!=='clear'||inspectTitleSurface(document).surfaces)return false;
+        const cap=await reader.read(true);return guard===m.run&&Date.now()<until&&compareMarks(m.marks,evidence(cap),true)==='same';
+      }
+      case 'saved-title-overlay':return !!(topHere&&writer?.run===m.run&&guard===m.run&&Date.now()<until&&writer?.tool.overlay());
       case 'saved-title-closed':{
         if(!topHere||guard!==m.run||document.hidden||Date.now()>=until)return false;
         const title=inspectTitleSurface(document);if(title.screen==='title-dialog'&&title.reason==='structure-observed')return 'dialog';
@@ -142,10 +148,17 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
       }
       case 'saved-title-authorize':{
         if(!topHere||writer||guard!==m.run||typeof m.old!=='string'||typeof m.next!=='string'||!picker.owned(m.run)||!boundOnly()||inspectTitleSurface(document).surfaces!==0||picker.summary(m.run,true)?.title!==m.old)return false;
-        const frame=boundOnly(),live=()=>guard===m.run&&Date.now()<until&&!document.hidden&&frame!==null&&boundOnly()===frame&&picker.owned(m.run);
-        writer={run:m.run,tool:new TitleApply(document,m.old,m.next,()=>picker.reviewedMenu(m.run,m.old)??(verifiedFinal(document,true,live).proof?.identified()?previewMenu(document,frame):null),live)};return true;
+        const frame=boundOnly(),bound=()=>!!frame&&boundOnly()===frame;
+        const overlayBound=()=>!!frame&&frame.isConnected&&arm&&arm.until>Date.now()&&[...arm.bindings.values()].length===1&&[...arm.bindings.values()][0]===frame&&document.querySelectorAll('iframe').length===1&&writer?.tool.overlay()===true;
+        const live=()=>guard===m.run&&Date.now()<until&&!document.hidden&&!!(bound()||overlayBound())&&picker.owned(m.run);
+        const proven=()=>bound()&&!!verifiedFinal(document,true,bound).proof?.identified();
+        writer={run:m.run,tool:new TitleApply(document,m.old,m.next,()=>picker.reviewedMenu(m.run,m.old)??(proven()?previewMenu(document,frame):null),live,
+          m.auto===true?()=>proven()?safeAutoMenu(document,frame):null:undefined,target=>proven()?manualPreviewControl(document,frame,target):null)};return true;
       }
-      case 'saved-title-apply':return topHere&&writer?.run===m.run&&guard===m.run&&Date.now()<until?writer!.tool.step():'stopped';
+      case 'saved-title-apply':{
+        if(!topHere||writer?.run!==m.run||guard!==m.run||Date.now()>=until)return 'stopped';
+        const res=writer!.tool.step();return res==='stopped'&&writer!.tool.reason?writer!.tool.reason:res;
+      }
       case 'saved-title-probe':return !document.hidden?inspectTitleSurface(document):null;
       case 'saved-protection-read':return topHere&&!document.hidden?trace.read():null;
       case 'saved-protection-landed':if(topHere)trace.landed(m.run);return true;

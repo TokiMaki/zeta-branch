@@ -307,16 +307,16 @@ function revoke(id:number,token:string){
   const r=runs.get(id);if(r?.token===token&&!returnStops.has(token))rememberStop(id,r,'요청이 만료되었거나 취소됐어요.');
   cleared.add(token);if(cleared.size>64)cleared.delete(cleared.values().next().value!);clearSaved(id,token);
 }
-type SavedMsg={approvedOld?:string;approvedNew?:string;kind:string;windowId:number;expectedTabId?:number;expectedDoc?:string;checkpoint?:string;node?:string;run?:string;preserved?:boolean;automatic?:boolean;reviewTitle?:boolean;sequential?:boolean};
+type SavedMsg={approvedOld?:string;approvedNew?:string;kind:string;windowId:number;expectedTabId?:number;expectedDoc?:string;checkpoint?:string;node?:string;run?:string;preserved?:boolean;automatic?:boolean;reviewTitle?:boolean;saveTitle?:string;verifyOnly?:boolean;sequential?:boolean};
 async function savedStep(id:number,m:SavedMsg):Promise<Status>{
   const token=m.run;
   const previous=runs.get(id);const fail=(reason:string):Status=>{
-    const out:Status={stage:'stopped',count:previous?.count??0,reason,...(previous?.returnTrace?{returnTrace:previous.returnTrace}:{})};
+    const out:Status={stage:'stopped',count:previous?.count??0,verifyOnly:previous?.verifyTitleOnly||previous?.titleStep==='populated',reason,...(previous?.returnTrace?{returnTrace:previous.returnTrace}:{})};
     const ended=token?returnStops.get(token):null;if(previous?.token===token&&ended?.out.reason==='요청이 만료되었거나 취소됐어요.')ended.out=out;
     return out;
   };
   const ended=token?returnStops.get(token):null;if(ended&&ended.id===id&&ended.window===m.windowId&&ended.until>Date.now()){
-    if(m.kind==='saved-result'||ended.out.stage==='stopped'||ended.out.stage==='title-submitted'||finishedTraces.get(id)?.run===token)return ended.out;
+    if(m.kind==='saved-result'||ended.out.stage==='stopped'||ended.out.stage==='title-submitted'||ended.out.stage==='title-confirmed'||finishedTraces.get(id)?.run===token)return ended.out;
     return {...fail('이전 탐색은 종료됐어요.'),count:ended.out.count};
   }
   if(m.kind==='saved-result')return fail('완료 기록이 없어요.');
@@ -332,8 +332,10 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     const node=book.plots.flatMap(p=>p.nodes).find(n=>n.id===(m.checkpoint===undefined?m.node:sc?.node));
     if(!node||m.checkpoint!==undefined&&!sc||m.node!==undefined&&m.node!==node.id)return fail('목적지 기록을 확인할 수 없어요.');
     if(m.reviewTitle&&(!node.titles?.pending||sc||!m.automatic))return fail('제목 변경 요청을 확인할 수 없어요.');
+    if(m.verifyOnly&&!m.saveTitle)return fail('[title-no-verify-scope] 제목 재검증 대상이 없어요.');
+    if(m.saveTitle!==undefined&&(!m.reviewTitle||m.saveTitle!==node.title||m.saveTitle!==node.titles?.pending||m.node!==node.id||sc))return fail('[title-save-mismatch] 방금 저장한 대상과 제목이 일치하지 않아요.');
     const now=Date.now();finishedTraces.delete(id);
-    runs.set(id,{began:now,titleHint:m.reviewTitle?node.titles?.pending:m.sequential===true?undefined:node.titles?.hint,reviewTitle:m.reviewTitle?node.titles?.pending:undefined,token,window:m.windowId,root,checkpoint:sc?.id??null,target:node.id,since:now,until:now+SCAN_TIME,
+    runs.set(id,{verifyTitleOnly:m.verifyOnly===true,saveTitle:m.saveTitle,began:now,titleHint:m.reviewTitle?node.titles?.pending:m.sequential===true?undefined:node.titles?.hint,reviewTitle:m.reviewTitle?node.titles?.pending:undefined,token,window:m.windowId,root,checkpoint:sc?.id??null,target:node.id,since:now,until:now+SCAN_TIME,
       preflight:m.automatic===true,originDoc:v.screen==='chat'?docOf(v):undefined,phase:'pick',base:null,sample:null,found:null,pickedAt:0,count:0});expireSaved(id,runs.get(id)!);
   }
   const r=runs.get(id);
@@ -353,7 +355,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     const openList=v.frames.some(f=>f.frameId===0&&f.visible&&f.screen==='saved-rooms');
     let diagnostic:SafeSurface|undefined;
     if(r.titleReturning){
-      const stop=()=>{revoke(id,token);return fail('변경 제출 후 목록 재진입을 검증하지 못했어요. 기존 연결은 변경하지 않았어요.');};
+      const stop=()=>{revoke(id,token);return fail('[title-return-unverified] 변경 제출 후 목록 재진입을 검증하지 못했어요. 기존 연결은 변경하지 않았어요.');};
       if(!await guard(r.since))return stop();
       const closed=await top('saved-title-closed');if(closed!==true){if(closed==='dialog'&&Date.now()-(r.titleSubmittedAt??0)<6500)return {stage:'title-working',count:r.count,reason:'제목 제출 응답을 기다려요. 완료를 다시 누르지 않아요.'};return stop();}
       if(openList&&v.screen==='saved-rooms'&&!docOf(v)){
@@ -373,16 +375,23 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     }
     if(r.titleSession){
       const session=r.titleSession,owner=book.plots.flatMap(p=>p.nodes).find(n=>n.id===r.target);
-      const end=()=>{revoke(id,token);return fail('대상·제목·버튼을 재확인할 수 없어 중단했어요. 제타에서 직접 확인해 주세요.');};
-      if(!r.reviewTitle||owner?.titles?.pending!==session.next||v.screen!=='preview'||docOf(v)!==r.found?.doc||locate(book.plots,evidence(v.capture),true).id!==r.target||!await guard(r.since))return end();
-      if(await send(id,{documentId:r.found!.doc},'saved-title-frame-clear',{run:token})!==true||!live())return end();
+      const end=(code:string)=>{revoke(id,token);return fail('['+code+'] 제타 제목 적용을 멈췄어요. 로컬 갈래와 탐색 제목은 유지돼요.');};
+      if(!r.reviewTitle||owner?.titles?.pending!==session.next||r.saveTitle!==undefined&&owner.title!==r.saveTitle)return end('title-approval-changed');
+      const fd=r.found?.doc, visible=!!fd&&v.screen==='preview'&&docOf(v)===fd&&locate(book.plots,evidence(v.capture),true).id===r.target;
+      const childFrames=v.frames.filter(f=>f.frameId!==0),covered=session.active&&!docOf(v)&&childFrames.length===1&&childFrames[0].documentId===fd&&!childFrames[0].visible;
+      if(!fd||!visible&&!covered)return end('title-preview-identity');
+      if(!await guard(r.since))return end('title-guard-interrupted');
+      if(covered){
+        // 덮인 기존 자식 문서로 직접 보내 즉시 ID 표본과 정확한 상위 편집 표면을 모두 재검증한다.
+        if(await top('saved-title-overlay')!==true||await send(id,{documentId:fd},'saved-title-proof',{run:token,marks:r.found!.marks})!==true||!live())return end('title-overlay-unverified');
+      }else if(await send(id,{documentId:fd},'saved-title-frame-clear',{run:token})!==true||!live())return end('title-child-surface');
       if(!session.active){
-        if(m.kind!=='saved-approve-title')return {stage:'title-review',count:r.count,oldTitle:session.old,newTitle:session.next};
-        if(m.approvedOld!==session.old||m.approvedNew!==session.next||await top('saved-title-authorize',{old:session.old,next:session.next})!==true||!live())return end();session.active=true;
+        if(r.saveTitle===undefined&&m.kind!=='saved-approve-title')return {stage:'title-review',count:r.count,oldTitle:session.old,newTitle:session.next};
+        if((r.saveTitle!==undefined?r.saveTitle!==session.next:m.approvedOld!==session.old||m.approvedNew!==session.next)||await top('saved-title-authorize',{old:session.old,next:session.next,auto:r.saveTitle!==undefined})!==true||!live())return end('title-authorization-invalid');session.active=true;
       }
-      const next=await top('saved-title-apply');if(!live()||!['manual-opener','dialog','populated','submitted'].includes(String(next)))return end();
+      const next=await top('saved-title-apply');if(!live()||!['manual-opener','opening-menu','dialog','populated','submitted'].includes(String(next)))return end('title-'+(['actions-menu-unsafe','edit-dialog-unsafe','field-unsafe','old-title-mismatch','input-unavailable','submit-revalidation','request-invalid','submit-control-unsafe'].includes(String(next))?next:(r.titleStep??'opener')+'-unverified'));r.titleStep=String(next);
       if(next==='submitted'){r.titleSession=undefined;r.verifyTitleOnly=true;r.titleReturning=true;r.titleSubmittedAt=Date.now();return {stage:'title-working',count:r.count,reason:'완료를 한 번 눌렀어요. 목록에서 변경 결과를 재검증하기 전에는 기록을 바꾸지 않아요.'};}
-      return {stage:'title-working',count:r.count,reason:next==='manual-opener'?'확인한 저장 항목의 ⋮를 직접 열어 주세요. 버튼이 불분명하면 제목은 변경하지 않아요.':'같은 대화와 제목 수정창을 다시 확인하고 있어요.'};
+      return {stage:'title-working',count:r.count,reason:next==='opening-menu'?'[title-opener-invoked] 검증된 메뉴 버튼을 한 번 눌렀어요.':next==='manual-opener'?'[title-opener-manual] 확인한 저장 항목의 ⋮를 직접 열어 주세요. 버튼이 불분명하면 제목은 변경하지 않아요.':'['+'title-'+String(next)+'] 같은 대화와 제목 수정창을 다시 확인하고 있어요.'};
     }
     if(r.preflight){
       const surface=await send<SafeSurface>(id,{documentId:root},'saved-surface',{run:token,until:r.until});
@@ -505,8 +514,9 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
         if(!live()||rootOf(currentView)!==root||currentView.screen!=='preview'||docOf(currentView)!==r.found?.doc||locate(book.plots,evidence(currentView.capture),true).id!==r.target||!await guard(r.since))throw Error();
         return {kind:'title-verified',plot:owner.id,node:r.target,approved};
       });}
-      if(r.verifyTitleOnly&&plan.title!==approved){revoke(id,token);return fail('같은 대화에서 변경 제목이 확인되지 않아 연결을 바꾸지 않았어요. 다시 제출하지 않아요.');}
-      if(plan.title===approved)revoke(id,token);else r.titleSession={old:plan.title,next:approved,active:false};return {stage:plan.title===approved?'title-confirmed':'title-review',count:r.count,newTitle:approved,oldTitle:plan.title,searchMode:r.searchMode,elapsedMs:Date.now()-(r.began??checkStarted)};
+      if(r.verifyTitleOnly&&plan.title!==approved){revoke(id,token);return fail('[title-not-reflected] 같은 대화에서 변경 제목이 확인되지 않아 연결을 바꾸지 않았어요. 다시 제출하지 않아요.');}
+      if(plan.title===approved){const result:Status={stage:'title-confirmed',count:r.count,searchMode:r.searchMode,elapsedMs:Date.now()-(r.began??checkStarted)};rememberStop(id,r,'',result);revoke(id,token);return result;}
+      r.titleSession={old:plan.title,next:approved,active:false};return {stage:r.saveTitle!==undefined?'title-working':'title-review',count:r.count,newTitle:approved,oldTitle:plan.title,searchMode:r.searchMode,elapsedMs:Date.now()-(r.began??checkStarted)};
     }
     if(['moved','arrived','offscreen','changed'].includes(result.stage)&&live()){
       await top('saved-protection-landed');const observed=safeProtection(await top('saved-protection-read'));const previous=finishedTraces.get(id);
@@ -518,7 +528,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     if(['stopped','moved','arrived','changed','offscreen'].includes(out.stage)){rememberStop(id,r,'',out);revoke(id,token);}return out;
   }catch{revoke(id,token);return fail('화면 검증에 실패해 자동 탐색을 중단했어요.');}
 }
-async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTabId?:number;force?:boolean;checkpoint?:string;node?:string;expectedDoc?:string;run?:string;preserved?:boolean;automatic?:boolean;reviewTitle?:boolean;sequential?:boolean}) {
+async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTabId?:number;force?:boolean;checkpoint?:string;node?:string;expectedDoc?:string;run?:string;preserved?:boolean;automatic?:boolean;reviewTitle?:boolean;saveTitle?:string;verifyOnly?:boolean;sequential?:boolean}) {
   if(m.kind==='saved-cancel'&&typeof m.run==='string'&&typeof m.expectedTabId==='number'){revoke(m.expectedTabId,m.run);return null;}
   const id=await activeId(m.windowId);
   if(m.kind==='toggle' && m.enabled===false && typeof m.expectedTabId==='number'){
@@ -618,7 +628,7 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
     void chrome.webNavigation.getFrame({tabId:id,frameId:sender.frameId}).then(frame=>{
       if(runs.get(id)!==r||!currentDoc(frame,doc,scope,scope===TOP?-1:0))return;
       if(r.returnTrace)r.returnTrace={...r.returnTrace,result:'unexpected-input-or-navigation'};
-      rememberStop(id,r,'직접 입력 또는 예기치 않은 화면 이동으로 탐색을 취소했어요.');revoke(id,r.token);
+      rememberStop(id,r,r.titleSession?'[title-input-interrupted] 확인한 미리보기 메뉴 이외의 입력이나 이동을 감지했어요. 로컬 기록은 그대로예요.':'직접 입력 또는 예기치 않은 화면 이동으로 탐색을 취소했어요.');revoke(id,r.token);
     }).catch(()=>{if(runs.get(id)===r)revoke(id,r.token);}).finally(()=>respond({ok:true}));return true;
   }
   if(sender.id===chrome.runtime.id && sender.tab && m?.protocol==='zeta-branch-signal-1'){
