@@ -1,3 +1,4 @@
+import {overlayCode} from '../../zeta/titleOverlay';
 import {safeProtection} from '../../ui/diagnostics/safeProbe';
 import {safeInputNote,safePost} from '../../zeta/titleInput';
 import {safeFrameNote} from '../../zeta/titleFrames';
@@ -390,7 +391,11 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
       if(!await guard(r.since))return end('title-guard-interrupted');
       if(covered){
         // 덮인 기존 자식 문서로 직접 보내 즉시 ID 표본과 정확한 상위 편집 표면을 모두 재검증한다.
-        if(await top('saved-title-overlay')!==true||await send(id,{documentId:fd},'saved-title-proof',{run:token,marks:r.found!.marks})!==true||!live())return end('title-overlay-unverified');
+        const upper=await top('saved-title-overlay');if(!live())return end('title-overlay-request-expired');
+        if(upper!==true){const why=overlayCode('top',upper);return end('title-'+(why.startsWith('frame-')?why:'overlay-'+why));}
+        const proof=await send(id,{documentId:fd},'saved-title-proof',{run:token,marks:r.found!.marks,detail:true});
+        if(!live())return end('title-overlay-request-expired');
+        if(proof!==true)return end('title-overlay-'+overlayCode('child',proof));
       }else if(await send(id,{documentId:fd},'saved-title-frame-clear',{run:token})!==true||!live())return end('title-child-surface');
       if(!session.active){
         if(r.saveTitle===undefined&&m.kind!=='saved-approve-title')return {stage:'title-review',count:r.count,oldTitle:session.old,newTitle:session.next};
@@ -398,7 +403,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
       }
        const latest=await chrome.webNavigation.getFrame({tabId:id,frameId:original.frameId});
        if(!currentDoc(latest,fd,CHILD,0)||!live())return end('title-preview-identity');
-       const next=await top('saved-title-apply',{coveredProof:covered});if(!live()||!['manual-opener','opening-menu','dialog','populated','submitted'].includes(String(next)))return end('title-'+(['manual-pair-expired','manual-menu-scope','actions-menu-unsafe','edit-dialog-unsafe','field-unsafe','old-title-mismatch','input-unavailable','submit-revalidation','run-expired','guard-lost','page-hidden','picker-ownership-lost','frame-replaced','frame-ambiguous','frame-unbound','overlay-proof-missing','overlay-obstruction','titles-invalid','titles-equal','submit-control-unsafe'].includes(String(next))?next:(r.titleStep??'opener')+'-unverified'));r.titleStep=String(next);
+       const next=await top('saved-title-apply',{coveredProof:covered});if(!live()||!['manual-opener','opening-menu','dialog','populated','submitted'].includes(String(next)))return end('title-'+(['manual-pair-expired','manual-menu-scope','actions-menu-unsafe','edit-dialog-unsafe','field-unsafe','old-title-mismatch','input-unavailable','submit-revalidation','run-expired','guard-lost','page-hidden','picker-ownership-lost','frame-replaced','frame-ambiguous','frame-unbound','overlay-top-membership','overlay-top-structure','overlay-top-competing','overlay-top-stage','overlay-proof-missing','overlay-obstruction','titles-invalid','titles-equal','submit-control-unsafe'].includes(String(next))?next:(r.titleStep??'opener')+'-unverified'));r.titleStep=String(next);
       if(next==='submitted'){r.titleSession=undefined;r.verifyTitleOnly=true;r.titleReturning=true;r.titleSubmittedAt=Date.now();return {stage:'title-working',count:r.count,reason:'완료를 한 번 눌렀어요. 목록에서 변경 결과를 재검증하기 전에는 기록을 바꾸지 않아요.'};}
        return {stage:'title-working',count:r.count,reason:next==='opening-menu'?'[title-opener-invoked] 검증된 메뉴 버튼을 한 번 눌렀어요.':next==='manual-opener'?'[title-opener-manual] 확인한 저장 항목의 ⋮를 직접 열어 주세요. 버튼이 불분명하면 제목은 변경하지 않아요.'+await note():'['+'title-'+String(next)+'] 같은 대화와 제목 수정창을 다시 확인하고 있어요.'};
     }

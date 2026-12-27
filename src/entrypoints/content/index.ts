@@ -1,4 +1,5 @@
-import {compareMarks,evidence} from '../../product/identity';
+import {compareMarks,evidence,digest} from '../../product/identity';
+import {titlePortal} from '../../zeta/titleOverlay';
 import {TitleApply,safeAutoMenu,manualPreviewControl} from '../../zeta/titleApply';
 import {afterInput,eventTrace,titleScreen,type TitleInputTrace} from '../../zeta/titleInput';
 import {titleFrames,type FrameNumbers,type OpenerCode} from '../../zeta/titleFrames';
@@ -81,13 +82,13 @@ function hit(iframe:HTMLIFrameElement) {
   return [[0.5,0.5],[0.25,0.25],[0.75,0.25],[0.25,0.75],[0.75,0.75]].some(([x,y])=>
     document.elementFromPoint(l+(r-l)*x,t+(d-t)*y)===iframe);
 }
-function coveredBy(frame:HTMLIFrameElement,expected:(e:Element|null)=>boolean){
+function coveredBy(frame:HTMLIFrameElement,expected:(e:Element|null)=>boolean,allowFrameOnly=false){
   if(document.hidden||!frame.isConnected||typeof document.elementFromPoint!=='function')return false;
   for(let el:Element|null=frame;el;el=el.parentElement){const s=getComputedStyle(el);if(s.display==='none'||s.visibility!=='visible'||Number(s.opacity)===0)return false;}
   const b=frame.getBoundingClientRect(),l=Math.max(0,b.left),r=Math.min(innerWidth,b.right),t=Math.max(0,b.top),d=Math.min(innerHeight,b.bottom);
   if(r-l<2||d-t<2)return false;
   const hits=[[.5,.5],[.25,.25],[.75,.25],[.25,.75],[.75,.75]].map(([x,y])=>document.elementFromPoint(l+(r-l)*x,t+(d-t)*y));
-  return hits.some(expected)&&hits.every(e=>e===frame||expected(e));
+  return (allowFrameOnly||hits.some(expected))&&hits.every(e=>e===frame||expected(e));
 }
 type FrameArm={until:number;tokens:Set<string>;bindings:Map<string,HTMLIFrameElement>;documents?:Map<string,string>};
 let arm:FrameArm|null=null,diagArm:FrameArm|null=null;
@@ -110,7 +111,7 @@ for(const k of ['pointerdown','touchstart','keydown','wheel','input','submit','c
   document.addEventListener(k,e=>{if(e.isTrusted)opener.intervened();},{capture:true,passive:true});
 function boundOnly(){const fs=arm&&arm.until>Date.now()?[...arm.bindings.values()].filter(hit):[];
   return fs.length===1&&[...document.querySelectorAll('iframe')].filter(hit).length===1?fs[0]:null;}
-let titleGuard=false;let guard='',until=0,lastInput=0;let writer:{run:string;tool:TitleApply;proof:(value:boolean)=>void;diagnosis:()=>FrameNumbers&{opener?:OpenerCode;input?:TitleInputTrace}}|null=null;
+let titleGuard=false;let guard='',until=0,lastInput=0;let writer:{run:string;tool:TitleApply;overlayCheck:()=>string|true;proof:(value:boolean)=>void;diagnosis:()=>FrameNumbers&{opener?:OpenerCode;input?:TitleInputTrace}}|null=null;
 const trace=new ProtectionTrace(document);
 let finalVerified='',finalStillVerified:(()=>boolean)|null=null;
 let manualHop:{run:string;at:number;kinds:Set<string>}|null=null;
@@ -159,10 +160,20 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
       case 'saved-owned':return topHere&&guard===m.run&&Date.now()<until&&picker.owned(m.run);
       case 'saved-title-frame-clear':return directChild&&guard===m.run&&!document.hidden&&Date.now()<until&&probe.read(null).notice==='clear'&&!inspectTitleSurface(document).surfaces;
       case 'saved-title-proof':{
-        if(!directChild||document.hidden||guard!==m.run||Date.now()>=until||!Array.isArray(m.marks)||!m.marks.length||m.marks.length>128||probe.read(null).notice!=='clear'||inspectTitleSurface(document).surfaces)return false;
-        const cap=await reader.read(true);return guard===m.run&&Date.now()<until&&cap.screen==='preview'&&compareMarks(m.marks,evidence(cap),true)==='same';
+        const bad=(code:string)=>m.detail===true?code:false;
+        if(!directChild||guard!==m.run||Date.now()>=until)return bad('child-request');
+        if(document.hidden)return bad('child-hidden');
+        if(!Array.isArray(m.marks)||m.marks.length<3||m.marks.length>128||
+          !m.marks.every((v:Record<string,unknown>|null)=>v&&Number.isSafeInteger(v.i)&&typeof v.i==='number'&&v.i>=0&&digest(v.h))||
+          new Set(m.marks.map((v:{i:number})=>v.i)).size!==m.marks.length||new Set(m.marks.map((v:{h:string})=>v.h)).size!==m.marks.length)return bad('child-marks');
+        const clean=()=>probe.read(null).notice!=='clear'?'child-notice':inspectTitleSurface(document).surfaces?'child-surface':'';
+        const first=clean();if(first)return bad(first);
+        let cap:FrameCapture;try{cap=await reader.read(true);}catch{return bad('child-capture');}
+        if(guard!==m.run||Date.now()>=until)return bad('child-request');if(document.hidden||!cap.visible)return bad('child-hidden');
+        const again=clean();if(again)return bad(again);if(cap.screen!=='preview')return bad('child-screen');
+        const match=compareMarks(m.marks,evidence(cap),true);return match==='same'||bad(match==='different'?'child-id-different':'child-id-insufficient');
       }
-      case 'saved-title-overlay':return !!(topHere&&writer?.run===m.run&&guard===m.run&&Date.now()<until&&writer?.tool.overlay());
+      case 'saved-title-overlay':return topHere&&writer&&writer.run===m.run&&guard===m.run&&Date.now()<until&&!document.hidden?writer.overlayCheck():'top-request';
       case 'saved-title-closed':{
         if(!topHere||guard!==m.run||document.hidden||Date.now()>=until)return false;
         const title=inspectTitleSurface(document);if(title.screen==='title-dialog'&&title.reason==='structure-observed')return 'dialog';
@@ -177,19 +188,23 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         const first=titleFrames(document,arm,m.doc,hit),frame=first.frame;if(!first.bound||!frame?.contentWindow)return false;
         const pin={frame,win:frame.contentWindow,src:frame.getAttribute('src'),srcdoc:frame.getAttribute('srcdoc')};
         const view=()=>titleFrames(document,arm,m.doc,hit,pin),bound=()=>view().bound;let coveredProof=false,opener:OpenerCode|undefined;
+        let portal:ReturnType<typeof titlePortal>|null=null;
         const issue=()=>{
           if(guard!==m.run)return 'guard-lost';if(Date.now()>=until)return 'run-expired';if(document.hidden)return 'page-hidden';
           if(!picker.owned(m.run))return 'picker-ownership-lost';
           const cur=view();if(!cur.connected)return 'frame-replaced';if(cur.competing)return 'frame-ambiguous';
-          if(cur.bound)return '';
+          if(cur.bound&&!coveredProof)return '';
+          const why=writer?.tool.overlayReason();if(why)return 'overlay-'+why;
           const mask=writer?.tool.coverMask();if(!mask)return 'frame-unbound';
-          if(!cur.visible&&!coveredBy(frame,mask))return 'overlay-obstruction';
+          if(!coveredBy(frame,mask,cur.visible))return 'overlay-obstruction';
           return coveredProof?'':'overlay-proof-missing';
         };const live=()=>issue()==='';
         const proven=()=>bound()&&!!verifiedFinal(document,true,bound).proof?.identified();
         const auto=()=>{opener=undefined;if(!proven()){opener='target';return null;}
           const b=safeAutoMenu(document,frame,code=>{opener=code;});if(b&&!exposedControl(b)){opener='occluded';return null;}return b;};
-        writer={run:m.run,proof:value=>{coveredProof=value;},diagnosis:()=>({...view().numbers,...(opener?{opener}:{}),...(writer?.tool.diagnostic()?{input:writer.tool.trace!}:{})}),
+        writer={run:m.run,overlayCheck:()=>{const cur=view();if(!cur.connected)return 'frame-replaced';if(cur.competing)return 'frame-ambiguous';
+          const tool=writer?.tool;if(!tool||!picker.owned(m.run))return 'top-request';const why=tool.overlayReason();if(why)return why;
+          const mask=tool.coverMask();return !!mask&&coveredBy(frame,mask,cur.visible)||'obstruction';},proof:value=>{coveredProof=value;},diagnosis:()=>({...view().numbers,...(opener?{opener}:{}),...(writer?.tool.diagnostic()?{input:writer.tool.trace!}:{})}),
           tool:new TitleApply(document,m.old,m.next,()=>picker.reviewedMenu(m.run,m.old),live,
           m.auto===true?auto:undefined,(target,reject,counts)=>{
             if(!bound()){reject?.('preview-proof');return null;}
@@ -197,11 +212,13 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
             if(b&&!proven()){reject?.('preview-proof');return null;}return b;
           },issue,target=>{
             let shell:Element|null=null;const b=proven()?manualPreviewControl(document,frame,target,el=>{shell=el;}):null;
-            if(!b||!shell)return null;const owner:Element=shell,parent=owner.parentElement;
+            if(!b||!shell)return null;const owner:Element=shell,parent=owner.parentElement;portal=titlePortal(document,frame,owner,b);
             return box=>owner.isConnected&&owner.contains(frame)&&owner.parentElement===parent&&(owner.contains(box)||
               parent!==document.body&&(owner.nextElementSibling===box||owner.previousElementSibling===box)||
-              coveredBy(frame,el=>!!el&&box.contains(el)));
-          })};return true;
+              coveredBy(frame,el=>!!el&&box.contains(el))||portal?.claim(box,mask=>coveredBy(frame,mask))===true||
+              // 이미 결속한 레이어의 불명 가림점은 소속 실패가 아닌 가림 실패로 보낸다.
+              portal?.pinned()===true&&portal.bound(box));
+          },()=>portal)};return true;
       }
       case 'saved-title-apply':{
         const w=writer;if(!topHere||!w||w.run!==m.run||guard!==m.run)return 'guard-lost';if(Date.now()>=until)return 'run-expired';

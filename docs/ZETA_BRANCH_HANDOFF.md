@@ -1,6 +1,15 @@
 # Zeta Branch 인수인계
 
-## 최신 인수인계 · Phase 2.3.8 (2026-12-27)
+## 최신 인수인계 · Phase 2.3.9 (2026-12-27)
+
+2.3.8 실제 Chrome에서 직접 ⋮의 클릭과 메뉴 출현까지 확인했다. 원본 프레임 1·바인딩 1, `accepted-click / pair=same / pre=none / post=actions`, mouse·왼쪽·primary=no·downApproved=yes, 보이는 컨트롤 3(뒤로/옵션/이어하기 각각 1). 그 다음 가림=true에서 `title-overlay-unverified`. 옛 상위/자식/요청 단일 진단만으론 실제 실패 지점이나 실제 DOM 층 구조를 알 수 없다.
+
+- 버튼 판정·PointerEvent 짝짓기는 그대로다. 검증된 직접 클릭 직후, 정확한 수정/삭제 메뉴가 뜨고, 새 로컬 포털 레이어와 빈 배경의 소속·원래 프레임 5개 적중점이 일치하는 경우를 지원한다. 작업 중 레이어·배경·메뉴의 교체나 다른 가림점은 재검증한다. 제목 창의 예상된 전환과 제출 후 같은 대상/새 제목 재확인을 구분한다. 배경·삭제·최종 이어하기는 누르지 않는다.
+- 상위 메뉴 구조/경쟁, 소속, 가림점, 원본 프레임, 상위/자식 응답, 자식 화면·유효성·정상 ID 비교, 요청 만료를 별도 허용 코드로 분리. 가린 상태에서는 매 단계 원래 자식 문서로 새 표본을 요구한다. 응답 없음/미확인/다른 대상은 쓰기 권한이 아니다.
+- 전체 기존 590 + 편집 통합 23 + 안전 코드 8 = **621/621**(Vitest 617/29파일 + Node 4). typecheck/test/build 종료 0. dist 6개·참조 5개, manifest SHA-256 `db3d13eccb1ec6a6522aaa24e0874b6fa84e54560df2b2c6695836b0d1de6cfb`, 패널 JS/CSS 유지, content/background 재빌드. 시작 HEAD `7a3de95`, feature/technical-spike, clean. Git 쓰기·설치·실계정 조작 없음.
+- **새 Chrome/Zeta에서는 미검증.** 실제 레이어나 경쟁 표면 구조는 추정하지 않는다. §7 및 MANUAL_TEST 첫 절대로 보존한 시험 대화만 사용한다.
+
+## 이전 인수인계 · Phase 2.3.8 (2026-12-27)
 
 2.3.7 실측: 직접 ⋮의 **click**이 `reason=modifiers`로 중단. 원본 iframe, 바인딩, 요청과 가드는 유효했다. 예전 통합 사유로는 사용자의 실제 버튼·키·isPrimary 값을 판별할 수 없다. 주 pointerdown → 같은 mouse click(isPrimary=false) 표본으로 동일 거부를 재현했다.
 
@@ -294,7 +303,7 @@ Codex에 보낼 최소 자료는 관찰 탭의 수치와 오류 문구다. 화�
 ```text
 첨부한 ZETA_BRANCH_HANDOFF.md를 먼저 읽어줘. 이 세션은 Zeta Branch의 기획, 기술 검토, 실험 판정과 Dot Nexus 작업 지시문 작성을 담당해. 실제 코드 변경은 Dot Nexus에 맡긴다. 내가 별도로 요청하기 전에는 직접 수정하거나 작업을 발송하지 마.
 
-맨 위 Phase 2.3.8과 MANUAL_TEST 첫 절을 봐줘. 2.3.7 실측은 원본 프레임/요청은 유효한데 직접 ⋮의 click에서 modifiers로 중단된 거야. 당시 실제 isPrimary 값은 알 수 없어. 로컬 전용 시험 HTML에서 직접 클릭해 down/click 안전 속성을 볼 수 있어. 590개 자동 시험과 실제 사이트 성공을 구분해. 새 dist·시험 탭·패널 리로드 → 기존 분기 편집·연동 체크·저장 1회 → manual일 때만 ⋮ 1회 → 동일 방 새 제목 재확인. 실패 시 reason/mouseButton/primary/pointerType/변형키/downApproved/guard/pair/pre/post만 전달하고 실제 제목·ID·URL은 남기지 마. 결과가 불분명하면 재제출하지 마.
+맨 위 Phase 2.3.9와 MANUAL_TEST 첫 절을 봐줘. 2.3.8 실측에서 ⋮ 직접 클릭과 수정/삭제 메뉴 출현까지 성공했고, 가림 상태에서 단일 오류로 중단됐어. 새 빌드의 실제 성공은 미검증이야. 새 dist·시험 탭·패널 리로드 → 기존 분기 편집·연동 체크·저장 1회 → manual일 때만 해당 ⋮ 1회 → 같은 방 새 제목 재확인. 실패하면 상위 메뉴·소속·가림점·자식 응답·화면/ID·요청 코드와 비식별 수치만 구분해 줘. 실제 제목·ID·URL·HTML은 남기지 말고, 결과가 불분명하면 재제출하지 마.
 ```
 
 ## 8. Dot Nexus에 보낼 첫 지시문

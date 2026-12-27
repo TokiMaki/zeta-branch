@@ -1,3 +1,4 @@
+import type {titlePortal} from './titleOverlay';
 // 확인한 원본 행의 ⋮는 사용자가 연다. 실제 제목/입력값은 진단에 내보내지 않는다.
 import {inspectTitleSurface} from './titleProbe';
 import {eventTrace,titleScreen,type TitleInputTrace,type ControlSample} from './titleInput';
@@ -61,11 +62,19 @@ export class TitleApply {
   private cover(){const item=this.state==='menu'?surface(this.doc,false):['dialog','populated'].includes(this.state)?surface(this.doc,true):null;
     return item&&this.state==='menu'&&this.manualBox&&!this.manualBox(item.box)?null:item;}
   diagnostic(){if(this.trace?.reason==='accepted-click'&&this.state==='menu')this.trace.post=titleScreen(this.doc);return this.trace;}
-  overlay(){return !!this.cover();}
+  overlayReason():string|null{
+    if(!['menu','dialog','populated'].includes(this.state))return 'top-stage';
+    const item=surface(this.doc,this.state!=='menu');
+    if(!item){const d=inspectTitleSurface(this.doc);
+      return d.surfaces>1||d.reason==='competing-surface'||[...this.doc.querySelectorAll('[role="alert"],[role="alertdialog"]')].some(visibleControl)?'top-competing':'top-structure';}
+    if(this.state==='menu'&&this.manualBox&&!this.manualBox(item.box))return this.portal?.()?.candidate(item.box)?'obstruction':'top-membership';
+    return this.portal?.()?.bound(item.box)===false?'top-membership':null;
+  }
+  overlay(){return this.overlayReason()===null;}
   coverMask(){const box=this.cover()?.box;if(!box)return null;
-    const modal=box.closest('dialog[open],[role="dialog"],[aria-modal="true"]');return (el:Element|null)=>!!el&&(box.contains(el)||el===modal);}
+    const modal=box.closest('dialog[open],[role="dialog"],[aria-modal="true"]');return (el:Element|null)=>!!el&&(box.contains(el)||el===modal||this.portal?.()?.mask(box,el)===true);}
   private field:HTMLInputElement|null=null;private box:Element|null=null;private button:HTMLButtonElement|null=null;
-  constructor(private doc:Document,private old:string,private next:string,private opener:()=>Element|null,private live:()=>boolean,private auto?:()=>Element|null,private fallback?:(target:Element,reject?:(why:TitleInputTrace['reason'])=>void,counts?:(s:ControlSample)=>void)=>Element|null,private issue:()=>string=()=>'guard-lost',private bind?:(target:Element)=>((box:Element)=>boolean)|null){}
+  constructor(private doc:Document,private old:string,private next:string,private opener:()=>Element|null,private live:()=>boolean,private auto?:()=>Element|null,private fallback?:(target:Element,reject?:(why:TitleInputTrace['reason'])=>void,counts?:(s:ControlSample)=>void)=>Element|null,private issue:()=>string=()=>'guard-lost',private bind?:(target:Element)=>((box:Element)=>boolean)|null,private portal?:()=>ReturnType<typeof titlePortal>|null){}
   manual(e:Event){
     const valid=this.live(),screen=titleScreen(this.doc),prior=this.trace;
     const d=this.trace=eventTrace(e,'top',this.state,valid?'valid':this.issue(),valid,screen);
@@ -136,6 +145,7 @@ export class TitleApply {
     if(!this.live())return stop(this.issue());
     if(this.state==='menu'&&this.trace?.post==='actions'&&!item)this.trace.post='unsafe-actions';
     if(!item||!exposedControl(item.action))return stop(this.state==='menu'?'actions-menu-unsafe':this.state==='dialog'?'edit-dialog-unsafe':'submit-control-unsafe');
+    if(this.portal?.()?.bound(item.box)===false)return stop('overlay-top-membership');
     if(this.state==='menu'){if(this.manualBox&&!this.manualBox(item.box))return stop('manual-menu-scope');this.state='dialog';item.action.click();return 'dialog' as const;}
     const input=item.field;if(!input||!exposedControl(input)||input.maxLength>=0&&this.next.length>input.maxLength)return stop('field-unsafe');
     if(this.state==='dialog'){

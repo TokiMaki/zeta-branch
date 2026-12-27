@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import {afterEach,expect,it,vi} from 'vitest';
 import {webcrypto} from 'node:crypto';
+import {overlayCode} from '../src/zeta/titleOverlay';
 import {titleFrames,safeFrameNote} from '../src/zeta/titleFrames';
 import {evidence} from '../src/product/identity';
 import type {FrameCapture} from '../src/domain/message/model';
@@ -26,16 +27,24 @@ it('진단은 숫자·불리언과 허용한 코드만 조립한다',()=>{
 });
 it('가린 자식 증명은 같은 요청의 미리보기 정상 ID를 매번 DOM에서 다시 읽는다',async()=>{
   const iframe=document.createElement('iframe');document.body.append(iframe);const doc=iframe.contentDocument!;
-  const rows=(chat:boolean,shift=0)=>{doc.body.innerHTML=Array.from({length:5},(_,i)=>{const id='example-170000000000'+(i+shift)+'-Ab12';return '<div data-index="'+i+'" '+(chat?'data-key="message-'+id:'data-message-id="'+id)+'">본문</div>';}).join('');};
+  const rows=(chat:boolean,shift=0)=>{doc.body.innerHTML=Array.from({length:5},(_,i)=>{const id='example-'+(1700000000000+i+shift)+'-Ab12';return '<div data-index="'+i+'" '+(chat?'data-key="message-'+id:'data-message-id="'+id)+'">본문</div>';}).join('');};
   rows(false);let handler:((m:Record<string,unknown>,s:{id:string},cb:(v:{ok:boolean;value:unknown})=>void)=>boolean)|undefined;
   vi.stubGlobal('window',doc.defaultView);vi.stubGlobal('document',doc);vi.stubGlobal('location',new URL('https://frame.pingpong.ai/sample'));
   vi.stubGlobal('crypto',webcrypto);vi.stubGlobal('chrome',{runtime:{id:'ext',onMessage:{addListener:(f:typeof handler)=>{handler=f;}}}});
   const send=(kind:string,fields={})=>new Promise<unknown>(done=>{if(!handler?.({protocol:'zeta-branch-runtime-1',kind,run:'local',...fields},{id:'ext'},v=>done(v.value)))done(null);});
   try{await import('../src/entrypoints/content/index');const cap=await send('capture',{force:true}) as {capture:FrameCapture};const marks=evidence(cap.capture);
     expect(marks).toHaveLength(5);expect(await send('saved-guard',{since:Date.now()-1,until:Date.now()+30000})).toBe(true);
-    expect(await send('saved-title-proof',{marks})).toBe(true);expect(await send('saved-title-proof',{marks,run:'other'})).toBe(false);
-    rows(true);expect(await send('saved-title-proof',{marks})).toBe(false);
-    rows(false,4);expect(await send('saved-title-proof',{marks})).toBe(false);
-    rows(false);expect(await send('saved-title-proof',{marks:marks.slice(0,1)})).toBe(false);
+    expect(await send('saved-title-proof',{marks})).toBe(true);
+    expect(await send('saved-title-proof',{marks,detail:true})).toBe(true);expect(await send('saved-title-proof',{marks,run:'other',detail:true})).toBe('child-request');expect(await send('saved-title-proof',{marks,run:'other'})).toBe(false);
+    rows(true);expect(await send('saved-title-proof',{marks})).toBe(false);expect(await send('saved-title-proof',{marks,detail:true})).toBe('child-screen');
+    rows(false,8);expect(await send('saved-title-proof',{marks})).toBe(false);expect(await send('saved-title-proof',{marks,detail:true})).toBe('child-id-different');
+    rows(false,3);expect(await send('saved-title-proof',{marks,detail:true})).toBe('child-id-insufficient');
+    rows(false);expect(await send('saved-title-proof',{marks:marks.slice(0,1)})).toBe(false);expect(await send('saved-title-proof',{marks:marks.slice(0,1),detail:true})).toBe('child-marks');
+    const notice=doc.createElement('div');notice.setAttribute('role','alertdialog');doc.body.append(notice);expect(await send('saved-title-proof',{marks,detail:true})).toBe('child-notice');
   }finally{await send('stop');}
+});
+
+it.each(['private-room-title','https://private.invalid/','<aside>','top-membership','child-id-different',null,false,{reason:'unsafe'}])('외부 응답을 실패 사유에 그대로 붙이지 않는다: %s',value=>{
+  expect(overlayCode('top',value)).toBe(value==='top-membership'?value:'top-response');
+  expect(overlayCode('child',value)).toBe(value==='child-id-different'?value:'child-response');
 });

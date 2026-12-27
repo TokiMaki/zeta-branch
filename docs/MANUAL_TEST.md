@@ -1,5 +1,11 @@
 # Phase 1 실제 Chrome 검증 체크리스트
 
+## Phase 2.3.9 · 메뉴 출현 후 가림 검증
+
+1. 확장을 최신 dist로 다시 로드하고 시험 탭과 패널을 새로 연다. 기존 분기에 시험 이름을 입력하고 연동을 체크한 뒤 **저장 1회**. 목적지가 확인되고 수동 안내가 나올 때만 원래 미리보기의 ⋮를 **1회** 누른다.
+2. 기존 실측에서 클릭 승인과 수정/삭제 메뉴 출현은 통과했다. 새 성공 기준은 같은 시험 대화에서 **새 제목의 재확인**까지다. 메뉴 출현만 성공으로 세지 않는다. 삭제·최종 이어하기·알 수 없는 확인을 누르지 않는다.
+3. 중단되면 비식별 실패 코드와 iframe/바인딩/가림 수치, pre/post·pair·request만 기록한다. `title-overlay-top-structure/competing/membership` 계열은 상위 표면, `title-overlay-obstruction`은 프레임 적중점, `title-overlay-child-*`는 원래 자식 문서의 응답·화면·ID, `title-overlay-request-expired`는 요청 연속성을 본다. 실제 제목·원문·ID·URL·HTML은 제외한다. 이미 제출했는지 불명확하면 다시 제출하지 않는다.
+
 ## Phase 2.3.8 · 직접 누른 ⋮의 pointerdown과 click 구분
 
 1. **사이트와 무관한 실기 계측(선택):** 로컬 Chrome에서 `tests/fixtures/phase238-pointer.html`을 열고 시험 버튼을 변형키 없이 한 번 누른다. 생성자 점검 문구는 **합성** 검사다. 그 아래 trusted pointerdown/click 두 줄에서 primary, pointerType, button, 변형키와 같은 ID 여부만 본다. 페이지는 네트워크·저장을 사용하지 않으며 제품 성공 판정이 아니다.
