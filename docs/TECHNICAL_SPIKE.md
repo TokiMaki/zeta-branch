@@ -1,5 +1,11 @@
 # 기술 검증 계획
 
+## Phase 2.3.15 · 래퍼 수명까지 포함한 제품 경로
+
+2.3.14 실측은 accepted-input, pinned=true 상태에서 dialog-reused였다. 같은 메뉴 host와 중립 focus는 기존 객체이고, shade/box 및 내부는 제목 수정 이후 생성된다. BODY/host/focus/shade/box의 자식 수는 16/3/1/1/3, 적중은 창 내부 1 + 신규 shade 4다. 종전 fixture는 focus까지 새로 생성해 이 차이를 놓쳤다.
+
+기존 패널 → 서비스 워커 → 콘텐츠 진입점의 매개변수 fixture에 같은 host·focus를 두 단계 이전부터 유지하고 F12 입력 구성을 넣었다. 수정 전에는 focus-unverified가 재현됐고, 수정 후에는 입력·완료 각 1회 후 목록 재진입과 동일 대상의 새 제목을 확인했다. 부가 버튼·삭제·최종 이어하기는 0회다. 최초에 내용이 있던 래퍼, 기존 입력 재사용, 대상 ID 불일치를 같은 흐름에서 차단했다. 실제 초기 focus의 비어 있음과 형제 순서는 사후 진단만으로 확정할 수 없다. 새 빌드의 실제 Chrome 계정 검증은 하지 않았다.
+
 ## Phase 2.3.14 · 사용자 실패에서 출발한 제목창 인계 검증
 
 기존 제품 통합 fixture의 전체 F12 입력 묶음에 실측 조상을 결합했다: 제목창·배경·포커스 래퍼·host·BODY의 자식 수 3/1/1/3/16. 표식 있는 수정 전 fixture는 실제와 같은 depth 2의 reject(tabindex, other-attribute), plain box, conflicts 없음, observedAddon=true, 4/1/1/1/1(visible/fields/cancel/complete/extras)을 냈다. 표식만 제거해도 focus-unverified였다.

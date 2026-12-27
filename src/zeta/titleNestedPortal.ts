@@ -12,6 +12,13 @@ export function nestedTitlePortal(doc:Document,old:WeakSet<Element>|null,roots:E
     ownerOK:()=>boolean,hits:()=>Array<Element|null>){
   const children=new Map(roots.filter(e=>e.childElementCount<=64).map(e=>[e,[...e.children]]));
   let menuAtEdit:Branch|null=null;let pin:Branch|null=null,expectDialog=false,editBaseline:WeakSet<Element>|null=null;
+  // 기존 focus는 '이전 객체'라는 이유만으로 신뢰하지 않는다. 초기/편집 직전 둘 다 비어 있던
+  // 동일 슬롯의 중립 DIV만 후보가 된다. 외부 확장 표시 bis_skin_checked는 증거로 쓰지 않는다.
+  const quiet=(e:Element)=>e.localName==='div'&&neutralFocus(e)&&
+    [...e.childNodes].every(n=>n.nodeType===3&&!n.textContent?.trim());
+  const shape=(e:Element)=>JSON.stringify(['tabindex','class','id','style'].map(k=>e.getAttribute(k)));
+  const initial=new WeakMap<Element,string>(),atEdit=new WeakSet<Element>();
+  if(old)for(const peers of children.values())for(const e of peers)if(old.has(e)&&quiet(e))initial.set(e,shape(e));
   // BODY > host > [focus] > shade > dialog. focus는 오직 현재 편집에서 증명한 객체이며 마스크가 아니다.
   function shortPath(box:Element){
     const shade=box.parentElement,middle=shade?.parentElement;if(!shade||!middle)return null;
@@ -35,10 +42,14 @@ export function nestedTitlePortal(doc:Document,old:WeakSet<Element>|null,roots:E
     if(!pin.short&&(!expectDialog||!editBaseline||pin.dialog||pin.box.isConnected||pin.layers.some(e=>e.isConnected)))return bad('dialog-transition');
     if(pin.short&&(pin.host!==host||pin.box!==box||!same(pin.layers,layers)))return bad('dialog-swapped');
     const freshHost=pin.short?!!pin.newHost:!roots.includes(host),editObjects=pin.short?pin.editObjects:editBaseline;
-    if(!editObjects||editObjects.has(box)||layers.some(e=>editObjects.has(e)||old.has(e))||freshHost&&editObjects.has(host)||
-      [...box.querySelectorAll('*')].some(e=>editObjects.has(e)))return bad('dialog-reused');
+    const reused=!!focus&&!!editObjects&&(old.has(focus)||editObjects.has(focus));
+    if(!editObjects||old.has(shade)||editObjects.has(shade)||editObjects.has(box)||freshHost&&editObjects.has(host)||
+      reused&&(host!==menuAtEdit?.host||!atEdit.has(focus!)||initial.get(focus!)!==shape(focus!))||
+      [...box.querySelectorAll('*')].some(e=>old.has(e)||editObjects.has(e)))return bad('dialog-reused');
     if(!same([...doc.body.children].filter(e=>!freshHost||e!==host),roots))return bad('competing-root');
-    if(freshHost?host.childElementCount!==1:!children.has(host)||!same([...host.children].filter(e=>e!==outer),children.get(host)!))return bad('dialog-host');
+    // 기존 focus는 host의 원래 자식이므로 비교에서 빼지 않는다. 새 outer만 제외한다.
+    const peers=[...host.children];
+    if(freshHost?host.childElementCount!==1:!children.has(host)||!same(reused?peers:peers.filter(e=>e!==outer),children.get(host)!))return bad('dialog-host');
     if(!pin.short&&host!==pin.host&&!same([...pin.host.children],children.get(pin.host)??[]))return bad('dialog-transition');
     if(box.querySelectorAll('*').length>128)return bad('surface-limit');
     const now=doc.body.querySelectorAll('*');if(now.length>12000)return bad('baseline-limit');
@@ -98,7 +109,11 @@ export function nestedTitlePortal(doc:Document,old:WeakSet<Element>|null,roots:E
     read:(box:Element,dialog:boolean,samples:Array<Element|null>)=>inspect(box,dialog,samples),
     claim(box:Element){const v=inspect(box,false,hits()).value;if(!v)return false;pin=v;return true;},
     armed(box:Element){if(!pin||pin.dialog||pin.box!==box)return;const all=doc.body.querySelectorAll('*');
-      if(all.length<=12000){menuAtEdit=pin;editBaseline=new WeakSet([...all]);expectDialog=true;}},
+      if(all.length<=12000){menuAtEdit=pin;editBaseline=new WeakSet([...all]);expectDialog=true;
+        const peers=children.get(pin.host),menuOuter=pin.layers[pin.layers.length-1];
+        if(peers&&same([...pin.host.children].filter(e=>e!==menuOuter),peers))
+          for(const e of peers)if(initial.has(e)&&quiet(e)&&initial.get(e)===shape(e))atEdit.add(e);
+      }},
     bound(box:Element,dialog:boolean){if(!pin)return true;const v=inspect(box,dialog,hits()).value;if(!v)return false;pin=v;
       if(dialog){expectDialog=false;editBaseline=null;}return true;},
     mask:(box:Element,e:Element|null)=>!!e&&pin?.box===box&&(pin.short?e===pin.layers[0]:pin.layers.slice(1).includes(e)),
