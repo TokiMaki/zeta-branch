@@ -78,7 +78,7 @@ export interface BranchComparison {
   repeatedAnchor:boolean; candidate:boolean; changed:boolean;
 }
 export interface BranchAttemptView {
-  alias:number; at:number; sourceStatus:SourceStatus; sourceScreen:Screen; commandScope:BranchScope;
+  recoveryStop?:'time-limit'|'retry-limit'|'window-changed';rightClickVerified?:boolean;alias:number; at:number; sourceStatus:SourceStatus; sourceScreen:Screen; commandScope:BranchScope;
   anchorIndex:number|null; link:LinkEvidence; sourceRange:Range; sourceCollectedAt:number|null; sourceIdCount:number;
   effectiveAnchorIndex?:number|null; anchorEvidence?:AnchorEvidence;
   indirectRowIndex?:number|null; comparison:BranchComparison|null; screenChanged:boolean; blockedByNavigation:boolean;
@@ -90,7 +90,7 @@ function sourceRow(sample:BranchSample|null,sig:BranchSignal){
 }
 function knownId(r:Row){return r.normalized && !!r.idHash;}
 function knownText(r:Row){return r.textLength>0 && !!r.textHash;}
-export function compareBranch(source:BranchSample,after:BranchSample,anchor:number|null,evidence:AnchorEvidence=anchor===null?'none':'direct',blocked=false):BranchComparison {
+export function compareBranch(source:BranchSample,after:BranchSample,anchor:number|null,evidence:AnchorEvidence=anchor===null?'none':'direct',blocked=false,pairedRightClick=false):BranchComparison {
   const a=source.capture,b=after.capture,left=a.rows.filter(r=>!r.special),right=b.rows.filter(r=>!r.special);
   const old=left.find(r=>r.index===anchor),next=right.find(r=>r.index===anchor);
   const comparison=compareSnapshots({id:'A',name:'',capture:a,createdAt:a.collectedAt},{id:'B',name:'',capture:b,createdAt:b.collectedAt});
@@ -126,7 +126,7 @@ export function compareBranch(source:BranchSample,after:BranchSample,anchor:numb
   const indirect=evidence==='indirect-contextmenu';
   const distinctIds=(rows:Row[])=>new Set(rows.filter(knownId).map(r=>r.idHash)).size;
   // 잘린 중간 분기와 별개다. 관찰창 전체의 일대일 대응·독립적인 ID 교체만 말단 근거로 쓴다.
-  const sameTailWindow=indirect && anchor!==null && source.range!==null && after.range!==null &&
+  const sameTailWindow=(indirect||pairedRightClick) && anchor!==null && source.range!==null && after.range!==null &&
     source.range[1]===anchor && after.range[1]===anchor && source.range[0]===after.range[0] &&
     prefixComplete && commonPairs===source.total && commonPairs===after.total;
   const oldIds=new Set(leftCommon.map(r=>r.idHash));
@@ -139,10 +139,10 @@ export function compareBranch(source:BranchSample,after:BranchSample,anchor:numb
     distinctTexts<(sameTailWindow?3:2)?'few-texts':
     commonIdChanges<2 || commonIdChanges!==commonPairs || (indirect && (distinctIds(leftCommon)<2 || distinctIds(rightCommon)<2))?'id-evidence':
     shortening?(indirect?'indirect-candidate':'direct-candidate'):
-    sameTailWindow?(tailIds?'indirect-tail-candidate':'id-evidence'):
+    sameTailWindow?(tailIds?(indirect?'indirect-tail-candidate':'direct-candidate'):'id-evidence'):
     !indirect && firstMismatchAfter!==null?'direct-candidate':'shape';
   const candidate=decision==='direct-candidate' || decision==='indirect-candidate' || decision==='indirect-tail-candidate';
-  const branchShape=!candidate?'unknown':shortening?'middle':decision==='indirect-tail-candidate'?'observed-tail':'diverged';
+  const branchShape=!candidate?'unknown':shortening?'middle':sameTailWindow?'observed-tail':'diverged';
   const changed=rootChanged || documentChanged || frameChanged || contextChanged || idMismatches>0 ||
     comparison.details.some(d=>d.textMatch===false) || comparison.onlyA.length>0 || comparison.onlyB.length>0 ||
     (comparison.alignment==='undetermined' && (source.range?.[0]!==after.range?.[0] || source.range?.[1]!==after.range?.[1]));
@@ -160,7 +160,13 @@ function continuous(p:RecentRightClick,s:BranchSample|null){
     s.scope.session!==p.scope.session || s.capture.contextHash!==p.contextHash)return false;
   return s.capture.rows.some(r=>r.index===p.rowIndex && !r.special && knownId(r) && r.idHash===p.idHash && r.textHash===p.textHash);
 }
-type Attempt={view:BranchAttemptView;source:BranchSample|null;sealed:boolean};
+type Attempt={view:BranchAttemptView;source:BranchSample|null;sealed:boolean;retry?:{first:BranchSample;checks:number;at:number}};
+function sameIncompleteWindow(first:BranchSample,next:BranchSample){
+  const x=first.scope,y=next.scope,a=first.capture,b=next.capture;
+  return x.root===y.root&&x.documentId===y.documentId&&x.frameId===y.frameId&&x.session===y.session&&!!a.contextHash&&a.contextHash===b.contextHash&&
+    !next.limited&&a.rows.length===b.rows.length&&a.rows.every((r,i)=>{const n=b.rows[i];return r.index===n.index&&r.special===n.special&&
+      r.activeSlide===n.activeSlide&&r.slideCount===n.slideCount&&r.textLength===n.textLength&&r.textHash===n.textHash&&(!r.idHash||r.idHash===n.idHash);});
+}
 export class BranchObservation {
   private phase:BranchPhase='idle';
   private events:BranchInteraction[]=[];
@@ -191,6 +197,8 @@ export class BranchObservation {
     const linked=!!row && !!sig.row && !row.special && !sig.row.special && !!row.idHash && row.idHash===sig.row.idHash;
     const link:LinkEvidence=linked?'captured-id':sig.row?'direct-row':'none';
     const recentBasis=sourceStatus==='fresh'?this.indirectBasis(sig,screen,source,now):null;
+    const right=this.recent;
+    const paired=!!right&&sig.kind==='click'&&sig.command&&sig.scope==='chat'&&sig.token===right.token&&sig.seq===right.seq+1&&sig.at>=right.at&&sig.at-right.at<RIGHT_CLICK_AGE&&continuous(right,source)&&sourceStatus==='fresh'&&(sig.row?linked&&sig.row.index===right.rowIndex:liveBasisVerified&&!!recentBasis);
     this.recent=null;
     const last=this.events.at(-1);
     if(sig.kind==='click' && last?.kind==='click' && sig.at-last.at>=0 && sig.at-last.at<500 && last.scope===sig.scope && last.rowIndex===(sig.row?.index??null) &&
@@ -214,7 +222,7 @@ export class BranchObservation {
     const conflict=anchorIndex!==null && recentBasis!=null && anchorIndex!==recentBasis.index;
     const anchorEvidence:AnchorEvidence=conflict?'conflict':anchorIndex!==null?'direct':indirectRowIndex!==null?'indirect-contextmenu':'none';
     const effectiveAnchorIndex=conflict?null:anchorIndex??indirectRowIndex;
-    this.attempt={source, sealed:false,view:{alias:++this.attemptSequence,at:sig.at,sourceStatus,sourceScreen:source?'chat':screen,
+    this.attempt={source, sealed:false,view:{rightClickVerified:paired,alias:++this.attemptSequence,at:sig.at,sourceStatus,sourceScreen:source?'chat':screen,
       commandScope:sig.scope,anchorIndex,link,indirectRowIndex,effectiveAnchorIndex,anchorEvidence,sourceRange:source?.range??null,sourceCollectedAt:source?.capture.collectedAt??null,
       sourceIdCount:source?.capture.rows.filter(knownId).length??0,comparison:null,screenChanged:false,blockedByNavigation:false}};
     this.phase='command-observed';
@@ -231,20 +239,39 @@ export class BranchObservation {
       if(screen==='saved-rooms' || screen==='preview')v.blockedByNavigation=true;
       this.phase='waiting-after';return;
     }
+    if(a.retry&&after){const r=a.retry;
+      if(now-r.at>=4000||r.checks>=2||!sameIncompleteWindow(r.first,after)){v.recoveryStop=now-r.at>=4000?'time-limit':r.checks>=2?'retry-limit':'window-changed';a.sealed=true;a.retry=undefined;this.phase='insufficient';return;}
+      r.checks++;if(after.capture.collectedAt<=r.first.capture.collectedAt){this.phase='waiting-after';return;}
+    }
     if(!after || after.capture.collectedAt<=v.at){this.phase='waiting-after';return;}
     if(!a.source || v.sourceStatus!=='fresh'){this.phase='insufficient';return;}
-    const c=compareBranch(a.source,after,v.effectiveAnchorIndex??null,v.anchorEvidence??'none',v.blockedByNavigation);
+    const c=compareBranch(a.source,after,v.effectiveAnchorIndex??null,v.anchorEvidence??'none',v.blockedByNavigation,v.rightClickVerified);
     v.screenChanged ||= c.documentChanged || c.frameChanged || c.contextChanged;
     v.comparison=c;
-    if(c.candidate){this.phase='comparable';a.sealed=true;}
+    if(c.candidate){this.phase='comparable';a.sealed=true;a.retry=undefined;}
     else if(!c.changed){this.phase='waiting-after';}
     else {
       this.phase='insufficient';
       // 간접 정책은 교체 직후 최초 관찰 표본만 판정한다. 이후 스크롤·대화 변화로 소급 승격하지 않는다.
-      if(v.anchorEvidence==='indirect-contextmenu' && (c.rootChanged || c.documentChanged || c.frameChanged))a.sealed=true;
+      if(v.anchorEvidence==='indirect-contextmenu' && (c.rootChanged || c.documentChanged || c.frameChanged)){
+        // 예외는 검증된 동일 창에서 기존 정상 행은 불변이고 미확인 ID만 채워지는 경우다.
+        const incomplete=v.rightClickVerified===true&&c.decision==='id-evidence'&&!c.rootChanged&&c.documentChanged&&!v.blockedByNavigation&&
+          !c.limited&&!!after.capture.contextHash&&c.pairedUnknownIds>0&&c.sourceUnknownIds===0&&c.commonPairs>=3&&
+          c.commonTextMatches===c.commonPairs&&c.commonIdChanges+c.pairedUnknownIds===c.commonPairs;
+        if(incomplete&&!a.retry)a.retry={first:after,checks:0,at:now};else if(!incomplete){a.sealed=true;a.retry=undefined;}
+      }
     }
   }
   // 명령 시점 표본은 현재 후보의 일시적인 등록 근거로만 제공한다.
+  matchesCurrent(s:BranchSample|null){
+    const a=this.attempt,v=a?.view;if(!s||!a?.source||!v?.comparison?.candidate||v.blockedByNavigation)return false;
+    const c=compareBranch(a.source,s,v.effectiveAnchorIndex??null,v.anchorEvidence??'none',v.blockedByNavigation,v.rightClickVerified);
+    return c.candidate&&c.decision===v.comparison.decision&&c.branchShape===v.comparison.branchShape;
+  }
+  retrying(){return !!this.attempt?.retry&&!this.attempt.sealed;}
+  originDoc(){return this.attempt?.source?.scope.documentId;}
+  originCapture(){return this.attempt?.source?.capture;}
+  holdable(now:number){this.expire(now);const a=this.attempt;return !!a?.source&&a.view.sourceStatus==='fresh'&&a.view.rightClickVerified===true&&a.view.commandScope==='chat'&&!a.view.blockedByNavigation&&(!a.sealed||a.view.comparison?.candidate===true);}
   confirmedOrigin(){return this.attempt?.sealed && this.attempt.view.comparison?.candidate?this.attempt.source?.capture:null;}
   view(now:number):BranchView {
     this.expire(now);return {active:true,phase:this.phase,recentRightClick:this.recent?{rowIndex:this.recent.rowIndex,at:this.recent.at}:null,events:this.events.map(e=>({...e})),attempt:this.attempt?{...this.attempt.view}:null};

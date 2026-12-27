@@ -1,10 +1,13 @@
+import {AutoBranchTrace,type SaveTrace} from './AutoBranchTrace';
+import {automaticOperation,autoEvidence} from '../../product/autoBranch';
+import {NextBranch} from './NextBranch';
 import {CheckpointSearch} from './CheckpointSearch';
 import type {SavedRequest} from '../../application/panel';
 import {useEffect,useRef,useState} from 'react';
 import type {Dashboard} from '../../application/observation';
 import {queryDashboard} from '../../application/panel';
 import {identify,compareMarks,evidence} from '../../product/identity';
-import {KEY,nextTitle,type Book,type Op} from '../../product/model';
+import {KEY,nextTitle,type Book,type Op,type Reservation} from '../../product/model';
 import {readBook,commit} from '../../product/repository';
 import {Scenes} from './Scenes';
 import {lastIndex,locate} from '../../product/scenes';
@@ -51,6 +54,39 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
   useEffect(()=>{let valid=true;const id=binding?.id,k='zeta.product.ignore.'+v?.tabId;
     if(id)void chrome.storage.session.get(k).then(x=>{if(valid&&x[k]===id)ignore(id);}).catch(()=>{});
     return ()=>{valid=false;};},[binding?.id,v?.tabId]);
+  const writes=useRef<Promise<void>>(Promise.resolve()),autoRun=useRef<{id:string;tries:number;last:Dashboard;done:boolean}|null>(null);
+  const [undo,setUndo]=useState<{plot:string;node:string;candidate:string;name:string;tab:number}|null>(null);
+  const [localTrace,setLocalTrace]=useState<SaveTrace|null>(null);
+  async function changeObservation(){
+    if(!currentPlot||!current||!v||v.tabId===null){toggle();return;}
+    const off=!!(v.observationIntent||v.observing),tab=v.tabId;
+    if(off)toggle();
+    try{const before=await readBook();await commit(before.revision,async()=>({kind:'observe-choice',plot:currentPlot.id,node:current,enabled:!off}));
+      if(!off&&alive.current&&latest.current?.tabId===tab)toggle();
+    }catch{if(alive.current)setFault(off?'이 탭의 관찰은 중지했지만 재방문 설정은 저장하지 못했어요.':'관찰 설정을 저장하지 못해 켜지 않았어요.');}
+  }
+  function reserve(plotId:string,node:string,plan:Reservation){
+    writes.current=writes.current.catch(()=>{}).then(async()=>{const previous=await readBook();await commit(previous.revision,async()=>({kind:'reserve',plot:plotId,node,plan}));}).catch(()=>{if(alive.current)setFault('이름 예약을 저장하지 못했어요. 출발 이야기에서 다시 입력하세요.');throw Error('예약 저장 실패');});void writes.current.catch(()=>{});
+  }
+  // 독립된 패널 표본에서만 재시도한다. 같은 렌더의 반복은 소비하지 않고 확정 저장만 완료 표시한다.
+  useEffect(()=>{const x=autoEvidence(v);if(!v||!x||!candidate||busy||saving||form||cross||!book||lock.current)return;
+    const before=v,prior=autoRun.current;
+    if(prior?.id===x.id&&(prior.done||prior.tries>=3||prior.last===before))return;
+    const run={id:x.id,tries:prior?.id===x.id?prior.tries+1:1,last:before,done:false};autoRun.current=run;
+    const serial=before.branchTrace?.serial??0;
+    let stage:'대기 중 변경 저장'|'리비전 확인'|'목적지 재수집'|'목적지 재검증'|'로컬 저장'='대기 중 변경 저장';
+    lock.current=true;setSaving(true);
+    void (async()=>{try{await writes.current;stage='리비전 확인';const base=await readBook();let command:Extract<Op,{kind:'branch'}>|null=null;
+      const next=await commit(base.revision,async()=>{stage='목적지 재수집';const fresh=await queryDashboard(true,before.tabId!);
+        if(!alive.current||latest.current?.tabId!==before.tabId||latest.current?.productBinding?.id!==x.id||!latest.current?.observationIntent)throw Error('대화 또는 관찰 상태가 달라졌어요.');
+        stage='목적지 재검증';command=automaticOperation(base,before,fresh);if(!command)throw Error('목적지 근거를 다시 확인할 수 없어요.');stage='로컬 저장';return command;});
+      if(!alive.current)return;const saved=next.plots.find(p=>p.edges.some(e=>e.candidate===x.id));const edge=saved?.edges.find(e=>e.candidate===x.id),node=saved?.nodes.find(n=>n.id===edge?.child);
+      if(!saved||!node)return;run.done=true;seq.current++;setBook(next);setLocalTrace({tab:before.tabId!,serial,saved:true,reason:'저장 확인'});
+      if(latest.current?.tabId===before.tabId&&latest.current?.productBinding?.id===x.id){switchPlot(saved.id);select(node.id);setUndo({plot:saved.id,node:node.id,candidate:x.id,name:node.title,tab:before.tabId!});setFault('');}
+    }catch{if(alive.current&&latest.current?.tabId===before.tabId){
+      const reason=stage+' 실패 · '+run.tries+'/3';setLocalTrace({tab:before.tabId!,serial,saved:false,reason});setFault('자동 등록 보류: '+reason+(run.tries<3?' · 다음 관찰에서 재확인합니다.':' · 수동 확인이 필요해요.'));}}
+    finally{lock.current=false;if(alive.current)setSaving(false);}})();
+  },[v,book?.revision,candidate,busy,saving,form,cross]);
   function switchPlot(id:string){setCross(null);pick(id);select('');travel(null);setForm(null);setNote('');try{sessionStorage.setItem(selectedKey,id);}catch{/* 선택 복원 없이 사용 가능 */}}
   function open(f:Form){
     setHint(f==='rename'?chosen?.titles?.hint??'':'');wantTitle(false);
@@ -62,7 +98,7 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
     if(!book||lock.current)return false;const editOrigin=frame.current?.v;lock.current=true;setSaving(true);setFault('');
     try{let op:Op|null=null;const next=await commit(book.revision,async()=>{op=await build();return op;});
       if(!alive.current)return false;seq.current++;setBook(next);setForm(null);setNote('이 기기에 저장했어요.');
-      if((op as Op|null)?.kind==='root'){const p=next.plots.at(-1)!;switchPlot(p.id);select(p.nodes[0].id);}
+      if((op as Op|null)?.kind==='root'){const p=next.plots.at(-1)!;switchPlot(p.id);select(p.nodes[0].id);refresh();}
       if((op as Op|null)?.kind==='branch'){const p=next.plots.find(p=>p.id===(op as Extract<Op,{kind:'branch'}>).plot)!;switchPlot(p.id);select(p.nodes.at(-1)!.id);}
       // 방금 성공한 저장에서만 권한을 만들고, 저장소를 읽거나 패널을 다시 열 때는 복원하지 않는다.
       const saved=op as Op|null;
@@ -132,22 +168,25 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
   const message=chat?(currentTitle?'현재 · '+currentTitle:candidate?'새 분기 · 등록 대기':match.ambiguous||match.insufficient?'현재 이야기를 확인할 수 없어요':'등록되지 않은 대화'):v?.screen==='preview'?'저장 대화 미리보기':v?.screen==='saved-rooms'?'저장 대화 목록':'제타에서 대화를 열어 주세요.';
   return <main className="story"><header><div><h1>Zeta Branch</h1></div><button onClick={()=>setSettings(!settings)} aria-expanded={settings}>설정</button></header>
     {settings&&<section className="surface"><h2>로컬 설정</h2><p>메시지 원문은 저장하지 않아요. 직접 입력한 이름·선택과 제한된 ID 지문만 이 기기에 보관해요. 지문도 민감한 자료이며 확장을 제거하면 기록이 사라질 수 있어요.</p><label><input type="checkbox" checked={sequential} onChange={e=>setSequential(e.target.checked)}/>비교용: 연결한 제목 대신 목록 순서대로 탐색</label><button onClick={diagnostics}>개발자 진단 열기</button></section>}
-    <p className="chip" role="status">{message}</p><div className="actions"><button disabled={busy||v?.tabId==null} onClick={toggle}>{v?.observationIntent||v?.observing?'관찰 중지':'관찰 시작'}</button><button disabled={busy} onClick={()=>{refresh();if(!book)void reload();}}>다시 확인</button></div>
-    {!v?.observationIntent&&!v?.observing&&<p>관찰을 시작하면 열린 패널에서 분기 동작을 확인해요. 관계는 직접 등록할 때만 저장돼요.</p>}
+    <p className="chip" role="status">{message}</p><details className="observe-tools"><summary>관찰 관리</summary><AutoBranchTrace view={v} local={localTrace} savedChild={!!undo&&current===undo.node}/><div className="actions"><button disabled={busy||v?.tabId==null} onClick={()=>void changeObservation()}>{v?.observationIntent||v?.observing?'관찰 중지':'관찰 시작'}</button><button disabled={busy} onClick={()=>{refresh();if(!book)void reload();}}>다시 확인</button></div></details>
+    {!v?.observationIntent&&!v?.observing&&<p>등록된 이야기에서는 열린 패널이 분기를 관찰해요. 직접 중지했다면 ‘관찰 시작’으로 다시 켜세요.</p>}
+    {(v?.observationIntent||v?.observing)&&<small>{v.observing?'분기 관찰 켜짐':'분기 관찰 대기'}</small>}
+    {undo&&undo.tab===v?.tabId&&book?.plots.some(p=>p.id===undo.plot&&p.edges.some(e=>e.candidate===undo.candidate))&&<p role="status">‘{undo.name}’ 분기가 추가됐어요. <button disabled={saving} onClick={()=>{void mutate(async()=>({kind:'undo-auto',plot:undo.plot,node:undo.node,candidate:undo.candidate})).then(ok=>{if(ok){setUndo(null);ignore(undo.candidate);select('');setNote('자동으로 추가한 로컬 분기만 취소했어요. 제타 대화는 그대로예요.');}});}}>실행 취소</button></p>}
     {v?.waitingForWindow&&<p>일시 정지 · 이 창으로 돌아오면 다시 확인해요.</p>}
     {(fault||warning)&&<p role="alert" className="alert">{fault||warning}</p>}{note&&<p role="status">{note}</p>}
     {chat&&!current&&(match.ambiguous||match.insufficient)&&<p>지금 보이는 메시지로는 이야기를 구별할 수 없어요. 이전에 등록할 때 보았던 일반 메시지가 여러 개 보이도록 이동한 뒤 ‘다시 확인’을 눌러 주세요. 근거가 겹치지 않으면 새 플롯이나 수동 연결도 잠시 막아요.</p>}
     {currentPlot&&plot&&currentPlot.id!==plot.id&&<p>현재 대화는 다른 플롯 ‘{currentPlot.name}’에 있어요. <button onClick={()=>switchPlot(currentPlot.id)}>현재 플롯 보기</button></p>}
     {!book&&!fault&&<p>로컬 이야기를 읽고 있어요…</p>}
     {book&&!plot&&<section className="surface empty"><small className="eyebrow">첫 번째 플롯</small><h2>첫 번째 이야기를 시작해 보세요.</h2><p>현재 제타 대화를 등록하면 여기서 갈라지는 이야기를 한눈에 볼 수 있어요.</p><button className="primary" disabled={!allow} onClick={()=>open('root')}>현재 대화 등록</button></section>}
-    {plot&&chosen&&<><div className="plotbar"><label>내 플롯<select aria-label="플롯 선택" value={plot.id} onChange={e=>switchPlot(e.target.value)}>{plots.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></label><button disabled={!allow} onClick={()=>open('root')}>새 플롯</button></div>
+    {plot&&chosen&&<><div className="plotbar"><label>이야기 모음<select aria-label="이야기 모음 선택" value={plot.id} onChange={e=>switchPlot(e.target.value)}>{plots.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></label><button disabled={!allow} onClick={()=>open('root')}>새 플롯</button></div>
+      {currentPlot?.id===plot.id&&current&&v?.autoSlot&&<NextBranch key={plot.id+current+v.autoSlot} plan={currentPlot.nodes.find(n=>n.id===current)?.plans?.find(r=>r.slot===v.autoSlot)??{slot:v.autoSlot,name:'',link:false}} change={plan=>reserve(plot.id,current,plan)}/>}
       <Scenes key={plot.id} book={book!} plot={plot} view={v} current={current} selected={plot.scenes.some(s=>s.id===selected)||/^(start|entry|fork):/.test(selected)?selected:chosen.id} select={id=>{setCross(null);select(id);setForm(null);}} save={mutate} saving={saving} find={sc=>startSearch(sc.node,sc.id)}/>
       {!plot.scenes.some(s=>s.id===selected)&&!/^(start|entry|fork):/.test(selected)&&<section className="surface"><small className="eyebrow">선택한 이야기</small><h2>{chosen.title}</h2><p>{from?from.title+' · '+(edge?.anchor!=null?edge.anchor+'번 메시지에서 분기':'사용자가 지정한 갈래'):'이 플롯의 시작 이야기'}</p>
-      {edge&&<><span className="chip">{edge.method==='confirmed'?'감지 후 사용자 확인':'사용자 직접 등록'}</span>{edge.choice&&<p>{edge.choice}</p>}{edge.origin&&edge.method==='manual'&&<p>최초 감지 후 확인한 출발: {plot.nodes.find(n=>n.id===edge.origin!.parent)?.title} · #{edge.origin.anchor}. 지금 표시한 연결은 사용자가 재지정했어요.</p>}</>}
+      {edge&&<><span className="chip">{edge.method==='auto'?'자동 감지한 분기':edge.method==='confirmed'?'감지 후 사용자 확인':'사용자 직접 등록'}</span>{edge.choice&&<p>{edge.choice}</p>}{edge.origin&&edge.method==='manual'&&<p>{edge.origin.automatic?'최초 자동 감지 출발':'최초 감지 후 확인한 출발'}: {plot.nodes.find(n=>n.id===edge.origin!.parent)?.title} · #{edge.origin.anchor}. 지금 표시한 연결은 사용자가 재지정했어요.</p>}</>}
       {chosen.titles?.hint&&<p>연결된 탐색 제목: {chosen.titles.hint}</p>}
-      {chosen.titles?.pending&&<p>제타 제목 적용 대기: {chosen.titles.pending} {!cross&&!saving&&<button disabled={v?.tabId==null} onClick={()=>startSearch(chosen.id,undefined,true)}>대상 확인 및 제목 적용 안내</button>}</p>}
+      {chosen.titles?.pending&&<p>제타 제목 적용 대기: {chosen.titles.pending} · 제목 연동 대기 {!cross&&!saving&&<button disabled={v?.tabId==null} onClick={()=>startSearch(chosen.id,undefined,true)}>대상 확인 및 제목 적용 안내</button>}</p>}
       <div className="actions"><button onClick={()=>open('rename')}>이름 편집</button>{chosen.id!==current&&<button className="primary" disabled={v?.tabId==null} onClick={()=>startSearch(chosen.id)}>이 대화로 이동</button>}</div></section>}
-      <details><summary>플롯 및 기록 관리</summary><div className="actions"><button onClick={()=>open('plot')}>플롯 이름 변경</button><button disabled={!allow} onClick={()=>open('manual')}>현재 대화 수동 연결</button><button disabled={!current} onClick={()=>void learn()}>현재 식별 근거 갱신</button><button onClick={()=>open('drop-node')}>선택 이야기 삭제</button><button onClick={()=>open('drop-plot')}>플롯 삭제</button></div></details></>}
+      <details><summary>이야기 모음 및 기록 관리</summary><div className="actions"><button onClick={()=>open('plot')}>플롯 이름 변경</button><button disabled={!allow} onClick={()=>open('manual')}>기존 대화 연결</button><button disabled={!current} onClick={()=>void learn()}>현재 식별 근거 갱신</button><button onClick={()=>open('drop-node')}>선택 이야기 삭제</button><button onClick={()=>open('drop-plot')}>플롯 삭제</button></div></details></>}
     {candidate&&!form&&<section className="surface candidate"><h2>새로운 분기를 감지했어요</h2><p>출발: {nodes.find(n=>n.id===source)?.title} · {binding!.anchor}번 메시지 · {binding!.shape==='observed-tail'?'마지막 관찰 메시지':binding!.shape==='middle'?'중간 메시지':'기준점 확인'} · {binding!.basis==='direct'?'직접 근거':'우클릭 간접 근거'}</p><div className="actions"><button onClick={()=>{ignore(binding!.id);void chrome.storage.session.set({['zeta.product.ignore.'+v?.tabId]:binding!.id}).catch(()=>setFault('무시 상태를 이번 화면에서만 유지합니다.'));}}>무시</button><button className="primary" onClick={()=>open('candidate')}>분기 확인</button></div></section>}
     {v?.recentCandidate&&ignored!==v.recentCandidate.id&&!candidate&&!current&&chat&&!form&&<p>이전 후보 요약만으로 관계를 저장하지 않아요. 출발을 아는 경우 수동으로 연결할 수 있어요.</p>}
     {cross&&<CheckpointSearch key={cross.run} request={cross}

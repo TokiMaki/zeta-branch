@@ -15,7 +15,7 @@ export function parseReview(value:unknown,now=Date.now()):Review|null {
     !integer(v.at) || v.at>now || now-v.at>=REVIEW_TTL || !integer(v.anchor) ||
     !(v.shape==='middle'||v.shape==='observed-tail'||v.shape==='diverged') || !(v.evidence==='direct'||v.evidence==='indirect-contextmenu') ||
     !(v.reason==='direct-candidate'||v.reason==='indirect-candidate'||v.reason==='indirect-tail-candidate') ||
-    (v.reason==='direct-candidate')!==(v.evidence==='direct') || (v.shape==='observed-tail')!==(v.reason==='indirect-tail-candidate') ||
+    (v.reason==='direct-candidate')!==(v.evidence==='direct') || (v.reason==='indirect-tail-candidate'&&v.shape!=='observed-tail')||(v.reason==='indirect-candidate'&&v.shape==='observed-tail') ||
     !pair(v.before) || !pair(v.after) || !pair(v.common) || v.common[0]<Math.max(v.before[0],v.after[0]) ||
     v.common[1]!==v.anchor || v.anchor>Math.min(v.before[1],v.after[1]) || !integer(v.pairs) || v.pairs<2 || v.pairs>128 ||
     v.pairs!==v.common[1]-v.common[0]+1 || !integer(v.textMatches) || v.textMatches!==v.pairs || !integer(v.idChanges) || v.idChanges!==v.pairs ||

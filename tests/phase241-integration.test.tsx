@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+// 동일한 Product와 실제 background 메시지 수신기를 유지한다. 브라우저 문서·행·저장소만 시험 대역이다.
+import {act} from 'react';
+import {createRoot} from 'react-dom/client';
+import {afterEach,expect,it,vi} from 'vitest';
+import {App} from '../src/ui/diagnostics/App';
+import {Product} from '../src/ui/product/Product';
+import {queryDashboard} from '../src/application/panel';
+import {apply,KEY,parseBook} from '../src/product/model';
+import {evidence} from '../src/product/identity';
+import {setup} from './backgroundFixture';
+
+afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();vi.resetModules();});
+it.each(['빈 수집','검증 재시도','저장 경합','정상','패널 자동 조회','ID 정상화','범위 변화','지연 중 문서 교체','제한 시간 초과','미리보기 경유','연속 저장 실패'] as const)('같은 패널·탭에서 연속 및 형제 분기: %s',async mode=>{
+  const x=await setup(),initial=(await x.panel()).value!,sender={id:'ext',url:'chrome-extension://ext/sidepanel.html'};
+  let db=apply(parseBook(undefined),{kind:'root',name:'시험',title:'A',marks:evidence(initial.capture)},9000);
+  let from=0,to=12,offset=0,clock=Date.now(),badForce=false,writeRace=false,readCount=0,holdNext=false;let gate:ReturnType<typeof x.holdCapture>|undefined;
+  const tick=(n=10)=>{clock=Math.max(clock,Date.now())+n;vi.setSystemTime(clock);};
+  const hash=(n:number)=>n.toString(16).padStart(64,'0');
+  Object.assign(chrome.storage.local,{get:async()=>({[KEY]:db}),set:async(o:Record<string,unknown>)=>{db=parseBook(o[KEY]);}});
+  Object.assign(chrome.storage,{onChanged:{addListener:vi.fn(),removeListener:vi.fn()}});
+  Object.assign(chrome.windows,{getCurrent:async()=>({id:1,focused:true})});
+  let last=initial,mounted=false;
+  Object.assign(chrome.runtime,{sendMessage:async(m:{kind:string;force?:boolean})=>{const reply=await x.send(m,sender);if(m.kind==='query'&&!m.force&&reply.value)last=reply.value;return reply;}});
+  const event={addListener:vi.fn(),removeListener:vi.fn()};Object.assign(chrome.tabs,{onUpdated:event});
+  for(const target of [chrome.tabs.onRemoved,chrome.tabs.onActivated,chrome.windows.onFocusChanged])Object.assign(target,{removeListener:vi.fn()});
+  Object.defineProperty(navigator,'locks',{configurable:true,value:{request:async(_k:string,fn:()=>unknown)=>{
+    if(writeRace||mode==='연속 저장 실패'&&db.plots[0].edges.length===1){writeRace=false;db=apply(db,{kind:'rename',plot:db.plots[0].id,title:'다른 패널의 변경'});}return fn();}}});
+  const orig=x.sent.getMockImplementation()!;
+  x.sent.mockImplementation(async(id,m,target)=>{
+    if(m.kind==='capture'&&m.force&&target.documentId!=='top-doc'){
+      if(holdNext){holdNext=false;gate=x.holdCapture();}readCount++;tick();x.move(from,to);
+      if(badForce){badForce=false;return {ok:false};}
+    }return orig(id,m,target);
+  });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  const copied=vi.fn().mockResolvedValue(undefined);Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:copied}});
+  const host=document.createElement('div'),root=createRoot(host);
+  const poll=async()=>{
+    if(mode==='패널 자동 조회'){
+      if(!mounted){mounted=true;await act(async()=>root.render(<App product/>));}
+      else await act(async()=>{await vi.advanceTimersByTimeAsync(1810);});
+      return last;
+    }
+    const view=await queryDashboard();await act(async()=>root.render(<Product view={view} busy={false} warning="" diagnostics={()=>{}} refresh={()=>{}} toggle={()=>{}}/>));return view;};
+  const room=(seed:number,last:number,fresh:boolean)=>{tick();from=0;to=last;offset=seed;if(fresh)x.replace(0,last);else x.move(0,last);x.mapRows(r=>({...r,idHash:hash(offset+r.index)}));};
+  const fork=async(anchor:number)=>{
+    tick();const msg=x.signal();const row={...msg.row!,index:anchor,idHash:hash(offset+anchor)};
+    expect((await x.emit({...msg,kind:'contextmenu',seq:1,command:false,row})).ok).toBe(true);
+    tick();expect((await x.emit({...x.signal(),seq:2,row:null})).ok).toBe(true);
+  };
+  const edges=()=>db.plots[0].edges;
+  try{
+    await poll();
+    for(let i=1;i<=5;i++){
+      // A→B→C→D, A로 복귀 후 A→E 및 A→F. 같은 토큰에서 명령을 재생하지 않는다.
+      if(i>=4){room(0,12,true);await poll();}
+      const anchor=i<=3?11-i:8;
+      await fork(anchor);room(i*100,anchor,true);
+      if(i===2&&(mode==='빈 수집'||mode==='패널 자동 조회')){x.connection(false);const gap=await poll();expect(gap.observing).toBe(false);x.connection(true);}
+      if(i===2&&mode==='검증 재시도')badForce=true;
+      if(i===2){
+        if(mode==='저장 경합')writeRace=true;
+        if(mode==='ID 정상화'||mode==='범위 변화'){x.mapRows(r=>({...r,idHash:r.index===3?null:hash(offset+r.index),normalized:r.index!==3}));await poll();expect(edges()).toHaveLength(1);
+          if(mode==='범위 변화')from=2;tick();x.move(from,to);x.mapRows(r=>({...r,idHash:hash(offset+r.index)}));}
+        if(mode==='지연 중 문서 교체'){holdNext=true;await poll();expect(gate).toBeDefined();await gate!.entered;room(800,anchor,true);await act(async()=>gate!.release());}
+        if(mode==='제한 시간 초과'){x.connection(false);await poll();x.connection(true);tick(4100);}
+        if(mode==='미리보기 경유'){x.setScreen('preview');await poll();x.setScreen('chat');}
+      }
+      await poll();
+      for(let k=0;k<3&&edges().length<i;k++){tick(900);await poll();}
+      if(i===2&&['범위 변화','지연 중 문서 교체','제한 시간 초과','미리보기 경유','연속 저장 실패'].includes(mode)){
+        const reads=readCount;for(let j=0;j<3;j++){tick(400);await poll();}expect(edges(),mode).toHaveLength(1);
+        expect(readCount).toBe(reads);const trace=host.querySelector('details pre')?.textContent??'';
+        expect(trace).not.toContain('최근 실패: 없음');expect(trace).not.toMatch(/top-doc|replacement-|https?:|[a-f0-9]{64}/);return;
+      }
+      expect(edges(),i+'번째 분기').toHaveLength(i);
+      expect(edges()[i-1]).toMatchObject({method:'auto',parent:db.plots[0].nodes[i<=3?i-1:0].id,anchor});
+      expect(x.session['zeta.observe.1']).toBe(true);
+    }
+    expect(readCount).toBeGreaterThanOrEqual(5);expect(edges()).toHaveLength(5);
+    if(mode==='빈 수집'||mode==='검증 재시도'||mode==='저장 경합'||mode==='ID 정상화'){x.setScreen('preview');await poll();const copy=host.querySelector<HTMLButtonElement>('button[aria-label="최근 자동 분기 진단 복사"]')!;await act(async()=>copy.click());const t=copied.mock.calls.at(-1)?.[0] as string;expect(t).not.toMatch(/replacement-|https?:|[a-f0-9]{64}/);expect(t).not.toContain('최근 실패: 없음');expect(t).toContain('자동 저장: 저장 확인');}
+    if(mode==='저장 경합')expect(db.plots[0].name).toBe('다른 패널의 변경');
+  }finally{await act(async()=>root.unmount());Reflect.deleteProperty(navigator,'clipboard');}
+});

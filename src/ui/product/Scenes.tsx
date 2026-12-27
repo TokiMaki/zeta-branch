@@ -64,15 +64,15 @@ export function Scenes({book,plot,view:v,current,selected,select,find,save,savin
   }
   return <>
     {!plot.scenes.length&&plot.nodes.length===1&&<p>기억하고 싶은 순간을 기록해 보세요. 현재 대화에서 체크포인트를 추가하거나, 원하는 말풍선을 우클릭해 기록할 수 있어요.</p>}
-    <div className="scene-tools"><button disabled={!node} onClick={()=>startAdd(observed===null?null:atRow(v?.capture,observed))}>+ 체크포인트</button>
-      <button onClick={()=>{if(sc)link(sc,'fork');else{setAction({kind:'choose'});tell('');}}}>+ 분기</button></div>
+    <div className="scene-tools"><button disabled={!node} onClick={()=>startAdd(observed===null?null:atRow(v?.capture,observed))}>장면 저장</button>
+    </div>
     {node&&clicked&&<div className="mini">우클릭한 메시지 #{clicked.index} <button onClick={()=>startAdd(clicked)}>이 메시지를 체크포인트로 저장</button></div>}
     {v?.sceneRejectedIndex!=null&&<p className="mini">우클릭한 #{v.sceneRejectedIndex} 행의 ID 또는 활성 답변을 확인할 수 없어 기록하지 않았어요.</p>}
     {node&&!v?.observing&&<small>말풍선 우클릭을 기록하려면 관찰을 시작하세요.</small>}
     <Tree plot={plot} current={node?.id??null} selected={selected} select={id=>{select(id);setAction(null);tell('');}}/>
     {point&&<section className="surface scene-detail"><small>이야기 경로 · {plot.nodes.find(n=>n.id===point.lane)?.title}</small><h2>{point.label}</h2><p>{point.kind==='start'?'이 플롯에 등록된 첫 갈래예요.':point.kind==='entry'?'이 갈래를 만든 출발 장면이에요. 같은 번호가 다른 대화에서 같은 장면임을 뜻하지 않아요.':'이 위치에서 다른 갈래가 시작됐어요. 기록된 체크포인트가 아니므로 장면 이동은 제공하지 않아요.'}</p></section>}
     {sc&&<section className="surface scene-detail"><small>체크포인트 · {plot.nodes.find(n=>n.id===sc.node)?.title} · #{sc.index}</small><h2>{sc.title}</h2>{sc.memo&&<p>{sc.memo}</p>}
-      <div className="actions"><button disabled={tab===null} onClick={()=>void go(sc)}>이 장면으로 이동</button><button disabled={tab===null} onClick={()=>link(sc,'fork')}>여기서 분기하기</button><button disabled={tab===null} onClick={()=>link(sc,'existing')}>기존 이야기 연결</button>
+      <div className="actions"><button disabled={tab===null} onClick={()=>void go(sc)}>이 장면으로 이동</button><details><summary>연결 관리</summary><button disabled={tab===null} onClick={()=>link(sc,'fork')}>여기서 분기하기</button><button disabled={tab===null} onClick={()=>link(sc,'existing')}>기존 이야기 연결</button></details>
       <button onClick={()=>{setTitle(sc.title);setMemo(sc.memo);setAction({kind:'edit',id:sc.id});}}>이름 및 메모 편집</button><button onClick={()=>setAction({kind:'drop',id:sc.id})}>체크포인트 삭제</button></div></section>}
     {action&&<section className="surface scene-detail" aria-label="장면 작업">
       {action.kind==='choose'?<><p>{plot.scenes.length?'출발 체크포인트를 선택하세요.':'먼저 출발할 체크포인트를 기록하세요.'}</p>{plot.scenes.map(s=><button key={s.id} onClick={()=>{select(s.id);link(s,'fork');}}>{s.title} · #{s.index}</button>)}</>:

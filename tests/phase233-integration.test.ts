@@ -265,7 +265,7 @@ it.each([...labelModes,...containerModes,...dialogModes,...nestedModes,'success'
   try{
     const view=['edit-missing-top','edit-unbound-origin'].includes(mode)?{...v,frames:v.frames.filter(f=>f.frameId!==0)}:v;
     await act(async()=>root.render(createElement(Product,{view,busy:false,refresh:()=>{},toggle:()=>{},diagnostics:()=>{},warning:''})));
-    await click(editing?'이름 편집':'현재 대화 수동 연결');const form=host.querySelector('[aria-label="등록 및 편집"]')!;
+    await click(editing?'이름 편집':'기존 대화 연결');const form=host.querySelector('[aria-label="등록 및 편집"]')!;
     if(editing){const field=form.querySelector('input')!;await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field,'분기 1');field.dispatchEvent(new Event('input',{bubbles:true}));});}else{const select=form.querySelector('select')!;await act(async()=>{select.value=book.plots[0].nodes[0].id;select.dispatchEvent(new Event('change',{bubbles:true}));});}
     const check=form.querySelector<HTMLInputElement>('[type="checkbox"]')!;expect(check.checked).toBe(false);
     if(!unchecked)await act(async()=>check.click());

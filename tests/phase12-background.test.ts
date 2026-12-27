@@ -524,3 +524,20 @@ it.each(['success','wrong-old-approval','wrong-new-approval','identity-changed',
  expect(await call()).toMatchObject({stage:mode==='success'?'title-confirmed':'stopped',count:2});expect(x.localSet).toHaveBeenCalledTimes(mode==='success'?1:0);
  expect(x.sent.mock.calls.filter(c=>c[1].kind==='saved-title-authorize')).toHaveLength(1);expect(x.sent.mock.calls.some(c=>c[1].kind==='saved-final')).toBe(false);
 });
+
+it('2.4 새 탭에서는 등록된 채팅에만 자동 관찰하고, 명시 중지는 조회·새로고침·패널 재접속으로 해제되지 않는다',async()=>{
+  const x=await setup(),initial=(await x.panel()).value!;
+  const b=apply(parseBook(undefined),{kind:'root',marks:evidence(initial.capture),title:'출발',name:'모음'},Date.now()-1000);
+  Object.assign(chrome.storage.local,{get:async()=>({[KEY]:b})});delete x.session['zeta.observe.1'];
+  const ready=(await x.panel()).value!;expect(ready).toMatchObject({observationIntent:true,observing:true});expect(ready.autoSlot).toMatch(/^[a-f0-9-]{36}$/);
+  const d=await observedFork(x,10,400,0,10);expect(d.branch?.attempt?.rightClickVerified).toBe(true);expect(d.autoSlot).toBe(ready.autoSlot);
+  await x.panel('toggle',false);x.changeRoot();await x.restart();expect((await x.panel()).value).toMatchObject({observationIntent:false,observing:false});
+  x.activate(2);x.replace(0,10);expect((await x.panel()).value).toMatchObject({observationIntent:false,observing:false});expect(x.localSet).not.toHaveBeenCalled();
+});
+
+it('2.4 이야기에서 저장한 중지 의사는 새 세션이나 다른 관찰 중인 탭에서도 자동으로 되살리지 않는다',async()=>{
+ const x=await setup(),v=(await x.panel()).value!,b=apply(parseBook(undefined),{kind:'root',name:'모음',title:'원본',marks:evidence(v.capture)},0);
+ const paused=apply(b,{kind:'observe-choice',plot:b.plots[0].id,node:b.plots[0].nodes[0].id,enabled:false});Object.assign(chrome.storage.local,{get:async()=>({[KEY]:paused})});
+ expect((await x.panel()).value).toMatchObject({observationIntent:false,observing:false});delete x.session['zeta.observe.1'];x.changeRoot();await x.restart();
+ expect((await x.panel()).value).toMatchObject({observationIntent:false,observing:false});x.activate(2);x.session['zeta.observe.2']=true;expect((await x.panel()).value).toMatchObject({observationIntent:false,observing:false});
+});

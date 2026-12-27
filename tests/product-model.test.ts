@@ -73,3 +73,21 @@ it('동시 편집 한 건만 반영하고 저장 실패·손상 복원에서 다
   await expect(commit(1,async()=>({kind:'remove',plot:b.plots[0].id}))).rejects.toThrow('저장 실패');
   expect(await readBook()).toEqual(b);s[KEY]={broken:true};await expect(commit(1,op)).rejects.toThrow('보존');expect(s).toEqual({diagnostic:'keep',[KEY]:{broken:true}});
 });
+
+it('2.4 예약 범위와 원자성: 다른 슬롯은 건드리지 않고 실패·기존 목적지·중복 후보에서 소비하지 않는다',async()=>{
+  let b=root();const plot=b.plots[0].id,parent=b.plots[0].nodes[0].id,one=crypto.randomUUID(),two=crypto.randomUUID();
+  const reserve=(slot:string,name:string,link:boolean)=>{b=apply(b,{kind:'reserve',plot,node:parent,plan:{slot,name,link}});};
+  reserve(one,'첫 이름',true);reserve(two,'다른 탭',false);
+  const x:Binding={id:crypto.randomUUID(),sourceAt:Date.now(),source:marks(1),dest:marks(2),anchor:5,shape:'middle',basis:'direct'};
+  const op={kind:'branch' as const,autoSlot:one,plot,parent,title:'',choice:'',marks:marks(2),binding:x};
+  expect(()=>apply(b,{...op,marks:marks(1)})).toThrow();expect(b.plots[0].nodes[0].plans).toHaveLength(2);
+  const long=apply(b,{kind:'reserve',plot,node:parent,plan:{slot:one,name:'🌙'.repeat(16),link:true}});const longChild=apply(long,op).plots[0].nodes.at(-1)!;expect(longChild.title).toBe('🌙'.repeat(16));expect(longChild.titles).toBeUndefined();
+  const original=structuredClone(b),local={get:async()=>({[KEY]:b}),set:async()=>{throw Error('quota');}};
+  vi.stubGlobal('chrome',{storage:{local}});vi.stubGlobal('navigator',{locks:{request:async(_k:string,f:()=>Promise<unknown>)=>f()}});
+  await expect(commit(b.revision,async()=>op)).rejects.toThrow('로컬 저장 실패');expect(b).toEqual(original);
+  b=apply(b,op);const child=b.plots[0].nodes[1];expect(child).toMatchObject({title:'첫 이름',titles:{pending:'첫 이름'}});expect(b.plots[0].nodes[0].plans).toEqual([{slot:two,name:'다른 탭',link:false}]);
+  expect(()=>apply(b,op)).toThrow();expect(()=>apply(b,{kind:'title-verified',plot,node:child.id,approved:'다른 제목'})).toThrow();expect(b.plots[0].nodes).toHaveLength(2);
+  const withScene=apply(b,{kind:'scene',plot,node:child.id,title:'나중의 기록',memo:'',witness:marks(2,1,3),proof:{index:1,idHash:marks(2)[0].h,textHash:hash(1234)}});
+  const undo={kind:'undo-auto' as const,plot,node:child.id,candidate:x.id};expect(()=>apply(withScene,undo)).toThrow('후속 기록');expect(withScene.plots[0].scenes).toHaveLength(1);
+  b=apply(b,undo);expect(()=>apply(b,op)).toThrow('취소');expect(b.plots[0].nodes).toHaveLength(1);expect(parseBook(JSON.parse(JSON.stringify(b)))).toEqual(b);
+});

@@ -11,7 +11,7 @@ export function storyPath(p:Plot){
     if(!incoming)items.push({key:'start:'+n.id,lane:n.id,index:null,kind:'start',label:'이야기 시작',rank:0});
     else items.push({key:'entry:'+n.id,lane:n.id,index:incoming.anchor,kind:'entry',label:incoming.anchor==null?'분기 · 시점 미확인':'분기 #'+incoming.anchor,rank:1});
     for(const s of p.scenes.filter(s=>s.node===n.id))items.push({key:s.id,lane:n.id,index:s.index,kind:'scene',label:s.title,rank:2});
-    for(const e of p.edges.filter(e=>e.parent===n.id&&!e.checkpoint)){
+    for(const e of p.edges.filter(e=>e.parent===n.id)){
       const key='fork:'+n.id+':'+(e.anchor??'?');if(!items.some(i=>i.key===key))items.push({key,lane:n.id,index:e.anchor,kind:'fork',label:e.anchor===null?'분기 시점 미확인':'분기점 #'+e.anchor,rank:3});
     }
     items.push({key:n.id,lane:n.id,index:n.high,kind:'tip',label:n.title,rank:4});
@@ -30,7 +30,7 @@ export function storyPath(p:Plot){
     }row+=levels;
   }
   const lines=lanes.flatMap(lane=>{const vs=[...vertices.values()].filter(v=>v.lane===lane).sort((a,b)=>a.y-b.y);return vs.slice(1).map((v,i)=>({a:vs[i],b:v,historic:vs[i].y<(vertices.get('entry:'+lane)?.y??0)}));});
-  const forks=p.edges.map(e=>({e,a:vertices.get(e.checkpoint??('fork:'+e.parent+':'+(e.anchor??'?')))!,
+  const forks=p.edges.map(e=>({e,a:vertices.get('fork:'+e.parent+':'+(e.anchor??'?'))!,
     b:vertices.get('entry:'+e.child)!}));
   const points=new Map(p.nodes.map(n=>[n.id,vertices.get(n.id)!]));
   return {vertices,points,lines,forks,width:lanes.length*174,height:Math.max(1,row)*72+15};

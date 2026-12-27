@@ -17,6 +17,8 @@ export function Tree({plot,current,selected,select}:{plot:Plot;current:string|nu
   const focus=(id:string|null)=>{const pt=id?layout.points.get(id):null;if(pt)setCam(c=>({...c,x:width/2-pt.x*c.k,y:height/2-pt.y*c.k}));};
   const restore=useRef(false);
   useEffect(()=>{if(!restore.current){restore.current=true;if(current)focus(current);else fit();}},[width,current]);
+  const previous=useRef(current);
+  useEffect(()=>{if(current&&current!==previous.current&&plot.edges.some(e=>e.child===current&&e.method==='auto'))focus(current);previous.current=current;},[current,plot.id]);
   const zoom=(ratio:number,point:Point={x:width/2,y:height/2})=>setCam(c=>{const k=clamp(c.k*ratio,0.02,4);return {k,x:point.x-(point.x-c.x)*k/c.k,y:point.y-(point.y-c.y)*k/c.k};});
   useEffect(()=>{const el=svg.current;if(!el)return;const wheel=(e:WheelEvent)=>{e.preventDefault();const r=el.getBoundingClientRect();zoom(Math.exp(-clamp(e.deltaY,-240,240)*0.005),{x:e.clientX-r.left,y:e.clientY-r.top});};el.addEventListener('wheel',wheel,{passive:false});return ()=>el.removeEventListener('wheel',wheel);},[width]);
   const path=new Set<string>();let at=current;while(at&&!path.has(at)){path.add(at);at=plot.edges.find(e=>e.child===at)?.parent??null;}
@@ -24,7 +26,7 @@ export function Tree({plot,current,selected,select}:{plot:Plot;current:string|nu
     <g transform={'translate('+cam.x+' '+cam.y+') scale('+cam.k+')'}>
       {layout.lines.map(({a,b,historic})=><path key={a.key+'>'+b.key} className={'segment '+(historic?'historic':'')} d={`M ${a.x} ${a.y} L ${b.x} ${b.y}`}/>)}
       {layout.forks.map(({e,a,b})=><path key={e.id} className={path.has(e.child)?'route live':'route'} d={`M ${a.x} ${a.y} C ${a.x+62} ${a.y+28} ${b.x-60} ${b.y+28} ${b.x} ${b.y}`}/>)}
-      {[...layout.vertices.values()].filter(v=>v.kind!=='tip').map(v=>{
+      {[...layout.vertices.values()].filter(v=>v.kind!=='tip'&&v.kind!=='entry').map(v=>{
         const selectable=v.kind==='scene',activate=()=>select(v.key);
         return <g key={v.key} className={'story-point '+v.kind+(selected===v.key?' picked':'')} transform={`translate(${v.x} ${v.y})`} role="button" tabIndex={0} aria-label={v.label+(selectable?' · #'+v.index:'')} aria-pressed={selected===v.key} onClick={activate} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();activate();}}}>
           <title>{v.label}{v.index===null?'':' · #'+v.index}</title>{selectable?<path d="M 0 -10 L 10 0 L 0 10 L -10 0 Z"/>:<circle r={v.kind==='start'?8:5}/>}

@@ -26,7 +26,7 @@ it('중간 위치 삽입·편집·복원은 실제 인덱스 순서이고 진행
 it('동일 번호를 다른 갈래끼리 합치지 않고 앞선 장면에서도 형제와 손자를 연결한다',()=>{
   let b=newScene(root(),0,7),s=b.plots[0].scenes[0];b=child(child(b,s,2),s,3);b=newScene(b,1,2);const before=b.plots[0].scenes[1];
   b=child(b,before,4);b=newScene(b,2,2);const p=b.plots[0],graph=storyPath(p);
-  expect(graph.forks.map(f=>f.a.key)).toEqual([s.id,s.id,before.id]);expect(graph.vertices.get(before.id)!.y).toBeLessThan(graph.vertices.get('entry:'+before.node)!.y);
+  expect(graph.forks.map(f=>f.a.key)).toEqual(['fork:'+s.node+':'+s.index,'fork:'+s.node+':'+s.index,'fork:'+before.node+':'+before.index]);expect(graph.forks.map(f=>f.e.checkpoint)).toEqual([s.id,s.id,before.id]);expect(graph.vertices.get(before.id)!.y).toBeLessThan(graph.vertices.get('entry:'+before.node)!.y);
   expect(graph.vertices.get(p.scenes[2].id)!.x).not.toBe(graph.vertices.get(before.id)!.x);
 });
 it('관계 재지정은 중복·자기 참조·순환·다른 플롯을 거부하고 체크포인트 삭제 후 갈래/기준 번호를 유지한다',()=>{

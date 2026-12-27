@@ -1,3 +1,4 @@
+import {freshTrace,mark,observedStages,type BranchTrace} from '../../domain/branch/autoTrace';
 import {dialogCode,dialogNote} from '../../zeta/titleDialog';
 import {safeMembershipPair} from '../../zeta/titleMembership';
 import {overlayCode} from '../../zeta/titleOverlay';
@@ -41,7 +42,9 @@ async function stopDoc(id:number,doc:string|null,owner?:string) {if(doc) await s
 async function activeId(windowId:number) {return (await chrome.tabs.query({active:true,windowId}))[0]?.id??null;}
 type Grant={token:string;documentId:string;frameId:number;scope:BranchScope;captureSession:string;probe:string|null;seq:number};
 type BranchTab={tracker:BranchObservation;grants:Map<string,Grant>;windowId:number;root:string;screen:Screen;source:BranchSample|null;
-  selection?:{context:string|null;doc:string;session:string;proof:Proof|null;index:number;at:number};product?:{binding:Binding;root:string;doc:string;alias:number};reviewed?:number;renewed:number;lastSignalAt:number;timer:ReturnType<typeof setTimeout>|null};
+  skipAlias?:number;gap?:{at:number;count:number;doc?:string};selection?:{context:string|null;doc:string;session:string;proof:Proof|null;index:number;at:number};product?:{binding:Binding;root:string;doc:string;alias:number};reviewed?:number;renewed:number;lastSignalAt:number;timer:ReturnType<typeof setTimeout>|null};
+const traceTabs=new Map<number,BranchTrace>();
+function traceFor(id:number){let t=traceTabs.get(id);if(!t){t=freshTrace(0);traceTabs.set(id,t);}return t;}
 const branches=new Map<number,BranchTab>();
 function revokeGrant(id:number,g:Grant){void send(id,{documentId:g.documentId},'branch-disarm',{token:g.token});}
 function clearBranch(id:number){
@@ -124,7 +127,16 @@ async function acceptSignal(sig:BranchSignal,sender:chrome.runtime.MessageSender
       const row=sig.row&&atRow(b.source?.capture,sig.row.index);
       b.selection=b.source&&sig.row?{context:b.source.capture.contextHash,doc:grant.documentId,session:grant.captureSession,index:sig.row.index,proof:row&&sig.row.idHash===row.idHash?row:null,at:sig.at}:undefined;
     }
-    b.tracker.record(sig,b.screen,b.source,Date.now(),liveBasisVerified);return true;
+    b.tracker.record(sig,b.screen,b.source,Date.now(),liveBasisVerified);
+    if(sig.kind==='contextmenu'){
+      b.skipAlias=b.tracker.view(Date.now()).attempt?.alias;b.product=undefined;
+      const old=traceFor(id),t=freshTrace(old.serial+1);t.lastFailure=old.lastFailure;traceTabs.set(id,t);
+      const paired=!!b.tracker.view(Date.now()).recentRightClick;mark(t,'우클릭',paired?'일반 행 확인':'행 식별 또는 신선도 부족',!paired);
+    }
+    if(sig.kind==='click'&&sig.command){
+      const t=traceFor(id);mark(t,'새로하기 명령',sig.scope==='chat'?'채팅 명령 감지':'채팅 밖 명령',sig.scope!=='chat');
+      b.product=undefined;b.gap=undefined;
+    }return true;
   });
 }
 
@@ -159,9 +171,9 @@ function pause(id:number,expected?:Context){
   contexts.delete(id);clearBranch(id);
   const h=history.get(id);history.delete(id);if(h?.selection && old)void stopDoc(id,h.selection,old.owner);
 }
-function forget(id:number){
-  pause(id);cancelExpiry(id);
-  void exclusive(id,()=>chrome.storage.session.remove([key(id),reviewKey(id)])).catch(()=>{});
+function forget(id:number,closed=true){
+  pause(id);traceTabs.delete(id);cancelExpiry(id);
+  void exclusive(id,async()=>{const stopped=(await chrome.storage.session.get(key(id)))[key(id)]===false;await chrome.storage.session.remove([...(closed||!stopped?[key(id)]:[]),reviewKey(id),'zeta.slot.'+id]);}).catch(()=>{});
 }
 async function collect(id:number,windowId:number,force:boolean,manual:boolean,observed:boolean,ctx:Context,fresh:boolean):Promise<Dashboard> {
   const valid=async()=>contexts.get(id)===ctx && await activeId(windowId)===id && await focused(windowId) && contexts.get(id)===ctx;
@@ -170,7 +182,7 @@ async function collect(id:number,windowId:number,force:boolean,manual:boolean,ob
   if(!hello?.top) {
     const tab=await chrome.tabs.get(id).catch(()=>null);
     history.delete(id);clearBranch(id);
-    if(tab?.url && origin(tab.url)!==TOP && await valid()){await chrome.storage.session.remove([key(id),reviewKey(id)]);cancelExpiry(id);}
+    if(tab?.url && origin(tab.url)!==TOP && await valid()){const off=(await chrome.storage.session.get(key(id)))[key(id)]===false;await chrome.storage.session.remove([...(off?[]:[key(id)]),reviewKey(id)]);cancelExpiry(id);}
     return tab?.url && origin(tab.url)===TOP ? empty(id,'unknown','제타 탭의 콘텐츠 스크립트가 응답하지 않습니다. 페이지를 새로고침하세요.') : empty(id);
   }
   const nav=await chrome.webNavigation.getAllFrames({tabId:id});
@@ -233,6 +245,11 @@ async function collect(id:number,windowId:number,force:boolean,manual:boolean,ob
   if(!await valid()){await stopDoc(id,h.selection,ctx.owner);pause(id,ctx);return empty(null,'unknown','활성 탭이 바뀌었습니다. 다시 수집하세요.');}
   if(verified && !renewed.valid){verified=false;screen='unknown';await stopDoc(id,h.selection);h.selection=null;}
   const branch=renewed.view;
+  // 입력 권한은 복구하지 않는다. 최상위 문서·바인딩을 확인한 단일 채팅의 짧은 수집 공백만 표시한다.
+  const emptyChatFrame=choice?.frameId===0&&choice.screen==='main'&&confirmed?.hits.length===0&&children.length===1&&branches.get(id)?.tracker.holdable(Date.now())===true;
+  const loadingGap=observed&&(!renewed.valid||emptyChatFrame)&&currentDoc(latest,top.documentId,TOP,-1)&&sameHits&&!!bound&&!bound.unbound&&bound.hits.length<=1&&
+    frames.find(f=>f.frameId===0&&f.visible)?.screen==='main'&&(emptyChatFrame||!choice||choice.frameId!==0)&&(emptyChatFrame||!choice||['chat','loading','unknown'].includes(choice.screen))&&
+    (emptyChatFrame||!choice||currentDoc(finalChoice,choice.documentId,CHILD,0));
   if(verified && reply && observed) {
     if(h.seenSession!==reply.session) {h.seenSession=reply.session;h.seenSeq=0;}
     for(const e of reply.events) if((e.seq??0)>(h.seenSeq??0)) {
@@ -240,11 +257,11 @@ async function collect(id:number,windowId:number,force:boolean,manual:boolean,ob
       h.seenSeq=e.seq;
     }
   }
-  return {branch,manualCollectedAt:manual && verified ? capture!.collectedAt : null,tabId:id,screen,frames,selectedFrameId:verified && choice?choice.frameId:null,capture:verified?capture:null,observing:observed && verified,
+  return {branch,loadingGap,manualCollectedAt:manual && verified ? capture!.collectedAt : null,tabId:id,screen,frames,selectedFrameId:verified && choice?choice.frameId:null,capture:verified?capture:null,observing:observed && verified,
     stats:verified && reply?reply.stats:emptyCounts(),events:[...h.events].sort((a,b)=>a.at-b.at).slice(-160),
     warnings:verified?capture?.warnings??[]:['표시된 프레임을 확정할 수 없습니다. 겹친 창을 닫거나 다시 수집하세요.']};
 }
-async function query(id:number,windowId:number,manual=false):Promise<Dashboard>{
+async function query(id:number,windowId:number,manual=false,mayStart=true):Promise<Dashboard>{
   const requested=await intent(id);
   const gate=await gateReason(windowId,id);
   if(gate){
@@ -257,20 +274,43 @@ async function query(id:number,windowId:number,manual=false):Promise<Dashboard>{
   if(!ctx || ctx.windowId!==windowId || Date.now()-ctx.last>=BRANCH_LEASE){
     pause(id);ctx={windowId,last:0,owner:crypto.randomUUID()};contexts.set(id,ctx);
   }
+  const pending=branches.get(id)?.gap;
+  if(pending && Date.now()-pending.at>=4000){mark(traceFor(id),'대화 전환','전환 대기 만료',true);clearBranch(id);}
   const fresh=requested && !ctx.last;
-  const v=await collect(id,windowId,manual||fresh,manual,requested,ctx,fresh);
+  const v=await collect(id,windowId,manual||fresh||!!pending||!!branches.get(id)?.tracker.retrying(),manual,requested,ctx,fresh);
   if(contexts.get(id)!==ctx || await activeId(windowId)!==id || !await focused(windowId) || contexts.get(id)!==ctx){
     pause(id,ctx);return staleDashboard();
   }
+  // 사용자의 명시적 중지는 세션 내 재방문·새로고침에서도 우선한다.
+  const bookForIntent=v.screen==='chat'&&v.capture?await readBook().catch(()=>null):null;
+  const knownId=bookForIntent?locate(bookForIntent.plots,evidence(v.capture)).id:null;
+  const known=knownId?bookForIntent?.plots.flatMap(p=>p.nodes).find(n=>n.id===knownId):undefined;
+  if(requested&&known?.autoOff){await chrome.storage.session.set({[key(id)]:false});pause(id,ctx);return {...v,branch:emptyBranch(),observing:false,observationIntent:false,observationStatus:'stopped'};}
+  if(mayStart&&!requested&&known&&!known.autoOff&&(await chrome.storage.session.get(key(id)))[key(id)]===undefined){
+    if(contexts.get(id)===ctx&&await activeId(windowId)===id&&await focused(windowId)){
+      await chrome.storage.session.set({[key(id)]:true});return query(id,windowId,manual,false);
+    }
+  }
   const stillRequested=requested && await intent(id);
-  const usable=!!v.capture && !['unknown','loading','not-connected'].includes(v.screen);
+  const usable=!v.loadingGap&&!!v.capture && !['unknown','loading','not-connected'].includes(v.screen);
   if(stillRequested && !usable){
     // 일시적인 프레임 누락에는 입력 리스를 유지하지 않는다. 이어하기 목록/미리보기의 확인된 전환은 기존 판정기가 처리한다.
     const h=history.get(id);if(h?.selection){await stopDoc(id,h.selection);h.selection=null;}
-    ctx.last=0;clearBranch(id);v.branch=emptyBranch();v.observing=false;
+    const b=branches.get(id),children=v.frames.filter(f=>f.frameId!==0);
+    const doc=children.find(f=>f.visible)?.documentId??(children.length===1?children[0].documentId:undefined);
+    const gap=b?.gap??{at:Date.now(),count:0,doc};
+    const hold=!!b&&v.loadingGap===true&&b.tracker.holdable(Date.now())&&gap.count<2&&Date.now()-gap.at<4000&&
+      (!gap.doc||!doc||gap.doc===doc)&&(!b.product||!doc||b.product.doc===doc);
+    if(hold){for(const g of b.grants.values())revokeGrant(id,g);b.grants.clear();b.source=null;v.branch={...b.tracker.view(Date.now()),active:false};v.capture=null;v.selectedFrameId=null;v.screen='unknown';gap.doc??=doc;b.gap={...gap,count:gap.count+1};ctx.last=Date.now();mark(traceFor(id),'대화 전환','일시 수집 누락 · 재확인',true);}
+    else{if(traceTabs.has(id))mark(traceFor(id),'대화 전환','검증 불가 또는 대기 한도',true);
+      ctx.last=0;clearBranch(id);v.branch=emptyBranch();}v.observing=false;
   }else ctx.last=usable?Date.now():0;
   let recent=await readReview(id);
-  const b=branches.get(id),attempt=v.branch?.attempt;
+  let b=branches.get(id);
+  const currentDocId=v.frames.find(f=>f.frameId===v.selectedFrameId)?.documentId;
+  if(b?.gap&&usable){const g=b.gap;b.gap=undefined;
+    if(Date.now()-g.at>=4000||v.screen!=='chat'||(g.doc&&g.doc!==currentDocId&&g.doc!==b.tracker.originDoc())){mark(traceFor(id),'대화 전환',Date.now()-g.at>=4000?'전환 대기 만료':'검증되지 않은 추가 전환',true);clearBranch(id);b=undefined;v.branch=emptyBranch();}}
+  const attempt=v.branch?.attempt?.alias===b?.skipAlias?undefined:v.branch?.attempt;
   if(stillRequested && usable && contexts.get(id)===ctx && b && v.branch && attempt?.comparison?.candidate && b.reviewed!==attempt.alias){
     const value=toReview(v.branch);
     if(value){await chrome.storage.session.set({[reviewKey(id)]:value});b.reviewed=attempt.alias;recent=value;
@@ -282,12 +322,21 @@ async function query(id:number,windowId:number,manual=false):Promise<Dashboard>{
   const bound=b?.product;
   const productBinding=stillRequested && v.observing && v.screen==='chat' && bound && b?.root===bound.root &&
     bound.doc===v.frames.find(f=>f.frameId===v.selectedFrameId)?.documentId && bound.alias===attempt?.alias &&
-    attempt.comparison?.candidate && recent?.id===bound.binding.id && compareMarks(bound.binding.dest,evidence(v.capture))==='same'?bound.binding:undefined;
-  if(b?.product && !productBinding)b.product=undefined;
+    attempt.comparison?.candidate && b?.tracker.matchesCurrent(b.source) && recent?.id===bound.binding.id && compareMarks(bound.binding.dest,evidence(v.capture))==='same'?bound.binding:undefined;
+  if(b?.product && !productBinding&&!b.gap)b.product=undefined;
   const sel=b?.selection;
   const activeSel=!!sel&&stillRequested&&v.observing&&v.screen==='chat'&&sel.doc===b?.source?.scope.documentId&&sel.session===b.source.scope.session&&sel.context===v.capture?.contextHash;
   if(b&&!activeSel)b.selection=undefined;
-  return {...v,sceneSelection:activeSel&&sel?.proof?{proof:sel.proof,at:sel.at}:undefined,sceneRejectedIndex:activeSel&&sel&&!sel.proof?sel.index:undefined,productBinding,observationIntent:stillRequested,observationStatus:!stillRequested?'stopped':v.observing?'active':'unavailable',
+  let autoSlot:string|undefined;
+  if(stillRequested&&v.screen==='chat'&&v.observing){const k='zeta.slot.'+id;autoSlot=(await chrome.storage.session.get(k))[k];if(!autoSlot){if(known){autoSlot=crypto.randomUUID();await chrome.storage.session.set({[k]:autoSlot});}}}
+  const t=traceTabs.get(id);
+  if(t){const origin=b?.tracker.originCapture();const registered=bookForIntent&&origin?locate(bookForIntent.plots,evidence(origin)).id?'unique':'unverified':null;
+    if(attempt)observedStages(t,v.branch,v.screen,registered,!!b?.source&&b.grants.has(b.source.scope.documentId));
+    if(attempt?.comparison?.candidate&&productBinding&&bookForIntent&&!known){const target=locate(bookForIntent.plots,evidence(v.capture));if(target.insufficient||target.ambiguous)mark(t,'목적지','목적지 식별 불충분',true);}
+    const right=v.branch?.recentRightClick;
+    if(!attempt&&t.steps['새로하기 명령']&&!t.steps['분기 판정'])mark(t,'대화 전환','시도 만료 또는 관찰 종료',true);
+    if(!attempt&&t.steps['우클릭']&&!t.steps['새로하기 명령']&&!right)mark(t,'새로하기 명령','대응 명령 미관측',true);}
+  return {...v,branchTrace:t?structuredClone(t):undefined,autoSlot,sceneSelection:activeSel&&sel?.proof?{proof:sel.proof,at:sel.at}:undefined,sceneRejectedIndex:activeSel&&sel&&!sel.proof?sel.index:undefined,productBinding,observationIntent:stillRequested,observationStatus:!stillRequested?'stopped':v.observing?'active':'unavailable',
     observationReason:stillRequested && !usable?'frame-unavailable':undefined,newSession:fresh && v.observing,recentCandidate:recent};
 }
 // 각 패널 요청은 한 단계만 진행한다. 작업자 재시작·패널 닫힘 이후에는 자동 반복하지 않는다.
@@ -552,7 +601,7 @@ async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTa
     const target=m.expectedTabId;
     if(target!==id && (await chrome.tabs.get(target)).windowId!==m.windowId)throw Error();
     pause(target);
-    return exclusive(target,async()=>{pause(target);cancelExpiry(target);await chrome.storage.session.remove([key(target),reviewKey(target)]);return null;});
+    return exclusive(target,async()=>{pause(target);cancelExpiry(target);await chrome.storage.session.remove([reviewKey(target)]);await chrome.storage.session.set({[key(target)]:false});return null;});
   }
   if(id===null){if(m.kind==='query')return staleDashboard('tab-not-active');throw Error();}
   return exclusive(id,async()=>{
@@ -685,7 +734,7 @@ chrome.webNavigation.onCommitted.addListener(({tabId,frameId,url,documentId,tran
     r.nextRoot=documentId;
   }else if(r)revoke(tabId,r.token);
   // 외부 문서는 수집하지 않고 탭별 두 키만 지운다. 브라우저가 공개한 이동 주소는 저장하지 않는다.
-  if(origin(url)!==TOP)forget(tabId);else pause(tabId);
+  if(origin(url)!==TOP)forget(tabId,false);else pause(tabId);
 });
 void chrome.storage.local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
 void chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true});
