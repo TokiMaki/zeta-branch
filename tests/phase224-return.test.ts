@@ -29,7 +29,7 @@ it.each(['reorder','duplicate','different','expire','wrong-token','cancel','aler
   const values=kind==='duplicate'?['a','a','c']:['a','b','c'],x=setup(values);expect(x.picker.begin('run',true)).toBe(true);
   x.hit(x.start.bs[0]);expect(x.picker.next('run',0)).toBe('picked');x.draw(kind==='reorder'?['c','a','b']:kind==='different'?['a','new','c']:values);
   if(kind==='cancel')x.picker.cancel();if(kind==='expire')x.time(123000);if(kind==='alert')document.body.insertAdjacentHTML('beforeend','<aside role="alert">중단</aside>');
-  expect(await x.picker.returned(kind==='wrong-token'?'other':'run')).toBe(({reorder:'reordered-rows',duplicate:'ambiguous-rows',different:'changed-rows',expire:'return-expired','wrong-token':'return-expired',cancel:'return-expired',alert:'unsafe-list'})[kind]);
+  expect(await x.picker.returned(kind==='wrong-token'?'other':'run')).toBe(({reorder:'reordered-rows',duplicate:'ambiguous-rows',different:'changed-rows',expire:'rebuilt-list','wrong-token':'return-expired',cancel:'return-expired',alert:'unsafe-list'})[kind]);
   expect(x.picker.next('run',0)).toBe('unsafe');x.picker.cancel();
 });
 it('상관없는 때 발생한 행 변경은 계속 차단한다',async()=>{const x=setup();x.picker.begin('run',true);x.start.bs[0].firstElementChild!.textContent='다른 항목';x.hit(x.start.bs[0]);expect(x.picker.next('run',0)).toBe('unsafe');expect(await x.picker.returned('run')).toBe('return-expired');x.picker.cancel();});

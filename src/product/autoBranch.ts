@@ -1,5 +1,4 @@
 import type {Dashboard} from '../application/observation';
-import {BRANCH_ATTEMPT_AGE} from '../domain/branch/diagnostics';
 import {compareMarks,digest,evidence} from './identity';
 import type {Book,Op} from './model';
 import {locate} from './scenes';
@@ -10,7 +9,7 @@ export function autoEvidence(v:Dashboard|null,now=Date.now()){
   if(!v||!x||!v.autoSlot||!v.observing||!v.observationIntent||v.screen!=='chat'||!v.capture?.visible||v.tabId==null||!doc(v,true)||!doc(v)||
     !a?.rightClickVerified||a.at!==x.sourceAt||a.sourceStatus!=='fresh'||a.commandScope!=='chat'||a.blockedByNavigation||a.effectiveAnchorIndex!==x.anchor||a.anchorEvidence!==x.basis||!c?.candidate||
     c.limited||c.repeatedAnchor||c.rootChanged||!c.documentChanged||!c.anchorIncluded||!c.anchorTextMatch||c.branchShape!==x.shape||!['middle','observed-tail'].includes(x.shape)||
-    c.commonPairs<3||c.commonIdChanges!==c.commonPairs||c.commonTextMatches!==c.commonPairs||now<x.sourceAt||now-x.sourceAt>=BRANCH_ATTEMPT_AGE||
+    c.commonPairs<3||c.commonIdChanges!==c.commonPairs||c.commonTextMatches!==c.commonPairs||now<x.sourceAt||
     x.source.some(s=>x.dest.some(d=>s.h===d.h))||compareMarks(x.dest,evidence(v.capture))!=='same')return null;
   return x;
 }

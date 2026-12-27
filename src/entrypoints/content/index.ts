@@ -164,11 +164,12 @@ for(const name of ['pointerdown','keydown','wheel','touchstart','click','context
     interrupted(e);},{capture:true,passive:true});
 window.addEventListener('pagehide',()=>{if(topHere){if(!reportHop('pagehide'))interrupted();clearGuard();}});
 for(const kind of ['hashchange','popstate'])window.addEventListener(kind,()=>{if(topHere&&!reportHop(kind)&&!returning.historyReturn(guard,backAttempt,kind)){interrupted();clearGuard();}});
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&topHere&&!reportHop('hidden')){interrupted();clearGuard();}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(topHere)reportHop('hidden');until=0;}});
 chrome.runtime.onMessage.addListener((m,sender,respond)=>{
   if(sender.id!==chrome.runtime.id || m?.protocol!==protocol || (!topHere && !directChild)) return false;
   async function run() {
     switch(m.kind) {
+      case 'saved-pause':if(guard===m.run)until=0;return true;
       case 'saved-guard':{
         if(document.hidden||typeof m.run!=='string'||!Number.isSafeInteger(m.since)||!Number.isSafeInteger(m.until)||m.until<=Date.now()||
           m.until>Date.now()+125000||lastInput>=m.since)return false;
@@ -327,11 +328,11 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         const local=m.kind==='diag-bound'?diagArm:arm;if(!topHere||!local||local.until<Date.now())return null;
         for(let i=0;i<8 && local.bindings.size<local.tokens.size;i++) await new Promise(r=>setTimeout(r,15));
         const mapped=new Set(local.bindings.values());
-        const unbound=Array.from(document.querySelectorAll('iframe')).some(f=>{
-          if(mapped.has(f) || !hit(f)) return false;
+        const visibleChildren=Array.from(document.querySelectorAll('iframe')).filter(f=>{
+          if(!hit(f))return false;
           try{return new URL(f.getAttribute('src')??'',location.origin).origin===CHILD;}catch{return false;}
         });
-        return {hits:[...local.bindings].filter(([,f])=>hit(f)).map(([token])=>token),unbound};
+        return {hits:[...local.bindings].filter(([,f])=>hit(f)).map(([token])=>token),unbound:visibleChildren.some(f=>!mapped.has(f)),visibleChildren:visibleChildren.length};
       }
       case 'meta': {
         // 콘텐트 분석은 이 프레임의 문서에만 한정한다. 메타 응답에는 행/방 정보가 없다.

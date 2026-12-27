@@ -9,8 +9,17 @@ export type { Dashboard } from './observation';
 
 export const titleProbe=(expectedTabId:number)=>request<{top:import('../zeta/titleProbe').TitleProbe|null;frame:import('../zeta/titleProbe').TitleProbe|null;frameReason:string;membership?:ReturnType<typeof import('../zeta/titleMembership').safeMembershipPair>;protection:ReturnType<import('../zeta/protectionTrace').ProtectionTrace['read']>}|null>({kind:'saved-title-probe',expectedTabId});
 type PanelRequest={kind:'saved-title-probe';expectedTabId:number}|{kind:'saved-start'|'saved-step'|'saved-cancel'|'saved-approve-title'|'saved-result';expectedTabId:number;expectedDoc:string;checkpoint?:string;node?:string;sequential?:boolean;reviewTitle?:boolean;titleIntent?:'checked-save'|'pending-review';saveTitle?:string;verifyOnly?:boolean;run:string;preserved?:boolean;automatic?:boolean}|{kind:'scene-jump';checkpoint:string;expectedTabId:number;expectedDoc:string}|{kind:'query';force?:boolean;expectedTabId?:number}|{kind:'reset'|'branch-reset'|'review-clear';expectedTabId:number}|{kind:'toggle';enabled:boolean;expectedTabId:number};
+let productOpen=false,ownerPort:chrome.runtime.Port|null=null;
+function ensureOwner(windowId:number|undefined){
+  if(!productOpen||windowId===undefined||ownerPort||!chrome.runtime?.connect)return;
+  try{const port=chrome.runtime.connect({name:'zeta-product-owner'});ownerPort=port;
+    port.onMessage.addListener(()=>{});port.onDisconnect.addListener(()=>{if(ownerPort===port)ownerPort=null;});port.postMessage(windowId);
+  }catch{ownerPort=null;}
+}
+export function ownProductPanel(){productOpen=true;return ()=>{productOpen=false;ownerPort?.disconnect();ownerPort=null;};}
 async function request<T>(msg:PanelRequest):Promise<T> {
   const windowId=(await chrome.windows.getCurrent()).id;
+  ensureOwner(windowId);
   const reply=await chrome.runtime.sendMessage({protocol:'zeta-branch-panel-1',windowId,...msg});
   if(!reply?.ok) throw Error('현재 진단 연결을 확인할 수 없습니다. 탭을 새로고침하고 다시 시도하세요.');
   return reply.value;

@@ -142,13 +142,13 @@ it('D→E 마지막 관찰 행: 우클릭→행 외부 명령→상위 일반 �
   expect(makeSafeExport((await x.panel()).value!,[]).branch).toEqual(safe.branch);
   expect(JSON.stringify(safe.branch)).not.toMatch(/top-doc|new-child|child-doc|[0-9a-f]{64}|https?:|capturedIdHash|parent|claim_token/);
 
-  // 패널 리스를 유지해, 리스 초기화가 아니라 30초 시도 만료를 확인한다.
+  // 오래된 입력 로그는 청소하되 검증한 시도는 경과 시간만으로 삭제하지 않는다.
   for(let t=21000;t<=116000;t+=5000){vi.setSystemTime(t);await x.panel();}
   x.move(4,18);const unknown='x'.repeat(12);
   const norm=normalizeId(unknown,'chat');expect(norm.id).toBeNull();
   x.mapRows(r=>r.index!==18?r:{...r,idHash:null,normalized:norm.normalized,activeSlide:true,idDiagnostic:diagnoseUnknownId(unknown,'chat')});
   const later=(await x.panel()).value!,next=makeSafeExport(later,[]);
-  expect(next.branch).toMatchObject({phase:'expired',attempt:null,events:[]});
+  expect(next.branch.events).toEqual([]);expect(later.productBinding).toBeUndefined();
   expect(next.diagnostics).toMatchObject([{index:18,rawLength:12,activeSlide:true}]);
   expect(later.capture!.rows.at(-1)).toMatchObject({index:18,normalized:false,idHash:null,textHash:hash(1018)});
   expect(later.capture!.rows.at(-2)).toMatchObject({index:17,normalized:true});
@@ -185,7 +185,7 @@ it.each([
   expect(makeSafeExport(d,[]).recentCandidate).toEqual(review);expect(x.session['zeta.review.1']).toEqual(review);
   expect(JSON.stringify(review)).not.toMatch(/https?:|top-doc|new-child|child-doc|[a-f0-9]{64}|token|rows|capture|html|contextHash/i);
   for(let i=0;i<7;i++){vi.setSystemTime(Date.now()+5000);await x.panel();}
-  const after=(await x.panel()).value!;expect(after.branch?.attempt).toBeNull();expect(after.recentCandidate).toEqual(review);expect(after.productBinding).toBeUndefined();
+  const after=(await x.panel()).value!;expect(after.branch?.attempt?.rightClickVerified).toBe(true);expect(after.recentCandidate).toEqual(review);expect(after.productBinding).toEqual(d.productBinding);
   expect(x.sessionSet.mock.calls).toHaveLength(1);await x.panel('toggle',false);
 });
 it('서로 다른 탭의 의사·수집·후보를 분리하고 같은 창 복귀 시 강제 표본과 새 세션을 요청한다',async()=>{
@@ -284,7 +284,7 @@ it('프레임 응답 실패는 실제 수집 중지로 표시하고 같은 탭�
 it('단순 메뉴와 근거 없는 명령은 저장하지 않으며 잘못된 의사 값은 활성으로 복원하지 않는다',async()=>{
   const x=await setup();x.session['zeta.observe.1']='true';expect((await x.panel()).value).toMatchObject({observing:false,observationIntent:false});
   await x.panel('toggle',true);await x.emit({...x.signal('chat',1,false),kind:'contextmenu'});expect((await x.panel()).value?.recentCandidate).toBeNull();
-  vi.setSystemTime(15200);await x.emit({...x.signal('chat',2),row:null});vi.setSystemTime(15400);x.replace();
+  x.invalidateLiveRow();vi.setSystemTime(15200);await x.emit({...x.signal('chat',2),row:null});vi.setSystemTime(15400);x.replace();
   const v=(await x.panel()).value!;expect(v.branch?.attempt?.comparison?.candidate).not.toBe(true);expect(v.recentCandidate).toBeNull();
   expect(Object.keys(x.session)).toEqual(['zeta.observe.1']);
 });
@@ -294,7 +294,7 @@ it('창 포커스 없는 동안 상태만 확인하고 복귀 후 첫 검증 성
   for(let i=0;i<3;i++){const res=(await x.panel()).value!;
     expect(makeSafeExport(res,[])).toMatchObject({observing:false,observationReason:'window-not-focused',recentCandidate:a.recentCandidate});}
   expect(x.sent).toHaveBeenCalledTimes(calls);x.focus(1);
-  expect((await x.panel()).value).toMatchObject({observing:true,newSession:true,branch:{active:true,attempt:null},recentCandidate:a.recentCandidate});
+  expect((await x.panel()).value).toMatchObject({observing:true,newSession:true,branch:{active:true,attempt:{rightClickVerified:true}},recentCandidate:a.recentCandidate});
 });
 it('중지 요청 직전에 활성 탭이 바뀌어도 만료/정리는 원래 탭만 대상으로 한다',async()=>{
   const x=await setup();await x.panel();x.activate(2);await x.panel('toggle',true);
@@ -326,7 +326,17 @@ it('별도 창 장기 이탈 중 입력·리스 재발급 없이 후보 유효�
   expect(x.sent).toHaveBeenCalledTimes(base);expect((await other()).value).toMatchObject({tabId:9,observationIntent:false,branch:{active:false},recentCandidate:null});
   await other('toggle',true);await other('toggle',false);expect(x.session['zeta.observe.1']).toBe(true);
   await vi.advanceTimersByTimeAsync(230_000);x.focus(1);
-  expect((await x.panel()).value).toMatchObject({tabId:1,observationStatus:'active',newSession:true,branch:{active:true,attempt:null},recentCandidate:null});
+  expect((await x.panel()).value).toMatchObject({tabId:1,observationStatus:'active',newSession:true,branch:{active:true,attempt:{rightClickVerified:true}},recentCandidate:null});
+});
+it('열린 패널의 진행 작업에만 로컬 생존 신호를 주고 패널을 닫으면 수집 없이 해제한다',async()=>{
+  const x=await setup(4,18),port=x.panelPort();await vi.advanceTimersByTimeAsync(21000);
+  expect(port.postMessage).not.toHaveBeenCalled();
+  const ready=await x.panel();expect(ready.value?.observing).toBe(true);
+  const s=x.signal();await x.emit({...s,kind:'contextmenu',command:false});vi.setSystemTime(Date.now()+200);
+  await x.emit({...x.signal('chat',2),row:null});x.focus(-1);const calls=x.sent.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(185000);expect(port.postMessage.mock.calls.length).toBeGreaterThanOrEqual(8);expect(x.sent.mock.calls.length).toBe(calls);
+  port.close();const beats=port.postMessage.mock.calls.length;await vi.advanceTimersByTimeAsync(41000);expect(port.postMessage).toHaveBeenCalledTimes(beats);
+  x.focus(1);expect((await x.panel()).value?.branch?.attempt).toBeNull();
 });
 it('정상 창 이탈 안전 JSON은 대기와 예산 소진을 분리하며 창·탭 식별자를 포함하지 않는다',async()=>{
   const x=await setup();x.focus(-1);const v=(await x.panel()).value!;
@@ -340,7 +350,7 @@ it('우클릭한 체크포인트 선택은 분기 명령용 5초 뒤에도 남�
   const x=await setup();await x.panel();
   expect(await x.emit({...x.signal(),kind:'contextmenu',command:false})).toEqual({ok:true});
   vi.setSystemTime(16100);const a=await x.panel();expect(a.value?.sceneSelection?.proof).toMatchObject({index:10,idHash:hash(10),textHash:hash(1010)});
-  expect(a.value?.branch?.recentRightClick??null).toBeNull();expect(x.localSet).not.toHaveBeenCalled();
+  expect(a.value?.branch?.recentRightClick).toMatchObject({rowIndex:10});expect(x.localSet).not.toHaveBeenCalled();
   x.replace();expect((await x.panel()).value?.sceneSelection).toBeUndefined();await x.panel('toggle',false);
 });
 
@@ -392,7 +402,7 @@ it('실제 배경에서 직접 조작 알림·취소·탭 변경이 늦은 단�
     const run=crypto.randomUUID();expect((await x.send({...base,run,kind:'saved-start'},sender)).value).toMatchObject({stage:'preview'});
     if(mode==='input')await x.send({protocol:'zeta-saved-interrupt-1',run},x.sender());
     if(mode==='cancel')await x.send({...base,run,kind:'saved-cancel'},sender);
-    if(mode==='tab'){x.activate(2);x.activate(1);}
+    if(mode==='tab'){x.activate(2);x.activate(1);expect((await x.send({...base,run,kind:'saved-step'},sender)).value).toMatchObject({stage:'preview'});continue;}
     expect((await x.send({...base,run,kind:'saved-step'},sender)).value).toMatchObject({stage:'stopped'});
   }
   expect(x.sent.mock.calls.filter(c=>c[1].kind==='scene-jump'||c[1].kind==='saved-next')).toHaveLength(0);
@@ -436,7 +446,7 @@ it.each(['room','checkpoint','swapped','unclassified','manual-hint'])('직접 �
   expect(x.sent.mock.calls.filter(c=>c[1].kind==='scene-jump')).toHaveLength(mode==='checkpoint'?1:0);
   expect((await call('saved-step')).stage).toBe('stopped');expect(x.localSet).not.toHaveBeenCalled();
 });
-it.each(['manual','auto','cancel','changed-preview'])('실제 배경 단일 요청: 두 번 복귀 후 세 번째 방 찾기, %s',async mode=>{
+it.each(['manual','auto','cancel','changed-preview','long-pause','away-wrong'])('실제 배경 단일 요청: 두 번 복귀 후 세 번째 방 찾기, %s',async mode=>{
   const x=await setup(),v=(await x.panel()).value!,m=evidence(v.capture);
   const b=apply(parseBook(undefined),{kind:'root',title:'목표',name:'시험',marks:m}),node=b.plots[0].nodes[0];
   Object.assign(chrome.storage.local,{get:async()=>({[KEY]:b})});
@@ -449,6 +459,14 @@ it.each(['manual','auto','cancel','changed-preview'])('실제 배경 단일 요�
     vi.setSystemTime(t+=1200);await call();vi.setSystemTime(t+=1200);const stable=await call();
     if(i===2){expect(stable.stage).toBe(mode==='auto'?'transition':'found');break;}
     expect(stable).toMatchObject({stage:mode==='auto'?'opening':'manual-return',count:i+1});
+    if(mode==='long-pause'||mode==='away-wrong'){
+      x.activate(2);x.focus(-1);vi.setSystemTime(t+=180000);
+      const count=x.sent.mock.calls.length;expect(await call()).toMatchObject({stage:'waiting',count:i+1});expect(x.sent.mock.calls.length).toBe(count);
+      if(mode==='away-wrong')x.replace();
+      x.activate(1);x.focus(1);
+      if(mode==='away-wrong'){expect((await call()).stage).toBe('stopped');return;}
+      expect(await call()).toMatchObject({stage:'manual-return',count:i+1});
+    }
     if(mode==='cancel'){await x.send({...req,kind:'saved-cancel'},sender);expect((await call()).stage).toBe('stopped');return;}
     if(mode==='changed-preview'){x.replace();expect((await call()).returnTrace?.result).toBe('preview-changed');return;}
     if(mode==='manual'){
@@ -507,7 +525,7 @@ it.each(['room','checkpoint','cancel-before-rebind','wrong-destination','reload'
  if(expected!=='stopped'){await x.send({protocol:'zeta-saved-interrupt-1',run},cur);expect(await call()).toMatchObject({stage:expected,count:1});
   const output=await call('saved-title-probe');expect(output).toMatchObject({protection:{destinationVerified:true,preservation:'unverified',outcome:'arrival-without-observed-prompt'}});expect(JSON.stringify(output)).not.toContain('NEVER');}
 });
-it.each(['success','wrong-old-approval','wrong-new-approval','identity-changed','save-not-reflected'])('2.3.2 명시적 승인→단발 제출→새 목록 재진입과 ID 재확인: %s',async mode=>{
+it.each(['success','wrong-old-approval','wrong-new-approval','identity-changed','save-not-reflected','uncertain-submit','pause-after-submit'])('2.3.2 명시적 승인→단발 제출→새 목록 재진입과 ID 재확인: %s',async mode=>{
  const x=await setup(),m=evidence((await x.panel()).value!.capture),b=apply(parseBook(undefined),{kind:'root',title:'새 제목',name:'시험',marks:m,titles:{pending:'새 제목'}});
  Object.assign(chrome.storage.local,{get:async()=>({[KEY]:b})});vi.stubGlobal('navigator',{locks:{request:async(_k:string,fn:()=>Promise<unknown>)=>fn()}});
  const req={protocol:'zeta-branch-panel-1',windowId:1,expectedTabId:1,expectedDoc:'top-doc',run:crypto.randomUUID(),node:b.plots[0].nodes[0].id,automatic:true,reviewTitle:true};
@@ -518,10 +536,18 @@ it.each(['success','wrong-old-approval','wrong-new-approval','identity-changed',
  if(mode.includes('approval')){expect(stage).toMatchObject({stage:'stopped'});expect(x.sent.mock.calls.some(c=>c[1].kind==='saved-title-apply')).toBe(false);return;}
  expect(stage).toMatchObject({stage:'title-working'});x.writer('submitted');
  if(mode==='identity-changed'){x.mapRows(r=>({...r,idHash:hash(r.index+999)}));expect(await call()).toMatchObject({stage:'stopped'});expect(x.localSet).not.toHaveBeenCalled();return;}
+ if(mode==='uncertain-submit'){
+   const prev=x.sent.getMockImplementation()!;let actions=0;
+   x.sent.mockImplementation(async(id,m,to)=>{const out=await prev(id,m,to);if(m.kind==='saved-title-apply'){actions++;x.focus(-1);}return out;});
+   expect(await call()).toMatchObject({stage:'waiting'});x.focus(1);
+   expect(await call()).toMatchObject({stage:'stopped',verifyOnly:true});expect(await call()).toMatchObject({stage:'stopped'});expect(actions).toBe(1);expect(x.localSet).not.toHaveBeenCalled();return;
+ }
  expect(await call()).toMatchObject({stage:'title-working'});expect(x.localSet).not.toHaveBeenCalled();
- x.hide();x.setTop('saved-rooms');await call();vi.setSystemTime(14800);expect(await call()).toMatchObject({stage:'preview',count:2});
- if(mode==='success')x.setTitle('새 제목');x.show();x.replace(0,12);x.setTop('main');vi.setSystemTime(16000);await call();vi.setSystemTime(17200);
- expect(await call()).toMatchObject({stage:mode==='success'?'title-confirmed':'stopped',count:2});expect(x.localSet).toHaveBeenCalledTimes(mode==='success'?1:0);
+ const dt=mode==='pause-after-submit'?200000:0,applies=x.sent.mock.calls.filter(c=>c[1].kind==='saved-title-apply').length;
+ if(dt){x.focus(-1);vi.setSystemTime(12400+dt);expect(await call()).toMatchObject({stage:'waiting'});x.focus(1);}
+ x.hide();x.setTop('saved-rooms');await call();vi.setSystemTime(14800+dt);expect(await call()).toMatchObject({stage:'preview',count:2});
+ const success=mode==='success'||mode==='pause-after-submit';if(success)x.setTitle('새 제목');x.show();x.replace(0,12);x.setTop('main');vi.setSystemTime(16000+dt);await call();vi.setSystemTime(17200+dt);
+ expect(await call()).toMatchObject({stage:success?'title-confirmed':'stopped',count:2});expect(x.localSet).toHaveBeenCalledTimes(success?1:0);expect(x.sent.mock.calls.filter(c=>c[1].kind==='saved-title-apply')).toHaveLength(applies);
  expect(x.sent.mock.calls.filter(c=>c[1].kind==='saved-title-authorize')).toHaveLength(1);expect(x.sent.mock.calls.some(c=>c[1].kind==='saved-final')).toBe(false);
 });
 

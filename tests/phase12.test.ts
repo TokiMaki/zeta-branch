@@ -114,12 +114,12 @@ it('우클릭은 원래 행·지문 존재만 진단하며 메뉴 닫기는 시�
   expect(t.view(1700)).toMatchObject({attempt:null,recentRightClick:null});
   t.record(outside(1900,3),'chat',sample(),1900,true);expect(t.view(1900).attempt?.indirectRowIndex).toBeNull();
 });
-it('연속 우클릭은 같은 행도 갱신하고 마지막 행만 5초 미만 유효하다',()=>{
+it('연속 우클릭은 같은 행도 갱신하고 다음 실제 명령과 재검증한 마지막 행만 시간과 무관하게 유효하다',()=>{
   const t=start(new BranchObservation(),sample(),right());
   for(const s of [right(1510,10,2),right(1520,11,3)])t.record(s,'chat',sample(),s.at);
   expect(t.view(1520).events).toHaveLength(3);expect(t.view(6519).recentRightClick).toEqual({rowIndex:11,at:1520});
-  expect(t.view(6520).recentRightClick).toBeNull();t.record(outside(6521,4),'chat',sample(),6521,true);
-  expect(t.view(6521).attempt?.indirectRowIndex).toBeNull();
+  expect(t.view(6520).recentRightClick?.rowIndex).toBe(11);t.record(outside(6521,4),'chat',sample(),6521,true);
+  expect(t.view(6521).attempt?.indirectRowIndex).toBe(11);
 });
 it('특수·미확인·외부·불일치 우클릭은 이전 후보를 지우고 새 후보를 만들지 않는다',()=>{
   const s=right(1600,11,2);
@@ -223,11 +223,11 @@ it('기준점 이후 최초 내용 불일치는 기존 직접 기준점에서만
   const t=start(new BranchObservation(),sample(cap(18,0,1000,4)),sig(1500,16));t.accept('chat',sample(c,'B'),2500);
   expect(t.view(2500).attempt?.comparison).toMatchObject({candidate:true,decision:'direct-candidate',branchShape:'diverged',firstMismatchAfter:18});
 });
-it('우클릭 만료 후 유효 명령 시도만 30초까지 남으며 만료된 시도를 소급하지 않는다',()=>{
+it('검증한 명령은 30초 뒤에도 최초 교체 표본을 재검증한다',()=>{
   const t=start(new BranchObservation(),sample(),right());
   t.record(outside(),'chat',sample(),1700,true);
   expect(t.view(31699).attempt?.effectiveAnchorIndex).toBe(10);
-  t.accept('chat',sample(cap(10,100,31700),'B'),31700);expect(t.view(31700)).toMatchObject({phase:'expired',attempt:null});
+  t.accept('chat',sample(cap(10,100,31700),'B'),31700);expect(t.view(31700)).toMatchObject({phase:'comparable',attempt:{rightClickVerified:true,comparison:{candidate:true}}});
 });
 it('검증된 간접 명령도 목록·미리보기 경유, F5, 절단 자료에서는 보류한다',()=>{
   for(const kind of ['preview','saved-rooms','reload','limited'] as const){

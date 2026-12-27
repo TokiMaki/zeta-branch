@@ -3,7 +3,6 @@ import type {FrameCapture,Row,Screen} from '../message/model';
 
 // 이번 스파이크의 메모리 상한. 기존 영구 스냅샷과 별개이며 방 키가 아니다.
 export const BRANCH_ROW_LIMIT=128, BRANCH_SOURCE_AGE=15000, BRANCH_ATTEMPT_AGE=30000, BRANCH_LEASE=8000, BRANCH_LOG_LIMIT=24;
-export const RIGHT_CLICK_AGE=5000;
 export const branchKinds=['click','contextmenu'] as const;
 export type BranchKind=typeof branchKinds[number];
 export const branchScopes=['top','chat'] as const;
@@ -163,7 +162,7 @@ function continuous(p:RecentRightClick,s:BranchSample|null){
 type Attempt={view:BranchAttemptView;source:BranchSample|null;sealed:boolean;retry?:{first:BranchSample;checks:number;at:number}};
 function sameIncompleteWindow(first:BranchSample,next:BranchSample){
   const x=first.scope,y=next.scope,a=first.capture,b=next.capture;
-  return x.root===y.root&&x.documentId===y.documentId&&x.frameId===y.frameId&&x.session===y.session&&!!a.contextHash&&a.contextHash===b.contextHash&&
+  return x.root===y.root&&x.documentId===y.documentId&&x.frameId===y.frameId&&!!a.contextHash&&a.contextHash===b.contextHash&&
     !next.limited&&a.rows.length===b.rows.length&&a.rows.every((r,i)=>{const n=b.rows[i];return r.index===n.index&&r.special===n.special&&
       r.activeSlide===n.activeSlide&&r.slideCount===n.slideCount&&r.textLength===n.textLength&&r.textHash===n.textHash&&(!r.idHash||r.idHash===n.idHash);});
 }
@@ -176,8 +175,8 @@ export class BranchObservation {
   private attemptSequence=0;
   clear(){this.recent=null;this.phase='idle';this.events=[];this.attempt=null;this.sequence=0;this.attemptSequence=0;}
   private expire(now:number){
-    if(this.recent && (now<this.recent.at || now-this.recent.at>=RIGHT_CLICK_AGE))this.recent=null;
-    if(this.attempt && now-this.attempt.view.at>=BRANCH_ATTEMPT_AGE){this.attempt=null;this.phase='expired';}
+    if(this.recent && now<this.recent.at)this.recent=null;
+    if(this.attempt && !this.attempt.view.rightClickVerified && now-this.attempt.view.at>=BRANCH_ATTEMPT_AGE){this.attempt=null;this.phase='expired';}
     this.events=this.events.filter(e=>now-e.at<BRANCH_ATTEMPT_AGE);
     if(!this.events.length && this.phase==='row-observed')this.phase='idle';
   }
@@ -193,12 +192,12 @@ export class BranchObservation {
   record(sig:BranchSignal,screen:Screen,source:BranchSample|null,now:number,liveBasisVerified=false){
     this.expire(now);
     const row=sourceRow(source,sig);
-    const sourceStatus:SourceStatus=!source?'missing':sig.at<source.capture.collectedAt || sig.at-source.capture.collectedAt>BRANCH_SOURCE_AGE?'stale':'fresh';
+    const sourceStatus:SourceStatus=!source?'missing':sig.at<source.capture.collectedAt || (sig.at-source.verifiedAt>BRANCH_SOURCE_AGE && !liveBasisVerified)?'stale':'fresh';
     const linked=!!row && !!sig.row && !row.special && !sig.row.special && !!row.idHash && row.idHash===sig.row.idHash;
     const link:LinkEvidence=linked?'captured-id':sig.row?'direct-row':'none';
     const recentBasis=sourceStatus==='fresh'?this.indirectBasis(sig,screen,source,now):null;
     const right=this.recent;
-    const paired=!!right&&sig.kind==='click'&&sig.command&&sig.scope==='chat'&&sig.token===right.token&&sig.seq===right.seq+1&&sig.at>=right.at&&sig.at-right.at<RIGHT_CLICK_AGE&&continuous(right,source)&&sourceStatus==='fresh'&&(sig.row?linked&&sig.row.index===right.rowIndex:liveBasisVerified&&!!recentBasis);
+    const paired=!!right&&sig.kind==='click'&&sig.command&&sig.scope==='chat'&&sig.token===right.token&&sig.seq===right.seq+1&&sig.at>=right.at&&continuous(right,source)&&sourceStatus==='fresh'&&(sig.row?linked&&sig.row.index===right.rowIndex:liveBasisVerified&&!!recentBasis);
     this.recent=null;
     const last=this.events.at(-1);
     if(sig.kind==='click' && last?.kind==='click' && sig.at-last.at>=0 && sig.at-last.at<500 && last.scope===sig.scope && last.rowIndex===(sig.row?.index??null) &&
@@ -240,7 +239,7 @@ export class BranchObservation {
       this.phase='waiting-after';return;
     }
     if(a.retry&&after){const r=a.retry;
-      if(now-r.at>=4000||r.checks>=2||!sameIncompleteWindow(r.first,after)){v.recoveryStop=now-r.at>=4000?'time-limit':r.checks>=2?'retry-limit':'window-changed';a.sealed=true;a.retry=undefined;this.phase='insufficient';return;}
+      if(!sameIncompleteWindow(r.first,after)){v.recoveryStop='window-changed';a.sealed=true;a.retry=undefined;this.phase='insufficient';return;}
       r.checks++;if(after.capture.collectedAt<=r.first.capture.collectedAt){this.phase='waiting-after';return;}
     }
     if(!after || after.capture.collectedAt<=v.at){this.phase='waiting-after';return;}
@@ -253,7 +252,7 @@ export class BranchObservation {
     else {
       this.phase='insufficient';
       // 간접 정책은 교체 직후 최초 관찰 표본만 판정한다. 이후 스크롤·대화 변화로 소급 승격하지 않는다.
-      if(v.anchorEvidence==='indirect-contextmenu' && (c.rootChanged || c.documentChanged || c.frameChanged)){
+      if((v.anchorEvidence==='indirect-contextmenu'||v.rightClickVerified) && (c.rootChanged || c.documentChanged || c.frameChanged)){
         // 예외는 검증된 동일 창에서 기존 정상 행은 불변이고 미확인 ID만 채워지는 경우다.
         const incomplete=v.rightClickVerified===true&&c.decision==='id-evidence'&&!c.rootChanged&&c.documentChanged&&!v.blockedByNavigation&&
           !c.limited&&!!after.capture.contextHash&&c.pairedUnknownIds>0&&c.sourceUnknownIds===0&&c.commonPairs>=3&&
@@ -268,8 +267,12 @@ export class BranchObservation {
     const c=compareBranch(a.source,s,v.effectiveAnchorIndex??null,v.anchorEvidence??'none',v.blockedByNavigation,v.rightClickVerified);
     return c.candidate&&c.decision===v.comparison.decision&&c.branchShape===v.comparison.branchShape;
   }
+  // 리스 만료 시 아직 짝이 없는 입력은 폐기한다. 검증된 명령의 불변 출발 표본과는 별개다.
+  disarm(){this.recent=null;}
+  terminal(){const a=this.attempt;return !!a?.sealed&&!a.view.comparison?.candidate;}
   retrying(){return !!this.attempt?.retry&&!this.attempt.sealed;}
   originDoc(){return this.attempt?.source?.scope.documentId;}
+  originSample(){return this.attempt?.source??null;}
   originCapture(){return this.attempt?.source?.capture;}
   holdable(now:number){this.expire(now);const a=this.attempt;return !!a?.source&&a.view.sourceStatus==='fresh'&&a.view.rightClickVerified===true&&a.view.commandScope==='chat'&&!a.view.blockedByNavigation&&(!a.sealed||a.view.comparison?.candidate===true);}
   confirmedOrigin(){return this.attempt?.sealed && this.attempt.view.comparison?.candidate?this.attempt.source?.capture:null;}

@@ -15,7 +15,7 @@ export function AutoBranchTrace({view,local,savedChild}:{view:Dashboard|null;loc
       const next=remote??old,t={...next,steps:{...next.steps}};
       const same=t.serial===old.serial;
       t.firstFailure=same?old.firstFailure??t.firstFailure:t.firstFailure;
-      t.lastFailure=t.firstFailure??old.lastFailure??t.lastFailure;
+      t.lastFailure=t.lastFailure??old.lastFailure;
       if(local?.tab===tab&&local.serial===t.serial){
         mark(t,'자동 저장',local.reason,!local.saved);
         if(local.saved&&savedChild&&watching&&t.steps['다음 관찰 준비']==='목적지 입력 리스 확인')mark(t,'다음 관찰 준비','등록된 자식·입력 리스 확인');

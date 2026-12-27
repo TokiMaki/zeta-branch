@@ -14,14 +14,14 @@ export function CheckpointSearch({request,close,manual,retry}:{request:SavedRequ
   const [lastMenu,keepMenu]=useState<Status['diagnostic']>();
   function cancel(){alive.current=false;clearTimeout(timer.current);if(started.current)void savedTravel('saved-cancel',request).catch(()=>{});}
   useEffect(()=>{alive.current=true;const boot=setTimeout(()=>void tick(true),0);const leave=()=>{if(!started.current||settled.current)return;cancel();show(old=>({stage:'stopped',count:old?.count??0,diagnostic:old?.diagnostic,returnTrace:old?.returnTrace,reason:'패널이 숨겨져 탐색을 취소했어요.'}));};
-    const visibility=()=>{if(document.hidden)leave();};window.addEventListener('pagehide',leave);document.addEventListener('visibilitychange',visibility);
-    return ()=>{clearTimeout(boot);window.removeEventListener('pagehide',leave);document.removeEventListener('visibilitychange',visibility);cancel();};},[request.run]);
+    window.addEventListener('pagehide',leave);
+    return ()=>{clearTimeout(boot);window.removeEventListener('pagehide',leave);cancel();};},[request.run]);
   async function tick(first=false,titles?:{approvedOld:string;approvedNew:string}){
     if(!alive.current||first&&started.current)return;
     if(first){started.current=true;keepMenu(undefined);show({stage:'finding',count:0});}
-    let deadline:ReturnType<typeof setTimeout>|undefined;
+    if(document.hidden&&!titles){if(first)started.current=false;timer.current=setTimeout(()=>void tick(first),1200);return;}
     try{
-      let out=await Promise.race([(titles?savedTravel('saved-approve-title',request,titles):savedTravel(first?'saved-start':'saved-step',request)),new Promise<never>((_,reject)=>{deadline=setTimeout(()=>reject(Error()),9000);})]);
+      let out=await (titles?savedTravel('saved-approve-title',request,titles):savedTravel(first?'saved-start':'saved-step',request));
       if(!alive.current)return;
       if(!out)throw Error();
       if(request.saveTitle!==undefined&&out.stage==='title-review'){
@@ -36,7 +36,7 @@ export function CheckpointSearch({request,close,manual,retry}:{request:SavedRequ
       const terminal=await Promise.race([savedTravel('saved-result',request).catch(()=>null),new Promise<null>(ok=>{wait=setTimeout(()=>ok(null),1500);})]);clearTimeout(wait);
       if(!alive.current)return;if(terminal&&done(terminal)&&terminal.stage!=='title-review'&&terminal.stage!=='stopped'){settled.current=true;show(terminal);return;}
       cancel();show(old=>({stage:'stopped',count:old?.count??0,diagnostic:old?.diagnostic,returnTrace:old?.returnTrace,reason:'탭 연결이 끊겼거나 응답 제한 시간을 넘겼어요.'}));}}
-    finally{clearTimeout(deadline);}
+
   }
   return <section className="surface" aria-label="체크포인트 저장 대화 찾기"><h2>{request.reviewTitle&&status?.stage==='stopped'?'제타 제목 연동 중단':status?labels[status.stage]:'메뉴 여는 중'}</h2>
     {status&&<p role="status">{request.reviewTitle&&status.stage==='stopped'?'제타 제목을 확인하지 못했어요. 로컬 기록은 그대로예요.':status.reason?.replace(/^\[[^\]]+\] /,'')??(status.stage==='found'?'이어하기 후 목적지 대화를 재확인해요. 체크포인트가 있는 경우에만 해당 장면으로 이동해요.':'')} {status.count}개 항목 확인</p>}

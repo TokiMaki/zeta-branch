@@ -58,7 +58,7 @@ export class TitleApply {
   trace:TitleInputTrace|null=null;
   private manualBox:((box:Element)=>boolean)|null=null;
   private press:{button:HTMLButtonElement;parent:Element;slot:number;until:number;pointer:number|null;primaryDown:boolean;pointerType:string|null}|null=null;
-  private waitUntil=0;private spentOpen=false;
+  private spentOpen=false;
   private proveFocus:FocusProof=(box,wrapper)=>this.portal?.()?.focusAllowed(box,wrapper)===true;
   private cover(){const item=this.state==='menu'?surface(this.doc,false):['dialog','populated'].includes(this.state)?surface(this.doc,true,this.proveFocus):null;
     return item&&this.state==='menu'&&this.manualBox&&!this.manualBox(item.box)?null:item;}
@@ -147,7 +147,7 @@ export class TitleApply {
       d.pair=replaced?'replaced':'same';d.pre=prior?.pre??screen;
     }else if(b!==reviewed)return fail('pair');
     if(b!==reviewed&&this.bind){this.manualBox=this.bind(b);if(!this.manualBox)return fail('scope');}
-    this.press=null;d.reason='accepted-click';this.state='menu';this.waitUntil=Date.now()+2200;return true;
+    this.press=null;d.reason='accepted-click';this.state='menu';return true;
   }
   step(){
     const stop=(code:string)=>{this.reason=code;this.state='stopped';return 'stopped' as const};
@@ -160,11 +160,10 @@ export class TitleApply {
     if(this.state==='opener'){
       if(this.press)return Date.now()<=this.press.until?'manual-opener' as const:stop('manual-pair-expired');
       const b=this.auto?.();if(!(b instanceof HTMLButtonElement)||this.spentOpen||b!==this.auto?.()||invalid(b)||!visibleControl(b)||!exposedControl(b))return 'manual-opener' as const;
-      this.spentOpen=true;this.state='menu';this.waitUntil=Date.now()+2200;b.click();return 'opening-menu' as const;
+      this.spentOpen=true;this.state='menu';b.click();return 'opening-menu' as const;
     }
-    if(this.state==='menu'&&this.waitUntil&&Date.now()>this.waitUntil+2000)return stop('actions-menu-unsafe');
     const item=surface(this.doc,this.state!=='menu',this.proveFocus);
-    if(!item&&this.auto&&this.state==='menu'&&Date.now()<this.waitUntil&&inspectTitleSurface(this.doc).reason==='no-visible-markers'&&!this.doc.querySelector('dialog[open],[role="alert"],[role="alertdialog"],[role="dialog"],[aria-modal="true"],[role="menu"]'))return 'opening-menu' as const;
+    if(!item&&this.auto&&this.state==='menu'&&inspectTitleSurface(this.doc).reason==='no-visible-markers'&&!this.doc.querySelector('dialog[open],[role="alert"],[role="alertdialog"],[role="dialog"],[aria-modal="true"],[role="menu"]'))return 'opening-menu' as const;
     if(!this.live())return stop(this.issue());
     if(this.state==='menu'&&this.trace?.post==='actions'&&!item)this.trace.post='unsafe-actions';
     if(this.state!=='menu'&&(!item||!item.field||!exposedControl(item.action)||!exposedControl(item.field)))return stop(this.dialogFailure());

@@ -11,7 +11,7 @@ import {evidence} from '../src/product/identity';
 import {setup} from './backgroundFixture';
 
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();vi.resetModules();});
-it.each(['빈 수집','검증 재시도','저장 경합','정상','패널 자동 조회','ID 정상화','범위 변화','지연 중 문서 교체','제한 시간 초과','미리보기 경유','연속 저장 실패'] as const)('같은 패널·탭에서 연속 및 형제 분기: %s',async mode=>{
+it.each(['빈 수집','검증 재시도','저장 경합','정상','패널 자동 조회','ID 정상화','범위 변화','지연 중 문서 교체','느린 전환','전환 문서 연속 커밋','임시 채팅 표본','다른 대화 경유','부분 표본 변경','방문 기록 이동','겹친 프레임','긴 메뉴 대기','장시간 창 이탈','탭 이탈','중지 후 복귀','미리보기 경유','연속 저장 실패'] as const)('같은 패널·탭에서 연속 및 형제 분기: %s',async mode=>{
   const x=await setup(),initial=(await x.panel()).value!,sender={id:'ext',url:'chrome-extension://ext/sidepanel.html'};
   let db=apply(parseBook(undefined),{kind:'root',name:'시험',title:'A',marks:evidence(initial.capture)},9000);
   let from=0,to=12,offset=0,clock=Date.now(),badForce=false,writeRace=false,readCount=0,holdNext=false;let gate:ReturnType<typeof x.holdCapture>|undefined;
@@ -47,6 +47,7 @@ it.each(['빈 수집','검증 재시도','저장 경합','정상','패널 자동
   const fork=async(anchor:number)=>{
     tick();const msg=x.signal();const row={...msg.row!,index:anchor,idHash:hash(offset+anchor)};
     expect((await x.emit({...msg,kind:'contextmenu',seq:1,command:false,row})).ok).toBe(true);
+    if(mode==='긴 메뉴 대기'){for(let j=0;j<10;j++){tick(2100);await poll();}}
     tick();expect((await x.emit({...x.signal(),seq:2,row:null})).ok).toBe(true);
   };
   const edges=()=>db.plots[0].edges;
@@ -56,7 +57,21 @@ it.each(['빈 수집','검증 재시도','저장 경합','정상','패널 자동
       // A→B→C→D, A로 복귀 후 A→E 및 A→F. 같은 토큰에서 명령을 재생하지 않는다.
       if(i>=4){room(0,12,true);await poll();}
       const anchor=i<=3?11-i:8;
-      await fork(anchor);room(i*100,anchor,true);
+      await fork(anchor);
+      if(i===2&&mode==='전환 문서 연속 커밋'){
+        room(700,-1,true);x.childCommit();x.connection(false);const blank=await poll();
+        expect(blank.capture).toBeNull();expect(edges()).toHaveLength(1);x.unbound(1);
+        expect((await poll()).branch?.attempt?.rightClickVerified).toBe(true);
+        x.focus(-1);tick(190000);x.focus(1);x.connection(true);x.unbound(0);
+      }
+      if(i===2&&(mode==='임시 채팅 표본'||mode==='부분 표본 변경')){
+        room(mode==='부분 표본 변경'?700:i*100,4,true);x.childCommit();const partial=await poll();
+        expect(partial.productBinding).toBeUndefined();expect(edges()).toHaveLength(1);
+      }
+      if(i===2&&mode==='겹친 프레임'){x.unbound(2);await poll();x.unbound(0);}
+      if(i===2&&mode==='다른 대화 경유'){room(700,anchor,true);x.childCommit();x.mapRows(r=>({...r,textHash:hash(5000+r.index)}));await poll();}
+      room(i*100,anchor,true);
+      if(i===2&&['전환 문서 연속 커밋','임시 채팅 표본','부분 표본 변경','다른 대화 경유','방문 기록 이동'].includes(mode))x.childCommit(mode==='방문 기록 이동'?['forward_back']:[]);
       if(i===2&&(mode==='빈 수집'||mode==='패널 자동 조회')){x.connection(false);const gap=await poll();expect(gap.observing).toBe(false);x.connection(true);}
       if(i===2&&mode==='검증 재시도')badForce=true;
       if(i===2){
@@ -64,14 +79,23 @@ it.each(['빈 수집','검증 재시도','저장 경합','정상','패널 자동
         if(mode==='ID 정상화'||mode==='범위 변화'){x.mapRows(r=>({...r,idHash:r.index===3?null:hash(offset+r.index),normalized:r.index!==3}));await poll();expect(edges()).toHaveLength(1);
           if(mode==='범위 변화')from=2;tick();x.move(from,to);x.mapRows(r=>({...r,idHash:hash(offset+r.index)}));}
         if(mode==='지연 중 문서 교체'){holdNext=true;await poll();expect(gate).toBeDefined();await gate!.entered;room(800,anchor,true);await act(async()=>gate!.release());}
-        if(mode==='제한 시간 초과'){x.connection(false);await poll();x.connection(true);tick(4100);}
+        if(mode==='느린 전환'){x.connection(false);for(let j=0;j<5;j++){tick(5500);await poll();}x.connection(true);tick(120000);}
+        if(mode==='장시간 창 이탈'||mode==='탭 이탈'||mode==='중지 후 복귀'){
+          const captures=()=>x.sent.mock.calls.filter(c=>c[1].kind==='capture').length;
+          if(mode==='탭 이탈')x.activate(2);else x.focus(-1);
+          const count=captures();if(mode!=='탭 이탈'){const paused=await poll();expect(paused.branchTrace?.steps['출발 이야기']).toBe('등록 이야기 한 개 확인');expect(captures()).toBe(count);}
+          if(mode==='중지 후 복귀')await x.panel('toggle',false);
+          tick(190000);x.activate(1);x.focus(1);
+          if(mode==='중지 후 복귀'){const stopped=await poll();expect(stopped.observationIntent).toBe(false);expect(edges()).toHaveLength(1);return;}
+        }
         if(mode==='미리보기 경유'){x.setScreen('preview');await poll();x.setScreen('chat');}
       }
       await poll();
       for(let k=0;k<3&&edges().length<i;k++){tick(900);await poll();}
-      if(i===2&&['범위 변화','지연 중 문서 교체','제한 시간 초과','미리보기 경유','연속 저장 실패'].includes(mode)){
+      if(i===2&&['범위 변화','지연 중 문서 교체','미리보기 경유','연속 저장 실패','다른 대화 경유','부분 표본 변경','방문 기록 이동','겹친 프레임'].includes(mode)){
         const reads=readCount;for(let j=0;j<3;j++){tick(400);await poll();}expect(edges(),mode).toHaveLength(1);
         expect(readCount).toBe(reads);const trace=host.querySelector('details pre')?.textContent??'';
+        const expected:Record<string,string>={'부분 표본 변경':'부분 표본의 메시지 불일치','방문 기록 이동':'검증된 채팅에서 방문 기록 이동','겹친 프레임':'활성 프레임 바인딩 불명확','다른 대화 경유':'anchor-text'};if(expected[mode])expect(trace.split('종료 원인: ')[1]?.split('\n')[0]).toContain(expected[mode]);
         expect(trace).not.toContain('최근 실패: 없음');expect(trace).not.toMatch(/top-doc|replacement-|https?:|[a-f0-9]{64}/);return;
       }
       expect(edges(),i+'번째 분기').toHaveLength(i);

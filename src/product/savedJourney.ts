@@ -8,7 +8,7 @@ export type Stage='title-working'|'title-submitted'|'title-review'|'title-confir
 export type Status={verifyOnly?:boolean;nextPollMs?:number;elapsedMs?:number;searchMode?:'priority'|'sequential';sequentialPosition?:number;oldTitle?:string;newTitle?:string;stage:Stage;returnTrace?:import('../zeta/previewReturn').ReturnTrace;diagnostic?:import('../zeta/nativeNavigation').SafeSurface;reason?:string;count:number;shape?:ContinueShape};
 type Baseline={docs:string[];visible:string|null;marks:Mark[]};
 type Sample={doc:string;marks:Mark[];at:number};
-export type Run={saveTitle?:string;titleStep?:string;titleSubmittedAt?:number;verifyTitleOnly?:boolean;titleReturning?:boolean;titleBackArmed?:boolean;ordinalBase?:number;titleSession?:{old:string;next:string;active:boolean};manualAt?:number;nextRoot?:string;rebound?:boolean;priorRoot?:string;matchedMs?:number;sourcePosition?:number;titleHint?:string;reviewTitle?:string;began?:number;searchMode?:'priority'|'sequential';token:string;root:string;checkpoint:string|null;target:string;window:number;since:number;until:number;
+export type Run={paused?:boolean;generation?:number;uncertain?:string;witness?:{screen:Dashboard['screen'];doc?:string;marks:Mark[]};saveTitle?:string;titleStep?:string;titleSubmittedAt?:number;verifyTitleOnly?:boolean;titleReturning?:boolean;titleBackArmed?:boolean;ordinalBase?:number;titleSession?:{old:string;next:string;active:boolean};manualAt?:number;nextRoot?:string;rebound?:boolean;priorRoot?:string;matchedMs?:number;sourcePosition?:number;titleHint?:string;reviewTitle?:string;began?:number;searchMode?:'priority'|'sequential';token:string;root:string;checkpoint:string|null;target:string;window:number;since:number;until:number;
   count:number;phase:'pick'|'preview'|'arrive';base:Baseline|null;sample:Sample|null;pickedAt:number;found:Sample|null;preflight?:boolean;armed?:boolean;originDoc?:string;pendingReturn?:boolean;backClickedAt?:number;backStarted?:boolean;returnTrace?:import('../zeta/previewReturn').ReturnTrace;manualOpen?:boolean;menuClickedAt?:number;manualBack?:boolean;finalStarted?:boolean;pausedForDialog?:boolean;unknownDialog?:boolean;lastScroll?:number;shape?:ContinueShape};
 export const rootOf=(v:Dashboard)=>v.frames.find(f=>f.frameId===0&&f.visible)?.documentId;
 export const docOf=(v:Dashboard)=>v.frames.find(f=>f.frameId!==0&&f.frameId===v.selectedFrameId&&f.visible)?.documentId;
@@ -28,7 +28,7 @@ export async function advance(r:Run,v:Dashboard,book:Book,io:IO):Promise<Status>
   if(r.phase==='arrive'){
     if(v.screen==='preview'&&doc&&r.found&&doc===r.found.doc&&locate(book.plots,marks,true).id===r.target)return r.pausedForDialog?stop('확인창이 닫혔지만 전환되지 않았어요. 이어하기를 다시 누르지 않아요.'):state(r.finalStarted?'transition':'found');
     if(v.screen==='loading'||v.screen==='unknown'||v.screen==='main')return state('waiting');
-    if(v.screen==='chat'&&r.manualAt!==undefined&&now-r.manualAt<6000&&(!doc||marks.length<3))return state('waiting');
+    if(v.screen==='chat'&&r.manualAt!==undefined&&(!doc||marks.length<3))return state('waiting');
     if(v.screen!=='chat'||listOpen(v)||!doc||locate(book.plots,marks).id!==r.target)return stop('도착 대화가 일치하지 않거나 근거가 부족해요.');
     const result=await io.jump(doc);return result==='unverified'?stop('이동 직전 문서나 행을 확인할 수 없어요.'):state(result);
   }
@@ -50,7 +50,7 @@ export async function advance(r:Run,v:Dashboard,book:Book,io:IO):Promise<Status>
     if(out!=='picked'||!io.live())return stop(out==='end'?'보이는 저장 항목을 모두 확인했어요.':'안전하게 누를 수 있는 본문 버튼을 확인하지 못했어요.');
     r.count++;r.phase='preview';r.sample=null;r.pickedAt=io.now();return state('preview');
   }
-  if(now-r.pickedAt>=WAIT_PREVIEW)return stop('새 미리보기의 갱신을 확인하지 못했어요.');
+  if(!r.preflight&&now-r.pickedAt>=WAIT_PREVIEW)return stop('새 미리보기의 갱신을 확인하지 못했어요.');
   if(v.screen==='saved-rooms'||v.screen==='loading'||v.screen==='unknown'){r.sample=null;return state('preview');}
   if(v.screen!=='preview'||!doc||!r.base)return stop('예상하지 않은 화면이에요.');
   // 같은 문서 재사용 시 보이던 정상 ID 집합과 확실히 다른 경우만 새 선택의 증거다.

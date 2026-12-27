@@ -6,7 +6,7 @@ import {parseReview,REVIEW_TTL} from '../../domain/branch/review';
 import {needsRecheck,RECOVERY_CHECKS} from '../../application/observation';
 import {safeDiagnostic} from '../../domain/message/idDiagnostics';
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
-import {titleProbe,clearReview,clearSnapshots, deleteSnapshot, listSnapshots, makeSafeExport, panelGate, queryDashboard, resetBranch, resetDiagnostics, saveSnapshot, setObservation, type Dashboard} from '../../application/panel';
+import {ownProductPanel,titleProbe,clearReview,clearSnapshots, deleteSnapshot, listSnapshots, makeSafeExport, panelGate, queryDashboard, resetBranch, resetDiagnostics, saveSnapshot, setObservation, type Dashboard} from '../../application/panel';
 import {compareSnapshots, type Comparison} from '../../domain/branch/compare';
 import {emptyBranch,type BranchView} from '../../domain/branch/diagnostics';
 import type {FrameCapture, Screen, Snapshot} from '../../domain/message/model';
@@ -92,7 +92,7 @@ function BranchDetails({value:v,reset,busy}:{value:BranchView;reset:()=>void;bus
   return <Card title="실시간 분기 관찰"><KV values={[
     ['입력 진단',v.active?'관찰 활성':'관찰 비활성 / 프레임 확인 필요'],['현재 판정',verdict],
     ['최근 상호작용 행',lastRow?.rowIndex??'미확인'],['분기 명령 후보',a?'감지됨':v.events.some(e=>e.command)?'이전 후보 만료':'감지되지 않음'],
-    ['우클릭 기준점 후보 (5초)',v.recentRightClick?.rowIndex??'없음'],['외부 명령의 간접 후보',a?.indirectRowIndex??'미확인'],
+    ['우클릭 기준점 후보',v.recentRightClick?.rowIndex??'없음'],['외부 명령의 간접 후보',a?.indirectRowIndex??'미확인'],
     ['기준 메시지',a?.anchorIndex??'미확인'],['실제 비교 기준점',(a?.effectiveAnchorIndex===undefined && kind==='direct'?a?.anchorIndex:a?.effectiveAnchorIndex)??'미확인'],
     ['기준점 유형',kind==='direct'?'직접':kind==='indirect-contextmenu'?'우클릭 간접 연결':kind==='conflict'?'충돌':'미확인'],['직접 연결 근거',a?branchLink[a.link]:'—'],
     ['출발 자료',a?{fresh:'확보',stale:'시점 오래됨',missing:'미확보'}[a.sourceStatus]:'미확보'],
@@ -113,7 +113,7 @@ function BranchDetails({value:v,reset,busy}:{value:BranchView;reset:()=>void;bus
       {e.kind} · {e.tag} / {e.role} · {e.inRow?'행 '+e.rowIndex:'행 외부'} · {e.command?'명령 후보':'일반 입력'}<br/>
       {branchLink[e.link]} · ID {e.idObserved?short(e.capturedIdHash):'미확인'} · 내용 {e.textObserved?'지문 있음':'미확인'}
       {e.special?' · 특수 행':''}{e.activeSlide?' · 활성 슬라이드':''}</>}/></details>
-    <p className="subtle">최대 24개 입력, 시도 30초. 안전 JSON에는 입력 문구·실제 문서/탭 식별자·분기 지문 값을 넣지 않습니다.</p></Card>;
+    <p className="subtle">최근 입력은 최대 24개이며, 검증한 명령은 대상이 바뀔 때까지 유지해요. 안전 JSON에는 입력 문구·실제 문서/탭 식별자·분기 지문 값을 넣지 않습니다.</p></Card>;
 }
 
 export function App({product=false}:{product?:boolean}={}) {
@@ -168,6 +168,7 @@ export function App({product=false}:{product?:boolean}={}) {
     try {const values=await listSnapshots();if(alive.current&&e===storeEpoch.current){setItems(values);setStoreFault('');}}
     catch{if(alive.current&&e===storeEpoch.current){setItems([]);showResult(null);setStoreFault('저장 목록을 읽지 못했습니다. 다시 불러오세요.');}}
   },[]);
+  useEffect(()=>{if(product)return ownProductPanel();},[product]);
   useEffect(()=>{
     alive.current=true;refresh();void reload();
     function changed(){probeEpoch.current++;setTitleDiag('');setProtect('');setMembership('');retries.current=0;epoch.current++;inFlight.current=null;active.current=null;setView(null);setFault('');setNote('');setReading(false);if(!document.hidden)refresh();}
@@ -194,16 +195,16 @@ export function App({product=false}:{product?:boolean}={}) {
   },[refresh,reload]);
   useEffect(()=>{
     const retry=needsRecheck(view) && retries.current>0 && retries.current<RECOVERY_CHECKS;
-    if((!view?.observing&&!retry)||busy||reading||document.hidden)return;
+    if((!view?.observing&&!retry&&!view?.loadingGap)||busy||reading||document.hidden)return;
     const e=epoch.current;
-    const timer=window.setTimeout(()=>{if(epoch.current===e && !locked.current)refresh();},1800);return ()=>clearTimeout(timer);
+    const timer=window.setTimeout(()=>{if(epoch.current===e && !locked.current)refresh();},view?.loadingGap&&retries.current>=RECOVERY_CHECKS?6000:1800);return ()=>clearTimeout(timer);
   },[view,busy,reading,refresh]);
   // 이벤트 누락 대비: 보이는 대기 패널만 초기에 한 번, 이후 12초 간격으로 창/탭 메타데이터를 확인한다.
-  // 실패가 소진된 활성 프레임은 재시도하지 않는다. 이탈→복귀 또는 대상 탭 변경이 확인되어야 새 주기다.
+  // 빠른 재확인 이후에는 활성 탭임을 확인했을 때만 낮은 빈도로 다시 표집한다.
   useEffect(()=>{
     if(!view?.observationIntent || !(view.waitingForWindow || view.recoveryChecks===RECOVERY_CHECKS) || busy || reading || document.hidden)return;
     const e=epoch.current,target=view.tabId;
-    let disposed=false,timer:number,sawAway=!!view.waitingForWindow,unverified=0;
+    let disposed=false,timer:number,unverified=0;
     const valid=()=>!disposed && alive.current && e===epoch.current && !document.hidden && !locked.current;
     const check=async()=>{
       if(!valid() || inFlight.current!==null)return;
@@ -215,10 +216,10 @@ export function App({product=false}:{product?:boolean}={}) {
         lastFocusProbe.current=Date.now();refresh();return;
       }
       if(gate==='away'){
-        sawAway=true;lastFocusProbe.current=null;
+        lastFocusProbe.current=null;
         // 소진 이후 정상 이탈을 새로 관측한 경우, 배경의 일시 정지와 의사를 다시 확인한다.
         if(!view.waitingForWindow){retries.current=0;refresh();return;}
-      }else if(gate==='tab-changed' || (gate==='ready' && sawAway)){lastFocusProbe.current=Date.now();retries.current=0;refresh();return;}
+      }else if(gate==='tab-changed'||gate==='ready'){lastFocusProbe.current=Date.now();if(view.waitingForWindow||gate==='tab-changed')retries.current=0;refresh();return;}
       timer=window.setTimeout(()=>{void check();},12_000);
     };
     // 두 API의 포커스 정보가 계속 엇갈려도 실수집 요청을 빠르게 반복하지 않는다.
@@ -262,7 +263,7 @@ export function App({product=false}:{product?:boolean}={}) {
       {view?.frames.length? <details><summary>프레임 {view.frames.length}개</summary>{view.frames.map(f=><p key={f.documentId}>#{f.frameId} · {screens[f.screen]} · {f.visible?'표시':'숨김'}{f.frameId===view.selectedFrameId?' · 선택됨':''}</p>)}</details>:null}
       {view?.newSession&&<p className="subtle">문서와 프레임을 다시 검증했습니다. 이전 누적 범위와 분리해 새로 수집합니다.</p>}
       {view?.waitingForWindow&&<p className="subtle">창 복귀 대기 · 제타 창으로 돌아오면 현재 탭을 다시 확인해 자동 재개합니다.</p>}
-      {needsRecheck(view)&&retries.current>0&&<p className={retries.current>=RECOVERY_CHECKS?'warn':'subtle'}>{retries.current>=RECOVERY_CHECKS?'자동 재개 실패 · 활성 탭과 창을 확인한 뒤 수동 새로고침을 누르세요.':'활성 창·탭·프레임 재확인 대기'} ({retries.current}/{RECOVERY_CHECKS}{view?.observationReason?' · '+view.observationReason:''})</p>}
+      {needsRecheck(view)&&retries.current>0&&<p className={retries.current>=RECOVERY_CHECKS?'warn':'subtle'}>{retries.current>=RECOVERY_CHECKS?'대화 준비를 기다리고 있어요.':'활성 창·탭·프레임 재확인 대기'} ({retries.current}/{RECOVERY_CHECKS}{view?.observationReason?' · '+view.observationReason:''})</p>}
       {view?.warnings.map(w=><p className="warn" key={w}>{w}</p>)}
       <div className="actions"><button disabled={busy||view?.tabId==null||(view.screen==='not-connected'&&!view.observationIntent)} onClick={()=>tabAction('toggle')}>{(view?.observationIntent??view?.observing)?'관찰 중지':'관찰 시작'}</button>
       <button disabled={busy||reading} onClick={()=>refresh(true)}>{reading?'수집 중…':'수동 새로고침'}</button></div></Card>

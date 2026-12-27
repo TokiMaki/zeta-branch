@@ -50,7 +50,7 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
     else if(arrived){setNote('목적지 대화를 다시 확인했어요.');travel(null);}
   },[v,journey,preview,arrived,match.id]);
   const tab=useRef<number|null>(null);
-  useEffect(()=>{if(v?.tabId==null)return;if(tab.current!==null&&tab.current!==v.tabId){travel(null);setForm(null);setCross(null);setNote('');}tab.current=v.tabId;},[v?.tabId]);
+  useEffect(()=>{if(v?.tabId==null)return;if(tab.current!==null&&tab.current!==v.tabId){travel(null);setForm(null);setNote('');}tab.current=v.tabId;},[v?.tabId]);
   useEffect(()=>{let valid=true;const id=binding?.id,k='zeta.product.ignore.'+v?.tabId;
     if(id)void chrome.storage.session.get(k).then(x=>{if(valid&&x[k]===id)ignore(id);}).catch(()=>{});
     return ()=>{valid=false;};},[binding?.id,v?.tabId]);
@@ -84,6 +84,7 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
       if(!saved||!node)return;run.done=true;seq.current++;setBook(next);setLocalTrace({tab:before.tabId!,serial,saved:true,reason:'저장 확인'});
       if(latest.current?.tabId===before.tabId&&latest.current?.productBinding?.id===x.id){switchPlot(saved.id);select(node.id);setUndo({plot:saved.id,node:node.id,candidate:x.id,name:node.title,tab:before.tabId!});setFault('');}
     }catch{if(alive.current&&latest.current?.tabId===before.tabId){
+      if(latest.current.waitingForWindow||latest.current.loadingGap){run.tries--;return;}
       const reason=stage+' 실패 · '+run.tries+'/3';setLocalTrace({tab:before.tabId!,serial,saved:false,reason});setFault('자동 등록 보류: '+reason+(run.tries<3?' · 다음 관찰에서 재확인합니다.':' · 수동 확인이 필요해요.'));}}
     finally{lock.current=false;if(alive.current)setSaving(false);}})();
   },[v,book?.revision,candidate,busy,saving,form,cross]);
@@ -165,7 +166,7 @@ export function Product({view:v,busy,refresh,toggle,diagnostics,warning}:Props){
     travel(null);setNote('');setCross({run:crypto.randomUUID(),expectedTabId:view.tabId,expectedDoc:root,checkpoint,node,reviewTitle,saveTitle,verifyOnly,sequential});
   }
   const allow=!!book&&!!chat&&!current&&!match.ambiguous&&!match.insufficient&&m.length>=3;
-  const message=chat?(currentTitle?'현재 · '+currentTitle:candidate?'새 분기 · 등록 대기':match.ambiguous||match.insufficient?'현재 이야기를 확인할 수 없어요':'등록되지 않은 대화'):v?.screen==='preview'?'저장 대화 미리보기':v?.screen==='saved-rooms'?'저장 대화 목록':'제타에서 대화를 열어 주세요.';
+  const message=v?.waitingForWindow?'원래 창으로 돌아오면 계속 진행해요.':v?.loadingGap?'대화 전환을 기다리고 있어요.':chat?(currentTitle?'현재 · '+currentTitle:candidate?'새 분기 · 등록 대기':match.ambiguous||match.insufficient?'현재 이야기를 확인할 수 없어요':'등록되지 않은 대화'):v?.screen==='preview'?'저장 대화 미리보기':v?.screen==='saved-rooms'?'저장 대화 목록':'제타에서 대화를 열어 주세요.';
   return <main className="story"><header><div><h1>Zeta Branch</h1></div><button onClick={()=>setSettings(!settings)} aria-expanded={settings}>설정</button></header>
     {settings&&<section className="surface"><h2>로컬 설정</h2><p>메시지 원문은 저장하지 않아요. 직접 입력한 이름·선택과 제한된 ID 지문만 이 기기에 보관해요. 지문도 민감한 자료이며 확장을 제거하면 기록이 사라질 수 있어요.</p><label><input type="checkbox" checked={sequential} onChange={e=>setSequential(e.target.checked)}/>비교용: 연결한 제목 대신 목록 순서대로 탐색</label><button onClick={diagnostics}>개발자 진단 열기</button></section>}
     <p className="chip" role="status">{message}</p><details className="observe-tools"><summary>관찰 관리</summary><AutoBranchTrace view={v} local={localTrace} savedChild={!!undo&&current===undo.node}/><div className="actions"><button disabled={busy||v?.tabId==null} onClick={()=>void changeObservation()}>{v?.observationIntent||v?.observing?'관찰 중지':'관찰 시작'}</button><button disabled={busy} onClick={()=>{refresh();if(!book)void reload();}}>다시 확인</button></div></details>

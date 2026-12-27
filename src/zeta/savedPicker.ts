@@ -50,7 +50,7 @@ export function titlePlan(names:string[],hint?:string){
 }
 export class SavedPicker{
   private plan={order:[] as number[],matches:0};private lastTitle:string|null=null;private reviewing=false;
-  summary(token:string,includeTitle=false){return this.owned(token)?{matches:this.plan.matches,source:this.plan.order[this.picked-1]??null,...(includeTitle?{title:this.lastTitle}:{})}:null;}
+  summary(token:string,includeTitle=false){return this.owned(token)?{picked:this.picked,matches:this.plan.matches,source:this.plan.order[this.picked-1]??null,...(includeTitle?{title:this.lastTitle}:{})}:null;}
   private dirty=false;private inPreview=false;private signatures:Promise<string[]|null>|null=null;
   private observe(batch:Batch){
     this.mutations?.disconnect();this.dirty=false;
@@ -94,11 +94,11 @@ export class SavedPicker{
     this.plan=titlePlan(batch.rows.map(r=>r.button.firstElementChild!.textContent??''),expanded?hint:undefined);
     this.batch=batch;this.token=token;this.scrolls=budget?.scrolls??0;this.shifted=0;this.seen=new WeakSet();
     // 표시 문구를 복사해 유지하지 않는다. 본문 재사용·변경은 보수적으로 탐색을 끝낸다.
-    this.observe(batch);this.signatures=expanded?stamps(batch,token):null;this.started=budget?.started??this.now();this.picked=0;this.last=-Infinity;this.expiry=setTimeout(()=>this.cancel(),this.expanded?SCAN_MS:60000);return true;}
-  owned(token:string){this.drain();return (!this.dirty||this.inPreview)&&!!this.batch&&this.token===token&&this.now()-this.started<(this.expanded?SCAN_MS:60000);}
+    this.observe(batch);this.signatures=expanded?stamps(batch,token):null;this.started=budget?.started??this.now();this.picked=0;this.last=-Infinity;if(!this.expanded)this.expiry=setTimeout(()=>this.cancel(),60000);return true;}
+  owned(token:string){this.drain();return (!this.dirty||this.inPreview)&&!!this.batch&&this.token===token&&(this.expanded||this.now()-this.started<60000);}
   valid(token:string){
     const old=this.batch;this.drain();if(this.dirty)return false;
-    if(!old||token!==this.token||this.now()-this.started>=(this.expanded?SCAN_MS:60000))return false;
+    if(!old||token!==this.token||(!this.expanded&&this.now()-this.started>=60000))return false;
     const cur=snapshot(this.d);return !!cur&&cur.list===old.list&&cur.rows.length===old.rows.length&&
       old.rows.every((r,i)=>r.button===cur.rows[i].button&&r.menu===cur.rows[i].menu);
   }

@@ -101,7 +101,7 @@ it('우클릭 임시 후보와 명령의 간접 후보를 직접 기준 메시�
   view={...dashboard(),branch:{active:true,phase:'row-observed',recentRightClick:{rowIndex:6,at:1500},attempt:null,events:[
     {order:1,at:1500,kind:'contextmenu',scope:'chat',screen:'chat',tag:'span',role:'none',command:false,inRow:true,rowIndex:6,idObserved:true,
       capturedIdHash:hash(6),textObserved:true,special:false,activeSlide:true,link:'captured-id'}]}};
-  await mount();expect(host.textContent).toContain('contextmenu');expect(host.textContent).toContain('우클릭 기준점 후보 (5초)6');
+  await mount();expect(host.textContent).toContain('contextmenu');expect(host.textContent).toContain('우클릭 기준점 후보6');
   view.branch={...view.branch!,recentRightClick:null,phase:'command-observed',attempt:{alias:1,at:1520,sourceStatus:'fresh',sourceScreen:'chat',
     commandScope:'chat',anchorIndex:null,link:'none',indirectRowIndex:6,sourceRange:[0,7],sourceCollectedAt:1200,sourceIdCount:8,
     comparison:null,screenChanged:false,blockedByNavigation:false}};
@@ -143,7 +143,7 @@ it('채팅 프레임이 준비되지 않으면 3회까지만 재개를 확인하
   view={...view,observationIntent:true,observationStatus:'unavailable',observing:false,capture:null};await mount();
   expect(host.textContent).toContain('자동 재개 중');
   for(let i=0;i<4;i++)await act(async()=>{await vi.advanceTimersByTimeAsync(1850);});
-  expect(query).toHaveBeenCalledTimes(3);expect(host.textContent).toContain('자동 재개 실패');
+  expect(query).toHaveBeenCalledTimes(3);expect(host.textContent).toContain('대화 준비를 기다리고 있어요.');
   view={...dashboard(),observationIntent:true,observationStatus:'active',newSession:true};await click('수동 새로고침');
   expect(host.textContent).toContain('이전 누적 범위와 분리');await click('관찰 중지');expect(panel.setObservation).toHaveBeenCalledWith(false,2);
 });
@@ -178,7 +178,7 @@ it.each([['paused',null],['paused','paused'],['unavailable','paused']] as const)
 it('교차 실패가 공통 예산 3회를 소모하면 멈추고 수동 새로고침으로 다시 검증한다',async()=>{
   query.mockResolvedValueOnce(stalledView('paused')).mockResolvedValueOnce(stalledView('unavailable')).mockResolvedValueOnce(stalledView('paused'));
   await mount();for(let n=0;n<5;n++)await tick();
-  expect(query).toHaveBeenCalledTimes(3);expect(host.textContent).toContain('자동 재개 실패');
+  expect(query).toHaveBeenCalledTimes(3);expect(host.textContent).toContain('대화 준비를 기다리고 있어요.');
   await click('수동 새로고침');expect(host.textContent).toContain('2 / 7');expect(query).toHaveBeenCalledTimes(4);
 });
 it('다른 창 탭 활성화는 현재 탭 예산을 다시 열지 않으며 포커스 없음에서 원래 창으로 복귀하면 재검증한다',async()=>{
@@ -237,7 +237,7 @@ it.each([10_000,60_000,300_000])('실제 창 이탈 %i ms는 실패가 아니며
   // 이탈 초기에 ownerWindow 이벤트가 없거나 visible 이벤트가 뒤따른 경우를 재현한다.
   await act(async()=>document.dispatchEvent(new Event('visibilitychange')));const calls=query.mock.calls.length;
   await tick();await tick();await waitMs(duration);
-  expect(host.textContent).not.toContain('자동 재개 실패');expect(query).toHaveBeenCalledTimes(calls);
+  expect(host.textContent).not.toContain('대화 준비를 기다리고 있어요.');expect(query).toHaveBeenCalledTimes(calls);
   expect(host.textContent).toContain('창 복귀 대기');
   g.focus(true);view=dashboard();await waitMs(15_000);
   expect(host.textContent).toContain('2 / 7');expect(panel.setObservation).not.toHaveBeenCalled();
@@ -255,8 +255,8 @@ it('외부 앱으로 나간 동안 탭·가시성 신호가 엇갈려도 비활�
 });
 it.each(['focus','pageshow'])('활성 프레임 검증 3/3 이후 별도 패널 %s 신호로 새 검증을 시작한다',async event=>{
   browserGate();view={...stalledView('unavailable'),observationReason:'frame-unavailable'};await mount();
-  await tick();await tick();expect(host.textContent).toContain('자동 재개 실패');const calls=query.mock.calls.length;
-  await waitMs(60_000);expect(query).toHaveBeenCalledTimes(calls);
+  await tick();await tick();expect(host.textContent).toContain('대화 준비를 기다리고 있어요.');const calls=query.mock.calls.length;
+  await waitMs(60_000);expect(query.mock.calls.length).toBeGreaterThan(calls);expect(query.mock.calls.length).toBeLessThanOrEqual(calls+5);
   view=dashboard();await act(async()=>window.dispatchEvent(new Event(event)));expect(host.textContent).toContain('2 / 7');
 });
 it('소유 창 초기화 전 이탈한 뒤 동일한 포커스 번호가 반복돼도 실제 검증으로 복귀한다',async()=>{
@@ -288,7 +288,7 @@ it('패널 보조 확인은 소유 창의 활성 탭만 사용하고 불일치·
 });
 it('소유 창 포커스와 배경의 비활성 판정이 잠시 엇갈리면 저빈도 재확인 후 정상 재개한다',async()=>{
   browserGate();view=away();await mount();await tick();const after=query.mock.calls.length;expect(after).toBe(2);
-  await tick();await tick();expect(query).toHaveBeenCalledTimes(after);expect(host.textContent).not.toContain('자동 재개 실패');
+  await tick();await tick();expect(query).toHaveBeenCalledTimes(after);expect(host.textContent).not.toContain('대화 준비를 기다리고 있어요.');
   view=dashboard();await waitMs(12_000);expect(host.textContent).toContain('2 / 7');
 });
 
