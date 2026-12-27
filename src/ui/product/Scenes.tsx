@@ -12,6 +12,7 @@ type Action={kind:'add';node:string;doc:string;context:string|null;tab:number;pr
   {kind:'link';id:string;tab:number;purpose:'fork'|'existing'}|{kind:'confirm';id:string;tab:number;doc:string;context:string|null;marks:ReturnType<typeof evidence>;destination:string|null};
 const documentOf=(v:Dashboard|null)=>v?.frames.find(f=>f.frameId===v.selectedFrameId)?.documentId;
 export function Scenes({book,plot,view:v,current,selected,select,find,save,saving}:Props){
+  const [applyTitle,wantTitle]=useState(false);
   const [action,setAction]=useState<Action|null>(null),[title,setTitle]=useState(''),[memo,setMemo]=useState(''),[notice,tell]=useState('');
   const node=plot.nodes.find(n=>n.id===current),sc=plot.scenes.find(s=>s.id===selected),doc=documentOf(v),tab=v?.tabId??null;
   const marks=evidence(v?.capture),observed=lastIndex(v?.capture),clicked=v?.sceneSelection?.proof;
@@ -31,7 +32,7 @@ export function Scenes({book,plot,view:v,current,selected,select,find,save,savin
     if(action?.kind!=='link'||!chosen||tab!==action.tab||!doc||!v?.capture||v.screen!=='chat')return;
     const dest=locate(book.plots,marks);
     if(dest.id===chosen.node||dest.ambiguous||dest.insufficient||dest.id&&!plot.nodes.some(n=>n.id===dest.id)){tell('출발과 다른 같은 플롯의 목적 대화를 확인해야 해요. 현재 식별 근거가 부족하거나 연결할 수 없는 대화입니다.');return;}
-    setAction({kind:'confirm',id:chosen.id,tab,doc,context:v.capture.contextHash,marks,destination:dest.id});setTitle(nextTitle(plot));setMemo('');tell('');
+    wantTitle(false);setAction({kind:'confirm',id:chosen.id,tab,doc,context:v.capture.contextHash,marks,destination:dest.id});setTitle(nextTitle(plot));setMemo('');tell('');
   }
   async function submit(){
     if(!action)return;
@@ -47,7 +48,7 @@ export function Scenes({book,plot,view:v,current,selected,select,find,save,savin
         return {kind:'scene',plot:plot.id,node:a.node,title,memo,proof:a.proof,witness:nearby(m,a.proof.index)};
       }
       if(!chosen||chosen.id!==a.id||compareMarks(a.marks,m)!=='same'||who.ambiguous||who.insufficient||who.id!==a.destination)throw Error('목적 대화를 다시 확인해 주세요.');
-      return who.id?{kind:'relink',plot:plot.id,child:who.id,checkpoint:chosen.id}:{kind:'branch',plot:plot.id,parent:chosen.node,checkpoint:chosen.id,marks:m,title,choice:memo};
+      return who.id?{kind:'relink',plot:plot.id,child:who.id,checkpoint:chosen.id}:{kind:'branch',plot:plot.id,parent:chosen.node,checkpoint:chosen.id,marks:m,title,choice:memo,...(applyTitle?{titles:{pending:title.trim()}}:{})};
     });
     if(ok){setAction(null);tell(a.kind==='drop'?'체크포인트만 삭제했어요. 실제 대화와 기존 분기는 그대로예요.':'저장했어요.');}
   }
@@ -81,6 +82,7 @@ export function Scenes({book,plot,view:v,current,selected,select,find,save,savin
        {action.kind==='add'&&<p>{action.proof.index===observed?'현재 관찰된 마지막 메시지':'선택한 메시지'} · #{action.proof.index}</p>}
        {action.kind==='confirm'&&<p>출발: {chosen?.title} (#{chosen?.index}) → {action.destination?plot.nodes.find(n=>n.id===action.destination)?.title:'새로 등록할 대화'}. {action.destination?'기존 부모 연결을 이 장면으로 재지정합니다.':'직접 확인한 관계로 저장합니다.'}</p>}
        {!(action.kind==='confirm'&&action.destination)&&<><label>{action.kind==='confirm'?'새 갈래 이름':'체크포인트 제목'}<input maxLength={80} value={title} onChange={e=>setTitle(e.target.value)}/></label><label>한 줄 메모 (선택)<input maxLength={240} value={memo} onChange={e=>setMemo(e.target.value)}/></label></>}
+       {action.kind==='confirm'&&!action.destination&&<label><input type="checkbox" checked={applyTitle} onChange={e=>wantTitle(e.target.checked)}/>제타 저장 대화 제목에도 적용 (목적지 확인 후 직접 적용)</label>}
        <button className="primary" disabled={saving} onClick={()=>void submit()}>{action.kind==='confirm'?'이 관계로 연결 확인':'체크포인트 저장'}</button></>}
       <button disabled={saving} onClick={()=>setAction(null)}>취소</button></section>}
     {notice&&<p role="status">{notice}</p>}

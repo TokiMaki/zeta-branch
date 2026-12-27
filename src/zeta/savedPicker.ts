@@ -43,7 +43,14 @@ async function stamps(batch:Batch,salt:string):Promise<string[]|null>{
     return crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([salt,...parts]))).then(buf=>Array.from(new Uint8Array(buf),x=>x.toString(16).padStart(2,'0')).join(''));
   }));}catch{return null;}
 }
+export function titlePlan(names:string[],hint?:string){
+  const hits:number[]=[],rest:number[]=[];
+  names.forEach((s,i)=>{(hint&&hint.length<=120&&s.trim()===hint?hits:rest).push(i);});
+  return {order:[...hits,...rest],matches:hits.length};
+}
 export class SavedPicker{
+  private plan={order:[] as number[],matches:0};private lastTitle:string|null=null;private reviewing=false;
+  summary(token:string,includeTitle=false){return this.owned(token)?{matches:this.plan.matches,source:this.plan.order[this.picked-1]??null,...(includeTitle?{title:this.lastTitle}:{})}:null;}
   private dirty=false;private inPreview=false;private signatures:Promise<string[]|null>|null=null;
   private observe(batch:Batch){
     this.mutations?.disconnect();this.dirty=false;
@@ -77,8 +84,9 @@ export class SavedPicker{
   private token='';private started=0;private picked=0;private last=-Infinity;private expiry:ReturnType<typeof setTimeout>|undefined;
   constructor(private d:Document,private now=Date.now){}
   wasList(token:string,e:Element){return this.owned(token)&&this.inPreview&&this.batch?.list===e;}
-  cancel(){this.mutations?.disconnect();this.mutations=null;clearTimeout(this.expiry);this.batch=null;this.token='';this.signatures=null;this.inPreview=false;this.dirty=false;}
-  begin(token:string,expanded=false){this.cancel();this.expanded=expanded;const batch=snapshot(this.d);if(!batch)return false;
+  cancel(){this.mutations?.disconnect();this.mutations=null;clearTimeout(this.expiry);this.lastTitle=null;this.plan={order:[],matches:0};this.batch=null;this.token='';this.signatures=null;this.inPreview=false;this.dirty=false;}
+  begin(token:string,expanded=false,hint?:string,reviewing=false){this.cancel();this.reviewing=reviewing;this.expanded=expanded;const batch=snapshot(this.d);if(!batch)return false;
+    this.plan=titlePlan(batch.rows.map(r=>r.button.firstElementChild!.textContent??''),expanded?hint:undefined);
     this.batch=batch;this.token=token;this.scrolls=0;this.shifted=0;this.seen=new WeakSet();
     // 표시 문구를 복사해 유지하지 않는다. 본문 재사용·변경은 보수적으로 탐색을 끝낸다.
     this.observe(batch);this.signatures=expanded?stamps(batch,token):null;this.started=this.now();this.picked=0;this.last=-Infinity;this.expiry=setTimeout(()=>this.cancel(),this.expanded?SCAN_MS:60000);return true;}
@@ -91,7 +99,7 @@ export class SavedPicker{
   }
   next(token:string,ordinal:number):'picked'|'end'|'unsafe'|'scrolling'{
     if(!this.valid(token)||ordinal!==this.picked||this.picked>=(this.expanded?MAX_PICKS:6)||this.now()-this.last<MIN_GAP)return 'unsafe';
-    const row=this.batch!.rows[ordinal];if(!row)return 'end';
+    const row=this.batch!.rows[this.plan.order[ordinal]];if(!row)return 'end';
     const b=row.button;if(this.seen.has(b))return 'unsafe';
     const box=b.getBoundingClientRect(),w=this.d.defaultView;
     if(!w||!b.isConnected||!visible(b)||!this.d.elementFromPoint)return 'unsafe';
@@ -111,6 +119,7 @@ export class SavedPicker{
     if(r-l<2||d-t<2)return 'unsafe';
     const actual=this.d.elementFromPoint((l+r)/2,(t+d)/2);
     if(!actual||!b.contains(actual))return 'unsafe';
+    const title=b.firstElementChild?.textContent?.trim();this.lastTitle=this.reviewing&&title&&title.length<=120?title:null;
     this.inPreview=this.expanded;this.seen.add(b);this.shifted=0;this.picked++;this.last=this.now();b.click();return 'picked';
   }
 }

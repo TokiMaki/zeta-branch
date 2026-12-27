@@ -1,7 +1,7 @@
 import type {SafeSurface} from '../../zeta/nativeNavigation';
 import {advance,docOf,rootOf,SCAN_TIME,type Run,type Status} from '../../product/savedJourney';
 import {atRow,sameRow,locate,type Proof} from '../../product/scenes';
-import {readBook} from '../../product/repository';
+import {readBook,commit} from '../../product/repository';
 import {evidence,compareMarks} from '../../product/identity';
 import type {Binding} from '../../product/model';
 import {appendEvent,emptyCounts,selectFrame,transition,type Dashboard,type FrameInfo,type RuntimeEvent,type Counts,type ObservationReason} from '../../application/observation';
@@ -303,7 +303,7 @@ function clearSaved(id:number,token?:string){
 function revoke(id:number,token:string){
   cleared.add(token);if(cleared.size>64)cleared.delete(cleared.values().next().value!);clearSaved(id,token);
 }
-type SavedMsg={kind:string;windowId:number;expectedTabId?:number;expectedDoc?:string;checkpoint?:string;node?:string;run?:string;preserved?:boolean;automatic?:boolean};
+type SavedMsg={kind:string;windowId:number;expectedTabId?:number;expectedDoc?:string;checkpoint?:string;node?:string;run?:string;preserved?:boolean;automatic?:boolean;reviewTitle?:boolean;sequential?:boolean};
 async function savedStep(id:number,m:SavedMsg):Promise<Status>{
   const token=m.run;
   const previous=runs.get(id);const fail=(reason:string):Status=>({stage:'stopped',count:previous?.count??0,reason,...(previous?.returnTrace?{returnTrace:previous.returnTrace}:{})});
@@ -317,8 +317,9 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     const sc=book.plots.flatMap(p=>p.scenes).find(x=>x.id===m.checkpoint);
     const node=book.plots.flatMap(p=>p.nodes).find(n=>n.id===(m.checkpoint===undefined?m.node:sc?.node));
     if(!node||m.checkpoint!==undefined&&!sc||m.node!==undefined&&m.node!==node.id)return fail('목적지 기록을 확인할 수 없어요.');
+    if(m.reviewTitle&&(!node.titles?.pending||sc||!m.automatic))return fail('제목 변경 요청을 확인할 수 없어요.');
     const now=Date.now();
-    runs.set(id,{token,window:m.windowId,root,checkpoint:sc?.id??null,target:node.id,since:now,until:now+SCAN_TIME,
+    runs.set(id,{began:now,titleHint:m.reviewTitle?node.titles?.pending:m.sequential===true?undefined:node.titles?.hint,reviewTitle:m.reviewTitle?node.titles?.pending:undefined,token,window:m.windowId,root,checkpoint:sc?.id??null,target:node.id,since:now,until:now+SCAN_TIME,
       preflight:m.automatic===true,originDoc:v.screen==='chat'?docOf(v):undefined,phase:'pick',base:null,sample:null,found:null,pickedAt:0,count:0});expireSaved(id,runs.get(id)!);
   }
   const r=runs.get(id);
@@ -373,8 +374,9 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     }
     if(!r.armed&&(m.kind==='saved-start'||r.preflight)){
       if(r.preflight)r.since=Date.now();
-      if(!await guard(r.since)||await top('saved-begin',{expanded:r.preflight===true})!==true){revoke(id,token);return {...fail('표시된 본문과 별도 메뉴를 확인할 수 없어요.'),diagnostic};}
+      if(!await guard(r.since)||await top('saved-begin',{expanded:r.preflight===true,...(r.titleHint?{hint:r.titleHint}:{}),...(r.reviewTitle?{review:true}:{})})!==true){revoke(id,token);return {...fail('표시된 본문과 별도 메뉴를 확인할 수 없어요.'),diagnostic};}
       r.armed=true;
+      if(r.titleHint){const plan=await top('saved-plan') as {matches:number}|null;r.searchMode=plan&&plan.matches>0?'priority':'sequential';}
     }
     const backStatus=(stage:Status['stage'],reason?:string):Status=>({stage,count:r.count,reason,diagnostic,returnTrace:r.returnTrace});
     const stopBack=(code:string)=>{if(r.returnTrace)r.returnTrace={...r.returnTrace,result:code};
@@ -415,6 +417,10 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
       pick:async ordinal=>live()&&!(await gateReason(m.windowId,id))&&live()?await send<string>(id,{documentId:root},'saved-next',{run:token,ordinal}):null,
       release:async()=>{expireSaved(id,r);
         const fresh=await query(id,m.windowId,true);if(!live()||fresh.screen!=='preview'||rootOf(fresh)!==root||docOf(fresh)!==r.found?.doc||locate(book.plots,evidence(fresh.capture),true).id!==r.target||!await guard(r.since))return false;
+        if(r.count){const meta=await top('saved-plan') as {source?:number}|null;
+          if(!live())return false;if(Number.isInteger(meta?.source)&&meta!.source!>=0&&meta!.source!<128)r.sourcePosition=meta!.source!+1;}
+        r.matchedMs=Date.now()-(r.began??checkStarted);
+        if(r.reviewTitle)return true; // 제목 안내 중에는 이어하기를 호출하지 않는다.
         const check=await send<{shape:import('../../zeta/continueGate').ContinueShape;decision:string}>(id,{documentId:root},'saved-final',{run:token,matched:true,detached:!openList});
         if(!check?.shape||check.shape.unexpectedNotice||!live())return false;
         r.shape=check.shape;r.finalStarted=check.decision==='started';
@@ -438,11 +444,24 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
       r.returnTrace={attempt:r.count,mode:'manual',result:'mismatch-confirmed'};
       return await returnStep()??backStatus('finding');
     }
+    if(result.stage==='found'&&r.reviewTitle){
+      const plan=await top('saved-plan',{review:true}) as {title?:string|null;source?:number|null}|null;
+      const node=book.plots.flatMap(p=>p.nodes).find(n=>n.id===r.target),approved=r.reviewTitle;
+      if(!live()||node?.titles?.pending!==approved||!r.count||!plan?.title){revoke(id,token);return fail('원래 목록에서 이 대화의 제목을 직접 확인할 수 없어요. 저장 목록에서 다시 시작해 주세요.');}
+      const owner=book.plots.find(p=>p.nodes.some(n=>n.id===r.target))!;
+      if(plan.title===approved){await commit(book.revision,async()=>{
+        const currentView=await query(id,m.windowId,true);
+        if(!live()||rootOf(currentView)!==root||currentView.screen!=='preview'||docOf(currentView)!==r.found?.doc||locate(book.plots,evidence(currentView.capture),true).id!==r.target||!await guard(r.since))throw Error();
+        return {kind:'title-verified',plot:owner.id,node:r.target,approved};
+      });}
+      revoke(id,token);return {stage:plan.title===approved?'title-confirmed':'title-review',count:r.count,newTitle:approved,oldTitle:plan.title,searchMode:r.searchMode,elapsedMs:Date.now()-(r.began??checkStarted)};
+    }
+    if(['moved','arrived'].includes(result.stage))await top('saved-protection-landed');
     if(['stopped','moved','arrived','changed','offscreen'].includes(result.stage))revoke(id,token);
-    return {...result,...(r.returnTrace?{returnTrace:r.returnTrace}:{}),...(r.finalStarted&&result.stage==='found'?{stage:'transition' as const}:{}),...(diagnostic?{diagnostic}:{})};
+    return {...result,sequentialPosition:r.sourcePosition,nextPollMs:result.stage==='preview'&&r.sample?800:undefined,elapsedMs:r.matchedMs??(Date.now()-(r.began??checkStarted)),searchMode:r.searchMode??'sequential',...(r.returnTrace?{returnTrace:r.returnTrace}:{}),...(r.finalStarted&&result.stage==='found'?{stage:'transition' as const}:{}),...(diagnostic?{diagnostic}:{})};
   }catch{clearSaved(id,token);return fail('화면 검증에 실패해 자동 탐색을 중단했어요.');}
 }
-async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTabId?:number;force?:boolean;checkpoint?:string;node?:string;expectedDoc?:string;run?:string;preserved?:boolean;automatic?:boolean}) {
+async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTabId?:number;force?:boolean;checkpoint?:string;node?:string;expectedDoc?:string;run?:string;preserved?:boolean;automatic?:boolean;reviewTitle?:boolean;sequential?:boolean}) {
   if(m.kind==='saved-cancel'&&typeof m.run==='string'&&typeof m.expectedTabId==='number'){revoke(m.expectedTabId,m.run);return null;}
   const id=await activeId(m.windowId);
   if(m.kind==='toggle' && m.enabled===false && typeof m.expectedTabId==='number'){
@@ -459,6 +478,29 @@ async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTa
       return query(id,m.windowId,m.force===true);
     }
     if(id!==m.expectedTabId || (await activeId(m.windowId))!==id) throw Error();
+    if(m.kind==='saved-title-probe'){
+      if(await gateReason(m.windowId,id))return null;
+      const id0=await chrome.webNavigation.getFrame({tabId:id,frameId:0});
+      if(!id0||!currentDoc(id0,id0.documentId,TOP,-1))return null;
+      const root={documentId:id0.documentId};
+      const docs=await chrome.webNavigation.getAllFrames({tabId:id});
+      const children=(docs??[]).filter(f=>currentDoc(f,f.documentId,CHILD,0));
+      const recs=children.length<=32?children.map(f=>({f,t:crypto.randomUUID()})):[];
+      const top=await send<import('../../zeta/titleProbe').TitleProbe>(id,root,'saved-title-probe');
+      let frame:typeof top=null,frameReason='no-visible-frame';
+      if(recs.length&&await send(id,root,'diag-arm',{tokens:recs.map(r=>r.t)})){
+        await Promise.all(recs.map(({f,t})=>send(id,{documentId:f.documentId},'probe',{token:t})));
+        type Hits={hits:string[];unbound:boolean};const found=await send<Hits>(id,root,'diag-bound');
+        const chosen=found&&!found.unbound&&found.hits?.length===1?recs.find(r=>r.t===found.hits[0]):null;
+        if(chosen){const sample=await send<typeof top>(id,{documentId:chosen.f.documentId},'saved-title-probe');
+          const [same,hits]=await Promise.all([chrome.webNavigation.getFrame({tabId:id,frameId:chosen.f.frameId}),send<Hits>(id,root,'diag-bound')]);
+          if(currentDoc(same,chosen.f.documentId,CHILD,0)&&hits&&!hits.unbound&&hits.hits?.length===1&&hits.hits[0]===chosen.t){frame=sample;frameReason=sample?'sampled':'content-unavailable';}else frameReason='frame-changed';
+        }else frameReason=found?.unbound||Number(found?.hits?.length)>1?'ambiguous-frame':'no-visible-frame';
+      }else if(children.length)frameReason='frame-unavailable';
+      const protection=await send<ReturnType<import('../../zeta/protectionTrace').ProtectionTrace['read']>>(id,root,'saved-protection-read');
+      const again=await chrome.webNavigation.getFrame({tabId:id,frameId:0});
+      return currentDoc(again,id0.documentId,TOP,-1)&&!(await gateReason(m.windowId,id))?{top,frame,frameReason,protection}:null;
+    }
     if(m.kind==='saved-start'||m.kind==='saved-step')return savedStep(id,m);
     if(m.kind==='scene-jump'){
       const book=await readBook(),plot=book.plots.find(p=>p.scenes.some(s=>s.id===m.checkpoint)),s=plot?.scenes.find(s=>s.id===m.checkpoint);

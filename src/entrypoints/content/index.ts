@@ -2,6 +2,8 @@ import {ChatMenuOpener} from '../../zeta/chatMenuOpener';
 import {PreviewReturn} from '../../zeta/previewReturn';
 import {ContinueOnce,verifiedFinal} from '../../zeta/continueGate';
 import {NavGate,SurfaceProbe,verifiedNavigation} from '../../zeta/nativeNavigation';
+import {ProtectionTrace} from '../../zeta/protectionTrace';
+import {inspectTitleSurface} from '../../zeta/titleProbe';
 import {SavedPicker} from '../../zeta/savedPicker';
 import {CaptureReader} from '../../zeta/captureReader';
 import {captureFrame,scrollVerified,isRelevantMutation,activatedSlide} from '../../zeta/capture';
@@ -74,8 +76,12 @@ function hit(iframe:HTMLIFrameElement) {
   return [[0.5,0.5],[0.25,0.25],[0.75,0.25],[0.25,0.75],[0.75,0.75]].some(([x,y])=>
     document.elementFromPoint(l+(r-l)*x,t+(d-t)*y)===iframe);
 }
-let arm:{until:number;tokens:Set<string>;bindings:Map<string,HTMLIFrameElement>}|null=null;
+type FrameArm={until:number;tokens:Set<string>;bindings:Map<string,HTMLIFrameElement>};
+let arm:FrameArm|null=null,diagArm:FrameArm|null=null;
 if(topHere) window.addEventListener('message',e=>{
+  const token=e.data?.zetaFrameProbe;if(e.origin===CHILD&&diagArm&&diagArm.until>Date.now()&&diagArm.tokens.has(token)){
+    const f=[...document.querySelectorAll('iframe')].find(x=>x.contentWindow===e.source);if(f)diagArm.bindings.set(token,f);return;
+  }
   if(e.origin!==CHILD || !arm || arm.until<Date.now() || typeof e.data?.zetaFrameProbe!=='string' || !arm.tokens.has(e.data.zetaFrameProbe)) return;
   const frame=Array.from(document.querySelectorAll('iframe')).find(f=>f.contentWindow===e.source);
   if(frame && !arm.bindings.has(e.data.zetaFrameProbe)) arm.bindings.set(e.data.zetaFrameProbe,frame);
@@ -92,6 +98,9 @@ for(const k of ['pointerdown','touchstart','keydown','wheel','input','submit','c
 function boundOnly(){const fs=arm&&arm.until>Date.now()?[...arm.bindings.values()].filter(hit):[];
   return fs.length===1&&[...document.querySelectorAll('iframe')].filter(hit).length===1?fs[0]:null;}
 let guard='',until=0,lastInput=0;
+const trace=new ProtectionTrace(document);
+let finalVerified='',finalStillVerified:(()=>boolean)|null=null;
+document.addEventListener('click',e=>{if(topHere&&arrival&&guard&&guard===finalVerified&&Date.now()<until)trace.capture(e,guard,finalStillVerified?.()===true);},{capture:true,passive:true});
 let arrival=false;const returning=new PreviewReturn(document,topHere?'top':'frame');let backAttempt=0;let backFrame:HTMLIFrameElement|null=null;
 function clearGuard(keepPicker=false){if(!keepPicker){picker.cancel();returning.clear();}backAttempt=0;backFrame=null;guard='';until=0;arrival=false;}
 function interrupted(){lastInput=Date.now();if(guard&&lastInput<until){const run=guard;clearGuard();
@@ -119,6 +128,9 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
       case 'saved-release':if(guard===m.run)clearGuard(m.keepPicker===true);return true;
       case 'saved-arrival':if(guard!==m.run||!Number.isSafeInteger(m.until)||m.until<=Date.now()||m.until>Date.now()+65000)return false;picker.cancel();until=m.until;arrival=true;return true;
       case 'saved-owned':return topHere&&guard===m.run&&Date.now()<until&&picker.owned(m.run);
+      case 'saved-title-probe':return !document.hidden?inspectTitleSurface(document):null;
+      case 'saved-protection-read':return topHere&&!document.hidden?trace.read():null;
+      case 'saved-protection-landed':if(topHere)trace.landed(m.run);return true;
       case 'saved-surface':{
         if(document.hidden||typeof m.run!=='string'||!Number.isSafeInteger(m.until)||m.until<=Date.now()||m.until>Date.now()+125000)return null;
         if(navRun!==m.run){navRun=m.run;nav=new NavGate();}
@@ -157,12 +169,15 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         // 실서비스에는 아직 검증된 보존/저장 보호 공급자가 없다. 목적지 일치나 사용자 조작 추정으로 대체하지 않는다.
         const adapter=m.detached===true?null:native()?.finalProof?.()??null;
         const decision=finalGate.try(adapter??candidate.proof,()=>m.matched===true&&!shape.unexpectedNotice&&!native()?.savePrompt(),()=>guard===m.run&&Date.now()<until&&!document.hidden);
+        if(decision==='manual'&&shape.control==='verified-structure'&&live()){trace.arm(m.run);finalVerified=m.run;finalStillVerified=()=>!!candidate.proof?.identified();}
         return {decision,shape};
       }
-      case 'saved-begin':if(finalRun!==m.run){finalRun=m.run;finalGate=new ContinueOnce();}return topHere&&guard===m.run&&Date.now()<until&&picker.begin(m.run,m.expanded===true);
+      case 'saved-begin':if(finalRun!==m.run){finalRun=m.run;finalGate=new ContinueOnce();}return topHere&&guard===m.run&&Date.now()<until&&picker.begin(m.run,m.expanded===true,typeof m.hint==='string'?m.hint:undefined,m.review===true);
+      case 'saved-plan':return topHere&&guard===m.run&&Date.now()<until?picker.summary(m.run,m.review===true):null;
       case 'saved-valid':return topHere&&guard===m.run&&Date.now()<until&&picker.valid(m.run);
       case 'saved-next':return topHere&&guard===m.run&&Date.now()<until?picker.next(m.run,m.ordinal):'unsafe';
       case 'hello': return {top:topHere};
+      case 'diag-arm':if(!topHere||!Array.isArray(m.tokens)||m.tokens.length>32)return null;diagArm={until:Date.now()+4500,tokens:new Set(m.tokens),bindings:new Map()};return true;
       case 'arm':
         if(!topHere || !Array.isArray(m.tokens)) return null;
         arm={until:Date.now()+4500,tokens:new Set(m.tokens.filter((s:unknown)=>typeof s==='string')),bindings:new Map()};
@@ -170,9 +185,9 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
       case 'probe':
         if(!directChild || typeof m.token!=='string') return null;
         window.parent.postMessage({zetaFrameProbe:m.token},TOP);return true;
+      case 'diag-bound':
       case 'bound': {
-        if(!topHere || !arm) return null;
-        const local=arm;
+        const local=m.kind==='diag-bound'?diagArm:arm;if(!topHere||!local||local.until<Date.now())return null;
         for(let i=0;i<8 && local.bindings.size<local.tokens.size;i++) await new Promise(r=>setTimeout(r,15));
         const mapped=new Set(local.bindings.values());
         const unbound=Array.from(document.querySelectorAll('iframe')).some(f=>{

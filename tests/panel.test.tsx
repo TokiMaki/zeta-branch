@@ -11,7 +11,7 @@ import type {Snapshot} from '../src/domain/message/model';
 
 vi.mock('../src/application/panel',async(importOriginal)=>{
   const actual=await importOriginal<typeof import('../src/application/panel')>();
-  return {...actual, savedTravel:vi.fn(), jumpScene:vi.fn(),queryDashboard:vi.fn(),setObservation:vi.fn(),resetBranch:vi.fn(),clearReview:vi.fn(),listSnapshots:vi.fn(),clearSnapshots:vi.fn(),deleteSnapshot:vi.fn()};
+  return {...actual, titleProbe:vi.fn(), savedTravel:vi.fn(), jumpScene:vi.fn(),queryDashboard:vi.fn(),setObservation:vi.fn(),resetBranch:vi.fn(),clearReview:vi.fn(),listSnapshots:vi.fn(),clearSnapshots:vi.fn(),deleteSnapshot:vi.fn()};
 });
 const hash=(n:number)=>n.toString(16).padStart(64,'0');
 const cap=(n:number)=>({screen:'chat' as const,rows:[{index:1,idHash:hash(1),textHash:hash(n),textLength:4,slideCount:0,activeSlide:false,normalized:true,special:false}],
@@ -465,4 +465,25 @@ it('최근 복귀 결과와 확인 수는 후속 중단 메시지에서도 유�
     .mockResolvedValueOnce({stage:'stopped',count:0,reason:'탭 변경'}).mockResolvedValue(null);
   await click('이 대화로 이동');await act(async()=>{await vi.advanceTimersByTimeAsync(1);});await act(async()=>{await vi.advanceTimersByTimeAsync(1250);});
   expect(host.textContent).toContain('탭 변경');expect(host.textContent).toContain('2개 항목 확인');expect(host.textContent).toContain('최근 목록 복귀 · rebuilt-list');
+});
+
+it.each([false,true])('실제 등록 패널의 제타 제목 적용은 기본 해제이고 체크한 경우만 대기로 저장한다: %s',async enabled=>{
+  const data=productStorage();view=productScene(1);await productMount();await click('현재 대화 등록');
+  const form=host.querySelector('[aria-label="등록 및 편집"]')!,option=form.querySelector('input[type="checkbox"]') as HTMLInputElement;
+  expect(option.checked).toBe(false);if(enabled)await act(async()=>option.click());
+  await click('저장');const n=parseBook(data[KEY]).plots[0].nodes[0];
+  expect(n.titles).toEqual(enabled?{pending:'원본'}:undefined);
+  expect(host.textContent!.includes('제타 제목 적용 대기')).toBe(enabled);
+});
+
+it('관찰을 켜지 않고 로그의 현재 구조 버튼으로 읽고 선택한 비식별 진단만 복사한다',async()=>{
+ view={...dashboard(),observing:false};const write=vi.fn().mockResolvedValue(undefined);
+ Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:write}});
+ try{
+  vi.mocked(panel.titleProbe).mockResolvedValue({top:{screen:'unknown',reason:'no-visible-markers',private:'PRIVATE-TOP'},frame:{screen:'title-dialog',fields:1,reason:'PRIVATE-REASON',source:'PRIVATE-SOURCE'},frameReason:'sampled',protection:{before:null,after:{surface:'dialog',save:1,raw:'PRIVATE-CHOICE'},outcome:'save-prompt-candidate',preservation:'unverified'}} as unknown as Awaited<ReturnType<typeof panel.titleProbe>>);
+  await mount();await click('로그');await click('현재 구조만 확인');expect(panel.titleProbe).toHaveBeenCalledWith(2);expect(panel.setObservation).not.toHaveBeenCalled();expect(write).not.toHaveBeenCalled();
+  const copy=async(label:string)=>act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="'+label+' 복사"]')!.click());
+  await copy('제목 진단');const a=write.mock.calls[0][0];expect(a).toContain('title-dialog');expect(a).not.toMatch(/PRIVATE|preservation/);
+  await copy('저장 보호 진단');const b=write.mock.calls[1][0];expect(b).toContain('save-prompt-candidate');expect(b).not.toMatch(/PRIVATE|frameReason/);expect(host.textContent).not.toContain('PRIVATE');
+ } finally {Reflect.deleteProperty(navigator,'clipboard');}
 });

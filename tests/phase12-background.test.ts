@@ -16,6 +16,7 @@ async function setup(start=0,sourceEnd=12){
   let child={frameId:2,documentId:'child-doc',url:'https://frame.pingpong.ai/',parentFrameId:0,documentLifecycle:'active'};
   let active=1,hit=true,screen='chat',probe='',end=sourceEnd,offset=0,collectedAt=9900;
   let armAction=()=>{},liveRow=true,focus=1,block=async()=>{},connected=true;
+  let pickedTitle='새 제목';
   let localEnabled=true,topScreen='main',notice='clear',adapter=false,rightMenu=false,hint=false;
   const session:Record<string,unknown>={'zeta.observe.1':true};
   let activated=(_v:{tabId:number;windowId:number})=>{},focusChanged=(_v:number)=>{},removed=(_v:number)=>{},committed=(_v:{frameId:number;tabId:number;url:string})=>{};
@@ -27,9 +28,10 @@ async function setup(start=0,sourceEnd=12){
   const sent=vi.fn(async(_id:number,m:{kind:string;force?:boolean;tokens?:string[];token?:string},target:{documentId?:string})=>{
     let value:unknown;
     switch(m.kind){
+      case 'saved-title-probe':value={screen:target.documentId===top.documentId?'unknown':'title-dialog'};break;
       case 'hello':value={top:localEnabled};break;
-      case 'arm':probe=m.tokens![0];value=true;break;
-      case 'bound':value={hits:hit?[probe]:[],unbound:false};break;
+      case 'diag-arm':case 'arm':probe=m.tokens![0];value=true;break;
+      case 'diag-bound':case 'bound':value={hits:hit?[probe]:[],unbound:false};break;
       case 'meta':value={screen:target.documentId===top.documentId?topScreen:screen,visible:true};break;
       case 'capture':await block();if(!connected)return {ok:false};value={session:'s-'+child.documentId,capture:{...capture(),screen:target.documentId===top.documentId?topScreen:screen},forced:m.force===true,stats:{current:end-start+1,unique:end-start+1,min:start,max:end,gaps:[]},events:[]};break;
       case 'scene-jump':value='moved';break;
@@ -37,6 +39,7 @@ async function setup(start=0,sourceEnd=12){
       case 'saved-open':value=adapter?'started':'manual';break;
       case 'saved-back-auto':value=adapter;break;
       case 'saved-rebind':value='rebuilt-list';break;
+      case 'saved-plan':value={matches:1,source:2,title:pickedTitle};break;
       case 'saved-next':value='picked';break;
       case 'saved-final':value={decision:adapter?'started':'manual',shape:{unexpectedNotice:false,labels:1,control:'unverified',preservation:'unverified'}};break;
       case 'branch-verify-row':value=liveRow;break;
@@ -59,7 +62,7 @@ async function setup(start=0,sourceEnd=12){
   const signal=(scope:'chat'|'top'='chat',seq=1,command=true)=>({kind:'click',scope,seq,at:Date.now(),command,token:tokens.get(scope==='chat'?child.documentId:top.documentId)!,
     tag:'button',role:'none',row:scope==='chat'?{index:10,idHash:hash(10+offset),special:false,activeSlide:false}:null} satisfies BranchSignal);
   const emit=(s:BranchSignal=signal(),from:chrome.runtime.MessageSender=sender())=>send({protocol:'zeta-branch-signal-1',signal:s},from);
-  return {session,setTop:(s:string)=>{topScreen=s;},connection:(v:boolean)=>{connected=v;},unrelated:()=>{localEnabled=false;},holdCapture:()=>{
+  return {session,setTitle:(s:string)=>{pickedTitle=s;},setTop:(s:string)=>{topScreen=s;},connection:(v:boolean)=>{connected=v;},unrelated:()=>{localEnabled=false;},holdCapture:()=>{
     let release!:()=>void,enter!:()=>void;const entered=new Promise<void>(r=>{enter=r;});
     const gate=new Promise<void>(r=>{release=r;});block=async()=>{block=async()=>{};enter();await gate;};return {entered,release};
   },activate:(id:number)=>{active=id;activated({tabId:id,windowId:1});},focus:(id:number)=>{focus=id;focusChanged(id);},
@@ -516,3 +519,31 @@ it.each(['manual','auto','cancel','changed-preview'])('실제 배경 단일 요�
   const kinds=x.sent.mock.calls.map(c=>c[1].kind);expect(kinds.filter(k=>k==='saved-begin')).toHaveLength(1);expect(kinds.filter(k=>k==='saved-rebind')).toHaveLength(2);
   expect(kinds.filter(k=>k==='saved-next')).toHaveLength(3);expect(kinds.filter(k=>k==='saved-final')).toHaveLength(1);
 });
+
+it.each(['unopted','old','new','cancel','wrong-id','commit-fails'])('제목 검토 실제 배경: %s',async mode=>{
+  const x=await setup(),m=evidence((await x.panel()).value!.capture),b=apply(parseBook(undefined),{kind:'root',title:'새 제목',name:'시험',marks:m,...(mode==='unopted'?{}:{titles:{hint:'기존 별칭',pending:'새 제목'}})});
+  Object.assign(chrome.storage.local,{get:async()=>({[KEY]:b})});
+  vi.stubGlobal('navigator',{locks:{request:async(_key:string,fn:()=>Promise<unknown>)=>fn()}});
+  if(mode==='commit-fails')x.localSet.mockRejectedValueOnce(Error('quota'));
+  const req={protocol:'zeta-branch-panel-1',windowId:1,expectedTabId:1,expectedDoc:'top-doc',run:crypto.randomUUID(),node:b.plots[0].nodes[0].id,automatic:true,reviewTitle:true};
+  const sender={id:'ext',url:'chrome-extension://ext/sidepanel.html'},call=async(kind='saved-step')=>(await x.send({...req,kind},sender)).value as unknown as {stage:string};
+  x.hide();x.setTop('saved-rooms');if(mode==='old')x.setTitle('이전 표시 제목');
+  const first=await call('saved-start');if(mode==='unopted'){expect(first.stage).toBe('stopped');return;}
+  expect(first.stage).toBe('preview');expect(x.sent.mock.calls.filter(c=>c[1].kind==='saved-begin')[0][1]).toMatchObject({hint:'새 제목'});
+  if(mode==='cancel'){await call('saved-cancel');expect((await call()).stage).toBe('stopped');expect(x.localSet).not.toHaveBeenCalled();return;}
+  x.show();x.replace(0,12);x.setTop('main');x.setScreen('preview');x.mapRows(r=>({...r,idHash:hash(r.index+(mode==='wrong-id'?400:0))}));
+  vi.setSystemTime(11200);await call();vi.setSystemTime(12400);const result=await call();
+  if(mode==='old')expect(result).toMatchObject({stage:'title-review',oldTitle:'이전 표시 제목',newTitle:'새 제목'});
+  if(mode==='new'){expect(result.stage).toBe('title-confirmed');expect(parseBook(x.localSet.mock.calls[0][0][KEY]).plots[0].nodes[0].titles).toEqual({hint:'새 제목'});}
+  if(mode==='commit-fails')expect(result.stage).toBe('stopped');
+  if(mode==='wrong-id')expect(result.stage).toBe('manual-return');
+  if(mode!=='new'&&mode!=='commit-fails')expect(x.localSet).not.toHaveBeenCalled();
+  expect(x.sent.mock.calls.map(c=>c[1].kind)).not.toContain('saved-final');
+});
+
+it('제목 진단은 관찰이 꺼져도 상위 및 유일한 가시 자식 문서를 읽고 리스나 캡처를 시작하지 않는다',async()=>{
+ const x=await setup();x.session['zeta.observe.1']=false;const v=await x.panel('saved-title-probe');
+ expect(v.value).toMatchObject({top:{screen:'unknown'},frame:{screen:'title-dialog'},frameReason:'sampled'});
+ expect(x.sent.mock.calls.some(c=>['capture','meta','branch-arm'].includes(c[1].kind))).toBe(false);
+});
+it('가려진 자식을 진단하지 않는다',async()=>{const x=await setup();x.hide();const v=await x.panel('saved-title-probe');expect(v.value).toMatchObject({frame:null,frameReason:'no-visible-frame'});expect(x.sent.mock.calls.filter(c=>c[1].kind==='saved-title-probe')).toHaveLength(1);});

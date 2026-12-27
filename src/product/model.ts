@@ -1,7 +1,8 @@
 import {isProof,locate,type Proof,type Scene} from './scenes';
 import {compareMarks,digest,enrich,identify,MAX_MARKS,type Mark} from './identity';
 export const KEY='zeta.product.v1';
-export type Node={id:string;title:string;created:number;updated:number;seen:number;high:number;marks:Mark[]};
+export type TitleOptions={hint?:string;pending?:string};
+export type Node={titles?:TitleOptions;id:string;title:string;created:number;updated:number;seen:number;high:number;marks:Mark[]};
 export type Origin={parent:string;anchor:number;basis:'direct'|'indirect-contextmenu';shape:'middle'|'observed-tail'|'unknown';candidate:string};
 export type Edge={origin:Origin|null;id:string;parent:string;child:string;checkpoint:string|null;anchor:number|null;shape:'middle'|'observed-tail'|'unknown';basis:'direct'|'indirect-contextmenu'|'manual';method:'confirmed'|'manual';choice:string;created:number;candidate:string|null};
 export type Plot={id:string;name:string;created:number;updated:number;nodes:Node[];edges:Edge[];scenes:Scene[]};
@@ -14,7 +15,16 @@ const str=(v:unknown,max:number,empty=false):v is string=>typeof v==='string'&&v
 const keys=(v:unknown,k:string):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(' ')===k.split(' ').sort().join(' ');
 const unique=(xs:unknown[])=>new Set(xs).size===xs.length;
 function marks(v:unknown):v is Mark[]{return Array.isArray(v)&&v.length>=3&&v.length<=MAX_MARKS&&v.every(m=>keys(m,'i h')&&num(m.i)&&digest(m.h))&&unique(v.map(m=>m.h))&&unique(v.map(m=>m.i))&&v.every((m,i)=>!i||m.i>v[i-1].i);}
-function node(v:unknown):v is Node{return keys(v,'id title created updated seen marks high')&&num(v.high)&&uid(v.id)&&str(v.title,80)&&num(v.created)&&num(v.updated)&&num(v.seen)&&marks(v.marks);}
+function node(v:unknown):v is Node{return (keys(v,'id title created updated seen marks high')||keys(v,'id title created updated seen marks high titles')&&validTitles(v.titles))&&num(v.high)&&uid(v.id)&&str(v.title,80)&&num(v.created)&&num(v.updated)&&num(v.seen)&&marks(v.marks);}
+function validTitles(x:unknown):x is TitleOptions{
+  return (keys(x,'hint')||keys(x,'pending')||keys(x,'hint pending'))&&Object.values(x).every(s=>str(s,120)&&!/[\u0000-\u001f\u007f]/.test(String(s)));
+}
+function assignTitles(n:Node,options:TitleOptions|undefined){
+  if(options===undefined)return;
+  if(!Object.keys(options).length){delete n.titles;return;}
+  if(!validTitles(options))err('탐색 제목 또는 변경할 제목을 확인해 주세요.');
+  n.titles={...options};
+}
 function origin(v:unknown):v is Origin{return keys(v,'parent anchor basis shape candidate')&&uid(v.parent)&&num(v.anchor)&&uid(v.candidate)&&(v.basis==='direct'||v.basis==='indirect-contextmenu')&&['middle','observed-tail','unknown'].includes(String(v.shape));}
 function edge(v:unknown):v is Edge{return keys(v,'origin id parent child checkpoint anchor shape basis method choice created candidate')&&(v.origin===null||origin(v.origin))&&(v.checkpoint===null||uid(v.checkpoint))&&uid(v.id)&&uid(v.parent)&&uid(v.child)&&(v.anchor===null||num(v.anchor))&&['middle','observed-tail','unknown'].includes(String(v.shape))&&str(v.choice,240,true)&&num(v.created)&&(v.method==='manual'?v.basis==='manual'&&v.candidate===null&&v.shape==='unknown':v.method==='confirmed'&&uid(v.candidate)&&num(v.anchor)&&(v.basis==='direct'||v.basis==='indirect-contextmenu'));}
 function scene(v:unknown):v is Scene{return keys(v,'id node title memo created index idHash textHash witness')&&uid(v.id)&&uid(v.node)&&str(v.title,80)&&str(v.memo,240,true)&&num(v.created)&&marks(v.witness)&&v.witness.length<=6&&isProof(v);}
@@ -46,7 +56,7 @@ export function parseBook(v:unknown):Book{
 }
 const label=(s:string,n:number,allow=false)=>str(s.trim(),n,allow)?s.trim():err('입력한 이름 또는 선택 기록의 길이를 확인해 주세요.');
 export function nextTitle(p:Plot){let i=1;while(p.nodes.some(n=>n.title==='분기 '+i))i++;return '분기 '+i;}
-export type Op={kind:'root';name:string;title:string;marks:Mark[]}|{kind:'branch';plot:string;parent:string;title:string;choice:string;marks:Mark[];binding?:Binding;checkpoint?:string}|{kind:'rename';plot:string;node?:string;title:string;choice?:string}|{kind:'remove';plot:string;node?:string}|{kind:'learn';plot:string;node:string;marks:Mark[];high?:number}|{kind:'scene';plot:string;node:string;title:string;memo:string;proof:Proof;witness:Mark[]}|{kind:'scene-edit';plot:string;id:string;title:string;memo:string}|{kind:'scene-drop';plot:string;id:string}|{kind:'relink';plot:string;child:string;checkpoint:string};
+export type Op={kind:'title-verified';plot:string;node:string;approved:string}|{kind:'root';titles?:TitleOptions;name:string;title:string;marks:Mark[]}|{kind:'branch';titles?:TitleOptions;plot:string;parent:string;title:string;choice:string;marks:Mark[];binding?:Binding;checkpoint?:string}|{kind:'rename';titles?:TitleOptions;plot:string;node?:string;title:string;choice?:string}|{kind:'remove';plot:string;node?:string}|{kind:'learn';plot:string;node:string;marks:Mark[];high?:number}|{kind:'scene';plot:string;node:string;title:string;memo:string;proof:Proof;witness:Mark[]}|{kind:'scene-edit';plot:string;id:string;title:string;memo:string}|{kind:'scene-drop';plot:string;id:string}|{kind:'relink';plot:string;child:string;checkpoint:string};
 export function apply(old:Book,op:Op,at=Date.now()):Book{
   const b:Book=structuredClone(old),nodes=b.plots.flatMap(p=>p.nodes);
   const makeNode=(title:string,m:Mark[]):Node=>{
@@ -55,7 +65,7 @@ export function apply(old:Book,op:Op,at=Date.now()):Book{
     if(which.id||which.ambiguous||which.insufficient)return err('이미 등록된 이야기이거나 다른 이야기와 구별할 수 없습니다.');
     return {id:crypto.randomUUID(),title:label(title,80),created:at,updated:at,seen:at,high:m[m.length-1].i,marks:m};
   };
-  if(op.kind==='root'){const n=makeNode(op.title||'원본',op.marks);b.plots.push({id:crypto.randomUUID(),name:label(op.name||'새 이야기',80),created:at,updated:at,nodes:[n],edges:[],scenes:[]});}
+  if(op.kind==='root'){const n=makeNode(op.title||'원본',op.marks);assignTitles(n,op.titles);b.plots.push({id:crypto.randomUUID(),name:label(op.name||'새 이야기',80),created:at,updated:at,nodes:[n],edges:[],scenes:[]});}
   else{
     const p=b.plots.find(p=>p.id===op.plot);if(!p)return err('플롯이 변경되었습니다.');
     if(op.kind==='scene'){
@@ -76,9 +86,13 @@ export function apply(old:Book,op:Op,at=Date.now()):Book{
       const x=op.binding,cp=op.checkpoint?p.scenes.find(s=>s.id===op.checkpoint&&s.node===op.parent):null;
       if(op.checkpoint&&(!cp||x&&cp.index!==x.anchor))return err('출발 체크포인트가 달라졌습니다.');
       if(x&&(!num(x.sourceAt)||p.nodes.find(n=>n.id===op.parent)!.created>x.sourceAt||identify(nodes,x.source).id!==op.parent||compareMarks(x.dest,op.marks)!=='same'||b.plots.some(p=>p.edges.some(e=>e.candidate===x.id||e.origin?.candidate===x.id))))return err('후보가 달라졌거나 이미 등록되었습니다.');
-      const n=makeNode(op.title||nextTitle(p),op.marks);p.nodes.push(n);p.edges.push({id:crypto.randomUUID(),parent:op.parent,child:n.id,origin:x?{parent:op.parent,anchor:x.anchor,basis:x.basis,shape:x.shape,candidate:x.id}:null,created:at,anchor:cp?.index??x?.anchor??null,checkpoint:cp?.id??null,shape:x?.shape??'unknown',basis:x?.basis??'manual',method:x?'confirmed':'manual',choice:label(op.choice,240,true),candidate:x?.id??null});
+      const n=makeNode(op.title||nextTitle(p),op.marks);assignTitles(n,op.titles);p.nodes.push(n);p.edges.push({id:crypto.randomUUID(),parent:op.parent,child:n.id,origin:x?{parent:op.parent,anchor:x.anchor,basis:x.basis,shape:x.shape,candidate:x.id}:null,created:at,anchor:cp?.index??x?.anchor??null,checkpoint:cp?.id??null,shape:x?.shape??'unknown',basis:x?.basis??'manual',method:x?'confirmed':'manual',choice:label(op.choice,240,true),candidate:x?.id??null});
+    }else if(op.kind==='title-verified'){
+      const n=p.nodes.find(n=>n.id===op.node);
+      if(!n||!n.titles?.pending||n.titles.pending!==op.approved)return err('승인한 제목이 변경됐어요.');
+      assignTitles(n,{hint:op.approved});n.updated=at;
     }else if(op.kind==='rename'){
-      if(op.node){const n=p.nodes.find(n=>n.id===op.node);if(!n)return err('이야기가 없습니다.');n.title=label(op.title,80);n.updated=at;const e=p.edges.find(e=>e.child===n.id);if(e&&op.choice!==undefined)e.choice=label(op.choice,240,true);}
+      if(op.node){const n=p.nodes.find(n=>n.id===op.node);if(!n)return err('이야기가 없습니다.');n.title=label(op.title,80);assignTitles(n,op.titles);n.updated=at;const e=p.edges.find(e=>e.child===n.id);if(e&&op.choice!==undefined)e.choice=label(op.choice,240,true);}
       else p.name=label(op.title,80);
     }else if(op.kind==='remove'){
       if(!op.node)b.plots=b.plots.filter(x=>x!==p);
