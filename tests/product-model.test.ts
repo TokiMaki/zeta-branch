@@ -1,3 +1,4 @@
+import {syncProposal} from '../src/product/titleSync';
 import {afterEach,expect,it,vi} from 'vitest';
 import {apply,parseBook,KEY,type Binding,type Book} from '../src/product/model';
 import {evidence,compareMarks,identify,enrich,MAX_MARKS} from '../src/product/identity';
@@ -90,4 +91,48 @@ it('2.4 예약 범위와 원자성: 다른 슬롯은 건드리지 않고 실패�
   const withScene=apply(b,{kind:'scene',plot,node:child.id,title:'나중의 기록',memo:'',witness:marks(2,1,3),proof:{index:1,idHash:marks(2)[0].h,textHash:hash(1234)}});
   const undo={kind:'undo-auto' as const,plot,node:child.id,candidate:x.id};expect(()=>apply(withScene,undo)).toThrow('후속 기록');expect(withScene.plots[0].scenes).toHaveLength(1);
   b=apply(b,undo);expect(()=>apply(b,op)).toThrow('취소');expect(b.plots[0].nodes).toHaveLength(1);expect(parseBook(JSON.parse(JSON.stringify(b)))).toEqual(b);
+});
+
+it('확인한 저장 제목만 같은 대기를 정리하며, 원본 메모와 기존 간선 메모는 그대로 복원한다',()=>{
+  let b=graph();const p=b.plots[0],n=p.nodes[0],kid=p.nodes[1];
+  const save=(verified:boolean,name:string)=>{b=apply(b,{kind:'first-save-state',plot:p.id,node:n.id,name,verified});};
+  b=apply(b,{kind:'rename',plot:p.id,node:n.id,title:'원본',memo:'원본 메모',titles:{pending:'원본'}});
+  b=apply(b,{kind:'rename',plot:p.id,node:kid.id,title:kid.title,memo:'이전 선택'});
+  save(false,'원본');expect(b.plots[0].nodes[0].titles).toEqual({pending:'원본'});
+  save(true,'제타에서 직접 지은 이름');expect(b.plots[0].nodes[0].titles).toEqual({pending:'원본',hint:'제타에서 직접 지은 이름'});
+  save(true,'원본');const reopened=parseBook(JSON.parse(JSON.stringify(b))).plots[0];
+  expect(reopened.nodes[0]).toMatchObject({memo:'원본 메모',titles:{hint:'원본'},firstSave:{status:'verified',name:'원본'}});
+  expect(reopened.edges[0].choice).toBe('이전 선택');expect(reopened.nodes[1].memo).toBeUndefined();
+});
+
+it('2.6.1 단일 기본 해제 옵션은 켜면 날짜·개인 제목을 구별하지 않고 같은 이름이면 건너뛴다',()=>{
+  const old=graph(),make=(on:boolean)=>parseBook(JSON.parse(JSON.stringify(apply(old,{kind:'sync-options',enabled:on}))));
+  expect(old.syncAllTitles).toBeUndefined();
+  const a=make(true),d=make(false),n=a.plots[0].nodes[1];
+  for(const title of ['2026. 12. 28.','2026. 2. 29.','일기 2026. 12. 28.','2026-12-28','내 제목','가'.repeat(50)]){
+    expect(syncProposal(a,n,title)).toBe(n.title);expect(syncProposal(d,n,title)).toBeNull();
+  }
+  expect(syncProposal(a,n,n.title)).toBeNull();expect(syncProposal(a,n,'')).toBeNull();
+});
+it('2.6.1 이전의 제한된 저장 동의는 자동 확대하지 않고 이야기를 보존하며 새 설정으로 다시 켠다',()=>{
+  const old=graph(),p=old.plots[0],node=p.nodes[0],scope={plot:p.id,node:node.id};
+  const b=apply(old,{kind:'first-save-state',...scope,name:'개인 제목',verified:true});
+  const imported=structuredClone(b) as typeof b&{syncNames:true;syncDatePattern:true};
+  imported.syncNames=true;imported.syncDatePattern=true;
+  Object.assign(imported.plots[0].nodes[0],{managedTitle:'이전 이름',approvedSyncTitle:'개인 제목'});
+  for(const legacy of [imported,{...imported,syncDatePattern:undefined}]){
+    // 저장 레코드에 있는 필드만 실제 JSON으로 복원한다.
+    const restored=parseBook(JSON.parse(JSON.stringify(legacy)));
+    expect(restored).toEqual(b);expect(syncProposal(restored,restored.plots[0].nodes[0],'개인 제목')).toBeNull();
+    const enabled=apply(restored,{kind:'sync-options',enabled:true});expect(syncProposal(parseBook(JSON.parse(JSON.stringify(enabled))),enabled.plots[0].nodes[0],'개인 제목')).toBe('원본');
+  }
+});
+it('2.6.1 제목은 검증 전에는 기록하지 않고, 이미 제출한 쌍은 재시도하지 않으며 새로 지정한 개인 제목도 동기화한다',()=>{
+ let b=apply(root(),{kind:'sync-options',enabled:true});const p=b.plots[0],n=p.nodes[0],op={plot:p.id,node:n.id};
+ b=apply(b,{kind:'first-save-state',...op,name:'개인 제목',verified:true});const at=()=>b.plots[0].nodes[0];
+ expect(syncProposal(b,at(),'개인 제목')).toBe('원본');
+ b=apply(b,{kind:'sync-submitting',...op,old:'개인 제목',next:'원본'});b=parseBook(JSON.parse(JSON.stringify(b)));expect(syncProposal(b,at(),'개인 제목')).toBeNull();expect(at().titles?.hint).toBe('개인 제목');
+ b=apply(b,{kind:'first-save-state',...op,name:'원본',verified:true});expect(at()).toMatchObject({titles:{hint:'원본'}});
+ b=apply(b,{kind:'rename',...op,title:'가'.repeat(29)+'😀뒤'});expect(syncProposal(b,at(),'원본')).toBe('가'.repeat(29));
+ b=apply(b,{kind:'first-save-state',...op,name:'이후 사용자가 바꿈',verified:true});expect(syncProposal(b,at(),'이후 사용자가 바꿈')).toBe('가'.repeat(29));
 });

@@ -24,7 +24,7 @@ export function lastIndex(c:FrameCapture|null|undefined){
   return ordinary.length?ordinary.reduce((max,r)=>Math.max(max,r.index),-1):null;
 }
 export function sameRow(a:Proof|null|undefined,b:Proof|null|undefined){return !!a&&!!b&&a.index===b.index&&a.idHash===b.idHash&&a.textHash===b.textHash;}
-export function nextCheckpoint(scenes:Scene[],node:string){let n=1;while(scenes.some(s=>s.node===node&&s.title==='체크포인트 '+n))n++;return '체크포인트 '+n;}
+export function nextCheckpoint(scenes:Scene[],node:string){let n=1;while(scenes.some(s=>s.node===node&&s.title==='책갈피 '+n))n++;return '책갈피 '+n;}
 
 export function nearby(m:Mark[],index:number){return [...m].sort((a,b)=>Math.abs(a.i-index)-Math.abs(b.i-index)).slice(0,6).sort((a,b)=>a.i-b.i);}
 type RoomPlot={nodes:{id:string;marks:Mark[]}[];scenes:Scene[]};

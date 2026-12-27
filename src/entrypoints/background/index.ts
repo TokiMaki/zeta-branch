@@ -1,3 +1,4 @@
+import {syncProposal,skippedSync,skippedOpener} from '../../product/titleSync';
 import {siteTitle} from '../../zeta/firstSave';
 import {endTrace,freshTrace,mark,observedStages,type BranchTrace} from '../../domain/branch/autoTrace';
 import {landingSample,type Landing} from '../../domain/branch/landing';
@@ -537,6 +538,7 @@ type SavedMsg={titleIntent?:'checked-save'|'pending-review';approvedOld?:string;
 async function savedStep(id:number,m:SavedMsg):Promise<Status>{
   const token=m.run;
   const previous=runs.get(id);const fail=(reason:string):Status=>{
+    if(token&&previous?.token===token&&previous.syncNote)reason+=' '+previous.syncNote;
     const out:Status={stage:'stopped',count:previous?.count??0,verifyOnly:previous?.verifyTitleOnly||previous?.titleStep==='populated',reason,...(previous?.returnTrace?{returnTrace:previous.returnTrace}:{})};
     const ended=token?returnStops.get(token):null;if(previous?.token===token&&ended?.out.reason==='요청이 만료되었거나 취소됐어요.')ended.out=out;
     return out;
@@ -603,7 +605,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
       const mismatch=old?.screen==='preview'&&v.screen==='preview'&&(old.doc!==doc||old.marks.length>=3&&compareMarks(old.marks,marks,true)!=='same')||
         old?.screen==='chat'&&v.screen==='chat'&&(old.doc!==doc||old.marks.length>=3&&compareMarks(old.marks,marks)!=='same');
       const unexpected=old?.screen==='saved-rooms'&&v.screen==='preview'&&r.phase==='pick'&&!r.pendingReturn||
-        old?.screen==='preview'&&v.screen==='saved-rooms'&&!r.pendingReturn&&!r.titleReturning&&r.phase!=='preview'||
+        old?.screen==='preview'&&v.screen==='saved-rooms'&&!r.pendingReturn&&!r.titleReturning&&r.sync?.phase!=='submitted'&&r.phase!=='preview'||
         old?.screen==='chat'&&v.screen==='preview'&&!r.armed;
       if(mismatch||unexpected){revoke(id,token);return fail('복귀한 대화가 달라 요청을 종료했어요.');}
       if(r.uncertain){
@@ -618,6 +620,44 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     r.witness={screen:v.screen,doc:docOf(v),marks:evidence(v.capture)};
     const openList=v.frames.some(f=>f.frameId===0&&f.visible&&f.screen==='saved-rooms');
     let diagnostic:SafeSurface|undefined;
+    const finishPreview=async()=>{
+      const fresh=await query(id,m.windowId,true);
+      if(!live()||fresh.screen!=='preview'||rootOf(fresh)!==root||docOf(fresh)!==r.found?.doc||locate(book.plots,evidence(fresh.capture),true).id!==r.target||!await guard(r.since))return false;
+        const source=r.originNode&&book.plots.flatMap(p=>p.nodes).find(n=>n.id===r.originNode&&n.title===r.originName);const sourceTitle=source?siteTitle(source.title):'';
+        if(sourceTitle){r.manualAt=Date.now();r.autoAttempt=true;}
+        const check=await send<{automatic?:boolean;shape:import('../../zeta/continueGate').ContinueShape;decision:string}>(id,{documentId:root},'saved-final',{run:token,matched:true,detached:!openList,doc:r.found?.doc,sourceTitle});
+        if(!check&&r.autoAttempt&&live()){r.firstVerifyOnly=true;r.finalStarted=true;r.uncertain=undefined;return true;}
+        if(!check?.shape||check.shape.unexpectedNotice||!live())return false;
+        r.shape=check.shape;r.finalStarted=check.decision==='started';r.autoAttempt=check.automatic===true&&!!sourceTitle;if(r.autoAttempt)return true;if(sourceTitle)r.manualAt=undefined;
+        const armed=await Promise.all(v.frames.filter(f=>f.visible||f.frameId===0).map(f=>send(id,{documentId:f.documentId},'saved-arrival',{run:token,until:r.until})));return armed.every(x=>x===true)&&live();
+    };
+    // 제목 수정 후에도 같은 이동 요청이다. 동일 미리보기가 남으면 목록 재탐색 없이 이어간다.
+    if(r.sync&&(r.sync.phase==='finish'||r.sync.phase==='submitted')){
+      const stop=()=>{revoke(id,token);return fail('제목 단계 이후 목적지 또는 화면을 검증하지 못해 재제출하지 않았어요.');};
+      const closed=await top('saved-title-closed');
+      if(closed==='dialog'&&r.sync.phase==='submitted')return {stage:'title-working',count:r.count,reason:'응답을 기다려요. 제목을 다시 제출하지 않아요.'};
+      if(closed!==true||!await guard(r.since))return stop();
+      if(openList&&v.screen==='saved-rooms'&&!docOf(v)&&r.sync.phase==='submitted'){
+        if(await top('saved-title-release')!==true||!live())return stop();
+        if(await top('saved-begin',{expanded:true,hint:r.sync.next,review:true,recheck:true})!==true)return stop();
+        let plan=await top('saved-plan') as {matches?:number}|null;r.sync.verifyName=r.sync.next;
+        if(!plan?.matches){if(!live()||await top('saved-begin',{expanded:true,hint:r.sync.old,review:true,recheck:true})!==true)return stop();
+          plan=await top('saved-plan') as {matches?:number}|null;if(!plan?.matches)return stop();r.sync.verifyName=r.sync.old;}
+        r.sync.phase='verify-list';r.ordinalBase=r.count;r.base=null;r.sample=null;r.found=null;r.phase='pick';r.searchMode='priority';
+        return {stage:'finding',count:r.count,reason:'저장 목록에서 목적지 ID와 제목을 다시 확인해요.'};
+      }
+      if(v.screen==='loading'||v.screen==='unknown')return {stage:'waiting',count:r.count};
+      if(v.screen!=='preview'||!r.found||docOf(v)!==r.found.doc||locate(book.plots,evidence(v.capture),true).id!==r.target)return stop();
+      if(r.sync.phase==='submitted')r.syncNote='제목을 제출했지만 같은 대화에 반영됐는지 확인하지 못했어요.';
+      if(r.sync.phase==='submitted'&&await top('saved-title-reflected',{next:r.sync.next})===true){
+        const p=book.plots.find(p=>p.nodes.some(n=>n.id===r.target));if(!p||!live())return stop();
+        await commit(book.revision,async()=>({kind:'sync-verified',plot:p.id,node:r.target,name:r.sync!.next}));r.syncNote=undefined;
+      }
+      if(await top('saved-title-release')!==true||!live())return stop();
+      r.sync=undefined;
+      if(!await finishPreview())return stop();
+      return {stage:r.finalStarted?'transition':'found',count:r.count,shape:r.shape};
+    }
     if(r.titleReturning){
       const stop=()=>{revoke(id,token);return fail('[title-return-unverified] 변경 제출 후 목록 재진입을 검증하지 못했어요. 기존 연결은 변경하지 않았어요.');};
       if(!await guard(r.since))return stop();
@@ -641,7 +681,9 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
       const session=r.titleSession,owner=book.plots.flatMap(p=>p.nodes).find(n=>n.id===r.target);
       const note=async()=>{const d=await top('saved-title-diagnostic',{doc:r.found?.doc});return safeFrameNote(d)+safeInputNote(d&&typeof d==='object'&&'input' in d?d.input:null,'top')+dialogNote(d&&typeof d==='object'&&'dialog' in d?d.dialog:null);};
       const end=async(code:string)=>{const detail=await note();revoke(id,token);return fail('['+code+'] 제타 제목 적용을 멈췄어요. 로컬 갈래와 탐색 제목은 유지돼요.'+detail);};
-      if(!r.reviewTitle||owner?.titles?.pending!==session.next||r.saveTitle!==undefined&&owner.title!==r.saveTitle)return end('title-approval-changed');
+      const sync=r.sync?.phase==='edit';
+      if(sync?!owner||!book.syncAllTitles||siteTitle(owner.title)!==session.next||syncProposal(book,owner,session.old)!==session.next:
+        !r.reviewTitle||owner?.titles?.pending!==session.next||r.saveTitle!==undefined&&owner.title!==r.saveTitle)return end('title-approval-changed');
       const fd=r.found?.doc, visible=!!fd&&v.screen==='preview'&&docOf(v)===fd&&locate(book.plots,evidence(v.capture),true).id===r.target;
       // frames에는 승인된 실제 출처의 직계 문서만 있다. 다른 웹 출처의 iframe은 개수 제한의 대상이 아니다.
       const childFrames=v.frames.filter(f=>f.frameId!==0),original=childFrames.find(f=>f.documentId===fd);
@@ -658,12 +700,24 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
         if(proof!==true)return end('title-overlay-'+overlayCode('child',proof));
       }else if(await send(id,{documentId:fd},'saved-title-frame-clear',{run:token})!==true||!live())return end('title-child-surface');
       if(!session.active){
-        if(r.saveTitle===undefined&&m.kind!=='saved-approve-title')return {stage:'title-review',count:r.count,oldTitle:session.old,newTitle:session.next};
-         if((r.saveTitle!==undefined?r.saveTitle!==session.next:m.approvedOld!==session.old||m.approvedNew!==session.next)||await top('saved-title-authorize',{doc:fd,old:session.old,next:session.next,auto:r.saveTitle!==undefined})!==true||!live())return end('title-authorization-invalid');session.active=true;
+        if(!sync&&r.saveTitle===undefined&&m.kind!=='saved-approve-title')return {stage:'title-review',count:r.count,oldTitle:session.old,newTitle:session.next};
+         if((!sync&&(r.saveTitle!==undefined?r.saveTitle!==session.next:m.approvedOld!==session.old||m.approvedNew!==session.next))||await top('saved-title-authorize',{doc:fd,old:session.old,next:session.next,auto:sync||r.saveTitle!==undefined})!==true||!live()){
+           if(sync&&visible&&await top('saved-title-closed')===true){r.syncNote='제목을 수정할 미리보기와 입력 조건을 확인하지 못해 건너뛰었어요.';r.titleSession=undefined;r.sync!.phase='finish';return {stage:'waiting',count:r.count};}
+           return end('title-authorization-invalid');
+         }session.active=true;
       }
        const latest=await chrome.webNavigation.getFrame({tabId:id,frameId:original.frameId});
        if(!currentDoc(latest,fd,CHILD,0)||!live())return end('title-preview-identity');
-       const next=await top('saved-title-apply',{coveredProof:covered});if(!live()||!['manual-opener','opening-menu','dialog','populated','submitted'].includes(String(next)))return end('title-'+(['manual-pair-expired','manual-menu-scope','actions-menu-unsafe','edit-dialog-unsafe','field-unsafe','old-title-mismatch','input-unavailable','submit-revalidation','run-expired','guard-lost','page-hidden','picker-ownership-lost','frame-replaced','frame-ambiguous','frame-unbound','overlay-top-membership','overlay-top-structure','overlay-top-competing','overlay-top-stage','overlay-proof-missing','overlay-obstruction','titles-invalid','titles-equal','submit-control-unsafe'].includes(String(next))||dialogCode(next)?next:(r.titleStep??'opener')+'-unverified'));r.titleStep=String(next);
+       if(sync&&r.titleStep==='populated'){
+         const p=book.plots.find(p=>p.nodes.some(n=>n.id===r.target));if(!p||!owner||!live())return end('title-approval-changed');
+         await commit(book.revision,async()=>({kind:'sync-submitting',plot:p.id,node:r.target,old:session.old,next:session.next}));
+         if(!live())return end('title-request-expired');
+       }
+       const next=await top('saved-title-apply',{coveredProof:covered});
+       if(sync&&visible&&live()&&['input-unavailable','old-title-mismatch','titles-invalid','titles-equal','submit-control-unsafe'].includes(String(next))&&await top('saved-title-closed')===true){r.titleSession=undefined;r.sync!.phase='finish';r.syncNote=next==='old-title-mismatch'?'목록 제목과 입력창의 현재 제목이 달라 수정하지 않았어요.':'제목 입력값이나 완료 버튼을 검증하지 못해 수정하지 않았어요.';return {stage:'waiting',count:r.count,reason:r.syncNote};}
+       if(!live()||!['manual-opener','opening-menu','dialog','populated','submitted'].includes(String(next)))return end('title-'+(['manual-pair-expired','manual-menu-scope','actions-menu-unsafe','edit-dialog-unsafe','field-unsafe','old-title-mismatch','input-unavailable','submit-revalidation','run-expired','guard-lost','page-hidden','picker-ownership-lost','frame-replaced','frame-ambiguous','frame-unbound','overlay-top-membership','overlay-top-structure','overlay-top-competing','overlay-top-stage','overlay-proof-missing','overlay-obstruction','titles-invalid','titles-equal','submit-control-unsafe'].includes(String(next))||dialogCode(next)?next:(r.titleStep??'opener')+'-unverified'));r.titleStep=String(next);
+      if(sync&&next==='manual-opener'){r.syncNote=skippedOpener(await top('saved-title-diagnostic',{doc:fd}));if(!live())return end('title-request-expired');r.titleSession=undefined;r.sync!.phase='finish';return {stage:'waiting',count:r.count,reason:r.syncNote};}
+      if(sync&&next==='submitted'){r.titleSession=undefined;r.sync!.phase='submitted';return {stage:'title-working',count:r.count,reason:'제목을 한 번 제출했어요. 이동할 대화를 다시 확인해요.'};}
       if(next==='submitted'){r.titleSession=undefined;r.verifyTitleOnly=true;r.titleReturning=true;r.titleSubmittedAt=Date.now();return {stage:'title-working',count:r.count,reason:'완료를 한 번 눌렀어요. 목록에서 변경 결과를 재검증하기 전에는 기록을 바꾸지 않아요.'};}
        return {stage:'title-working',count:r.count,reason:next==='opening-menu'?'[title-opener-invoked] 검증된 메뉴 버튼을 한 번 눌렀어요.':next==='manual-opener'?'[title-opener-manual] 확인한 저장 항목의 ⋮를 직접 열어 주세요. 버튼이 불분명하면 제목은 변경하지 않아요.'+await note():'['+'title-'+String(next)+'] 같은 대화와 제목 수정창을 다시 확인하고 있어요.'};
     }
@@ -729,7 +783,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     }
     if(!r.armed&&(m.kind==='saved-start'||r.preflight)){
       if(r.preflight)r.since=Date.now();
-      if(!await guard(r.since)||await top('saved-begin',{expanded:r.preflight===true,...(r.titleHint?{hint:r.titleHint}:{}),...(r.reviewTitle?{review:true}:{})})!==true){revoke(id,token);return {...fail('표시된 본문과 별도 메뉴를 확인할 수 없어요.'),diagnostic};}
+      if(!await guard(r.since)||await top('saved-begin',{expanded:r.preflight===true,...(r.titleHint?{hint:r.titleHint}:{}),...(r.reviewTitle||book.syncAllTitles&&r.preflight?{review:true}:{})})!==true){revoke(id,token);return {...fail('표시된 본문과 별도 메뉴를 확인할 수 없어요.'),diagnostic};}
       r.armed=true;
       if(r.titleHint){const plan=await top('saved-plan') as {matches:number}|null;r.searchMode=plan&&plan.matches>0?'priority':'sequential';}
     }
@@ -772,20 +826,24 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
       pick:async ordinal=>live()&&!(await gateReason(m.windowId,id))&&live()?await send<string>(id,{documentId:root},'saved-next',{run:token,ordinal:ordinal-(r.ordinalBase??0)}):null,
       release:async()=>{expireSaved(id,r);
         const fresh=await query(id,m.windowId,true);if(!live()||fresh.screen!=='preview'||rootOf(fresh)!==root||docOf(fresh)!==r.found?.doc||locate(book.plots,evidence(fresh.capture),true).id!==r.target||!await guard(r.since))return false;
+        if(!r.count&&r.preflight&&!r.reviewTitle&&book.syncAllTitles)r.syncNote='목록에서 이 미리보기의 기존 제목을 확인하지 못해 변경을 건너뛰었어요.';
         if(r.count){const meta=await top('saved-plan',{review:true}) as {source?:number;title?:string}|null;
           const plot=book.plots.find(p=>p.nodes.some(n=>n.id===r.target)),node=plot?.nodes.find(n=>n.id===r.target);
-          if(!r.reviewTitle&&r.originNode&&plot&&node&&meta?.title&&meta.title.trim()===meta.title&&!/[\u0000-\u001f\u007f]/.test(meta.title)&&meta.title.length<=120&&
-            (node.firstSave?.status!=='verified'||node.firstSave.name!==meta.title)&&live())await commit(book.revision,async()=>({kind:'first-save-state',plot:plot.id,node:r.target,name:meta.title!,verified:true}));
+          if(!r.reviewTitle&&r.preflight&&plot&&node&&r.sync?.phase!=='verify-list'){
+            const next=meta?.title&&syncProposal(book,node,meta.title);
+            if(next&&meta?.title){r.sync={phase:'edit',old:meta.title,next};r.titleSession={old:meta.title,next,active:false};return true;}
+            r.syncNote=skippedSync(book,node,meta?.title);
+          }
+          if(r.sync?.phase==='verify-list'){
+            if(!plot||meta?.title!==r.sync.verifyName||!live())return false;
+            if(meta?.title===r.sync.next){await commit(book.revision,async()=>({kind:'sync-verified',plot:plot.id,node:r.target,name:r.sync!.next}));r.syncNote=undefined;}
+            else r.syncNote='같은 대화에서 이전 제목이 확인되어 변경을 재제출하지 않았어요.';r.sync=undefined;
+          }else if(!r.reviewTitle&&r.originNode&&plot&&node&&meta?.title&&meta.title.trim()===meta.title&&!/[\u0000-\u001f\u007f]/.test(meta.title)&&meta.title.length<=120&&
+            (node.firstSave?.status!=='verified'||node.firstSave.name!==meta.title||node.titles?.pending===meta.title)&&live())await commit(book.revision,async()=>({kind:'first-save-state',plot:plot.id,node:r.target,name:meta.title!,verified:true}));
           if(!live())return false;if(Number.isInteger(meta?.source)&&meta!.source!>=0&&meta!.source!<128)r.sourcePosition=meta!.source!+1;}
         r.matchedMs=Date.now()-(r.began??checkStarted);
         if(r.reviewTitle)return true; // 제목 안내 중에는 이어하기를 호출하지 않는다.
-        const source=r.originNode&&book.plots.flatMap(p=>p.nodes).find(n=>n.id===r.originNode&&n.title===r.originName);const sourceTitle=source?siteTitle(source.title):'';
-        if(sourceTitle){r.manualAt=Date.now();r.autoAttempt=true;}
-        const check=await send<{automatic?:boolean;shape:import('../../zeta/continueGate').ContinueShape;decision:string}>(id,{documentId:root},'saved-final',{run:token,matched:true,detached:!openList,doc:r.found?.doc,sourceTitle});
-        if(!check&&r.autoAttempt&&live()){r.firstVerifyOnly=true;r.finalStarted=true;r.uncertain=undefined;return true;}
-        if(!check?.shape||check.shape.unexpectedNotice||!live())return false;
-        r.shape=check.shape;r.finalStarted=check.decision==='started';r.autoAttempt=check.automatic===true&&!!sourceTitle;if(r.autoAttempt)return true;if(sourceTitle)r.manualAt=undefined;
-        const armed=await Promise.all(v.frames.filter(f=>f.visible||f.frameId===0).map(f=>send(id,{documentId:f.documentId},'saved-arrival',{run:token,until:r.until})));return armed.every(x=>x===true)&&live();},
+        return finishPreview();},
       jump:async doc=>{
         const sc=book.plots.flatMap(p=>p.scenes).find(s=>s.id===r.checkpoint&&s.node===r.target);
         const n=book.plots.flatMap(p=>p.nodes).find(n=>n.id===r.target);
@@ -801,10 +859,15 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
           {run:token,marks:compareMarks(sc.witness,evidence(v.capture))==='same'?sc.witness:n.marks,proof:{index:sc.index,idHash:sc.idHash,textHash:sc.textHash}}))??'unverified';
       }
     });
+    if(r.sync?.phase==='verify-list'&&r.phase==='pick'){
+      const plan=await top('saved-plan') as {matches?:number}|null;
+      if(!plan?.matches||r.count-(r.ordinalBase??0)>=plan.matches){revoke(id,token);return fail('변경된 제목의 후보에서 목적지를 확인하지 못했어요.');}
+    }
     if(r.preflight&&r.pendingReturn&&result.stage==='finding'){
       r.returnTrace={attempt:r.count,mode:'manual',result:'mismatch-confirmed'};
       return await returnStep()??backStatus('finding');
     }
+    if(result.stage==='found'&&r.sync?.phase==='edit')return {stage:'title-working',count:r.count,reason:'같은 미리보기에서 목적지 이야기 이름을 적용해요.'};
     if(result.stage==='found'&&r.reviewTitle){
       const plan=await top('saved-plan',{review:true}) as {title?:string|null;source?:number|null}|null;
       const node=book.plots.flatMap(p=>p.nodes).find(n=>n.id===r.target),approved=r.reviewTitle;
@@ -830,7 +893,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     }
     if(!live())return returnStops.get(token)?.out??fail('요청이 취소됐어요.');
     const out:Status={...result,sequentialPosition:r.sourcePosition,nextPollMs:result.stage==='preview'&&r.sample?800:undefined,elapsedMs:r.matchedMs??(Date.now()-(r.began??checkStarted)),searchMode:r.searchMode??'sequential',...(r.returnTrace?{returnTrace:r.returnTrace}:{}),...(r.finalStarted&&result.stage==='found'?{stage:'transition' as const}:{}),...(diagnostic?{diagnostic}:{})};
-    if(['stopped','moved','arrived','changed','offscreen'].includes(out.stage)){rememberStop(id,r,'',out);revoke(id,token);}return out;
+    if(['stopped','moved','arrived','changed','offscreen'].includes(out.stage)){if(r.syncNote)out.reason=[out.reason,r.syncNote].filter(Boolean).join(' ');rememberStop(id,r,'',out);revoke(id,token);}return out;
   }catch(error){if(error===suspended)return pauseStatus(r);revoke(id,token);return fail('화면 검증에 실패해 자동 탐색을 중단했어요.');}
 }
 async function handle(m:{kind:string;windowId:number;enabled?:boolean;expectedTabId?:number;force?:boolean;checkpoint?:string;node?:string;expectedDoc?:string;run?:string;preserved?:boolean;automatic?:boolean;reviewTitle?:boolean;saveTitle?:string;verifyOnly?:boolean;sequential?:boolean}) {

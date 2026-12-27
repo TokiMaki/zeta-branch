@@ -176,7 +176,7 @@ export function App({product=false}:{product?:boolean}={}) {
     });return ()=>{closed=true;close();};
   },[product,refresh]);
   useEffect(()=>{
-    alive.current=true;refresh();void reload();
+    alive.current=true;refresh();
     function changed(){probeEpoch.current++;setTitleDiag('');setProtect('');setMembership('');retries.current=0;epoch.current++;inFlight.current=null;active.current=null;setView(null);setFault('');setNote('');setReading(false);if(!document.hidden)refresh();}
     const updated=(id:number,info:chrome.tabs.TabChangeInfo)=>{if(id===active.current?.tabId&&(info.status||info.url))changed();};
     let ownerWindow:number|undefined,disposed=false,lastFocus:number|undefined;
@@ -192,13 +192,18 @@ export function App({product=false}:{product?:boolean}={}) {
     chrome.tabs.onRemoved.addListener(removed);window.addEventListener('focus',surface);window.addEventListener('pageshow',surface);
     chrome.tabs.onActivated.addListener(activated);chrome.tabs.onUpdated.addListener(updated);
     chrome.windows.onFocusChanged.addListener(focus);document.addEventListener('visibilitychange',visibility);
-    const changedStorage=(changes:Record<string,unknown>,area:string)=>{if(area==='local'&&Object.keys(changes).some(k=>k.startsWith('zeta.spike.v1.snapshot.')))void reload();};
-    chrome.storage.onChanged.addListener(changedStorage);
     return ()=>{disposed=true;alive.current=false;epoch.current++;storeEpoch.current++;inFlight.current=null;
       chrome.tabs.onRemoved.removeListener(removed);window.removeEventListener('focus',surface);window.removeEventListener('pageshow',surface);
       chrome.tabs.onActivated.removeListener(activated);chrome.tabs.onUpdated.removeListener(updated);
-      chrome.windows.onFocusChanged.removeListener(focus);document.removeEventListener('visibilitychange',visibility);chrome.storage.onChanged.removeListener(changedStorage);};
-  },[refresh,reload]);
+      chrome.windows.onFocusChanged.removeListener(focus);document.removeEventListener('visibilitychange',visibility);};
+  },[refresh]);
+  useEffect(()=>{
+    if(product&&!developer)return;
+    void reload();
+    const changedStorage=(changes:Record<string,unknown>,area:string)=>{if(area==='local'&&Object.keys(changes).some(k=>k.startsWith('zeta.spike.v1.snapshot.')))void reload();};
+    chrome.storage.onChanged.addListener(changedStorage);
+    return ()=>{storeEpoch.current++;chrome.storage.onChanged.removeListener(changedStorage);};
+  },[product,developer,reload]);
   useEffect(()=>{
     const retry=needsRecheck(view) && retries.current>0 && retries.current<RECOVERY_CHECKS;
     if((!view?.observing&&!retry&&!view?.loadingGap&&!view?.menuPending)||busy||reading||document.hidden)return;
@@ -257,7 +262,7 @@ export function App({product=false}:{product?:boolean}={}) {
     <select value={id} onChange={e=>{setId(e.target.value);showResult(null);}}><option value="">스냅샷 선택</option>
       {items.map(s=><option value={s.id} key={s.id}>{s.name} · {stamp(s.createdAt)}</option>)}</select></label>;
   const details=result&&items.some(s=>s.id===result.a)&&items.some(s=>s.id===result.b)?result.v:null;
-  if(product&&!developer)return <Product view={view} busy={busy||reading} refresh={()=>refresh(true)} toggle={()=>tabAction('toggle')} diagnostics={()=>setDeveloper(true)} warning={fault||note}/>;
+  if(product&&!developer)return <Product view={view} busy={busy||reading} refresh={()=>refresh(true)} toggle={()=>tabAction('toggle')} diagnostics={()=>setDeveloper(true)} warning={fault}/>;
   return <main>{product&&<button onClick={()=>setDeveloper(false)}>이야기 트리로 돌아가기</button>}<header><small>ZETA BRANCH / LOCAL</small><h1>분기 관찰 도구</h1></header>
     <nav role="tablist" aria-label="진단 화면">{tabs.map((t,i)=><button key={t} role="tab" id={'tab-'+i} aria-controls="content" aria-selected={tab===t} tabIndex={t===tab?0:-1}
       onClick={()=>{choose(t);confirm(null);setNote('');}} onKeyDown={e=>{const j=e.key==='ArrowRight'?(i+1)%4:e.key==='ArrowLeft'?(i+3)%4:e.key==='Home'?0:e.key==='End'?3:-1;

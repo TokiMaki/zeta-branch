@@ -22,13 +22,36 @@ function surface(doc:Document,dialog:boolean,proveFocus?:FocusProof){
 }
 function scopedMenu(doc:Document,frame:HTMLIFrameElement|null,reason:(r:OpenerCode)=>void){
   const v=previewControls(doc,frame,null,why=>reason(why.endsWith('duplicate')||why==='opener-ambiguous'?'duplicate':why==='opener-missing'?'missing':why==='scope-frame'?'target':'scope'));
-  return v&&!invalid(v.button)&&!v.button.querySelector(interact)?v.button:null;
+  if(v&&(invalid(v.button)||v.button.querySelector(interact))){reason('control');return null;}return v;
 }
-export function previewMenu(doc:Document,frame:HTMLIFrameElement|null){return scopedMenu(doc,frame,()=>{});}
+// 일반 이름은 별도 문맥 분기에서만 허용한다. 클래스나 Sentry 표식, SVG 좌표만으로는 클릭하지 않는다.
+function measuredHeader(root:Element,frame:HTMLIFrameElement|null,b:HTMLButtonElement){
+  // 레이아웃 DIV의 수나 자식 순서가 아니라 검증된 미리보기 범위 안의 가장 가까운 HTML header를 사용한다.
+  const header=b.closest('header');
+  if(!frame||!header||!root.contains(header)||header.contains(frame)||
+    b.type!=='button'||b.getAttribute('type')!=='button'||
+    b.getAttribute('aria-label')!=='더보기'||b.getAttribute('aria-expanded')!=='false'||
+    b.matches('[aria-controls],[aria-labelledby],[role]')||b.closest('li,ul,ol,[role="listitem"],[role="list"],[data-index],[data-testid="saved-room-list-scroll"]'))return false;
+  const svg=b.firstElementChild,path=svg?.firstElementChild;
+  if(b.children.length!==1||svg?.namespaceURI!=='http://www.w3.org/2000/svg'||svg.localName!=='svg'||svg.getAttribute('viewBox')!=='0 0 24 24'||
+    svg.children.length!==1||path?.localName!=='path'||path.children.length||!path.getAttribute('d')?.trim()||
+    path.getAttribute('fill')!=='currentColor'||path.getAttribute('stroke')!=='currentColor')return false;
+  const controls=[...root.querySelectorAll(interact)].filter(visibleControl),inBar=controls.filter(e=>header.contains(e));
+  const back=controls.find(e=>e instanceof HTMLButtonElement&&semanticPreviewBack(e));
+  const finish=controls.find(e=>e instanceof HTMLButtonElement&&e.textContent?.trim()==='대화 이어하기');
+  const room=(e:Element)=>e.closest('[data-chat-room]'),r=room(frame);
+  const region=(e:Element)=>e.closest('section,article,[role="region"]');
+  // previewControls가 뒤로가기·메뉴·이어하기의 중복과 경쟁 아이콘을 이미 제외했다.
+  return !!back&&!!finish&&!header.contains(finish)&&!invalid(finish)&&
+    inBar.every(e=>e===b||e===back)&&[b,back,finish].every(e=>(!room(e)||room(e)===r)&&(!region(e)||region(e)!.contains(frame)))&&
+    room(finish)===r;
+}
+export function previewMenu(doc:Document,frame:HTMLIFrameElement|null){return scopedMenu(doc,frame,()=>{})?.button??null;}
 export function safeAutoMenu(doc:Document,frame:HTMLIFrameElement|null,reason:(r:OpenerCode)=>void=()=>{}){
-  const fail=(code:OpenerCode)=>{reason(code);return null;},b=scopedMenu(doc,frame,reason);if(!b)return null;
+  const fail=(code:OpenerCode)=>{reason(code);return null;},scope=scopedMenu(doc,frame,reason);if(!scope)return null;
+  const b=scope.button;
   const label=explicitName(b),word=b.textContent?.trim()??'';
-  if(!specific.includes(label))return fail('name');
+  if(!specific.includes(label)&&!(label==='더보기'&&measuredHeader(scope.root,frame,b)))return fail('name');
   if([b.title,b.getAttribute('aria-label')].some(v=>v?.trim()&&v.trim()!==label)||
     (!!word&&!['⋮','…','더보기','더 보기',label].includes(word)))return fail('conflict');
   if(b.hasAttribute('aria-pressed')||b.closest('a,form,[role="menu"],[aria-modal="true"],[data-index],[contenteditable="true"]')||
@@ -160,6 +183,10 @@ export class TitleApply {
     if(this.state==='opener'){
       if(this.press)return Date.now()<=this.press.until?'manual-opener' as const:stop('manual-pair-expired');
       const b=this.auto?.();if(!(b instanceof HTMLButtonElement)||this.spentOpen||b!==this.auto?.()||invalid(b)||!visibleControl(b)||!exposedControl(b))return 'manual-opener' as const;
+      if(this.bind&&b.getAttribute('aria-label')==='더보기'){
+        // 실측 일반 버튼도 직접 선택 경로와 동일하게 편집 메뉴·대화상자의 소속을 묶는다.
+        this.manualBox=this.bind(b);if(!this.manualBox||!this.live()||this.auto?.()!==b||!exposedControl(b))return 'manual-opener' as const;
+      }
       this.spentOpen=true;this.state='menu';b.click();return 'opening-menu' as const;
     }
     const item=surface(this.doc,this.state!=='menu',this.proveFocus);

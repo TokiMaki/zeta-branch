@@ -3,11 +3,11 @@ import {compareMarks,digest,enrich,identify,MAX_MARKS,type Mark} from './identit
 export const KEY='zeta.product.v1';
 export type TitleOptions={hint?:string;pending?:string};
 export type Reservation={slot:string;name:string;link:boolean};
-export type Node={firstSave?:{name:string;status:'submitted'|'verified'};autoOff?:true;plans?:Reservation[];undone?:string[];titles?:TitleOptions;id:string;title:string;created:number;updated:number;seen:number;high:number;marks:Mark[]};
+export type Node={syncSubmission?:{old:string;next:string};memo?:string;firstSave?:{name:string;status:'submitted'|'verified'};autoOff?:true;plans?:Reservation[];undone?:string[];titles?:TitleOptions;id:string;title:string;created:number;updated:number;seen:number;high:number;marks:Mark[]};
 export type Origin={automatic?:true;parent:string;anchor:number;basis:'direct'|'indirect-contextmenu';shape:'middle'|'observed-tail'|'unknown';candidate:string};
 export type Edge={origin:Origin|null;id:string;parent:string;child:string;checkpoint:string|null;anchor:number|null;shape:'middle'|'observed-tail'|'unknown';basis:'direct'|'indirect-contextmenu'|'manual';method:'confirmed'|'manual'|'auto';choice:string;created:number;candidate:string|null};
 export type Plot={id:string;name:string;created:number;updated:number;nodes:Node[];edges:Edge[];scenes:Scene[]};
-export type Book={version:2;revision:number;plots:Plot[]};
+export type Book={syncAllTitles?:true;version:2;revision:number;plots:Plot[]};
 export type Binding={id:string;sourceAt:number;source:Mark[];dest:Mark[];anchor:number;shape:Edge['shape'];basis:'direct'|'indirect-contextmenu'};
 const err=(s:string):never=>{throw Error(s);};
 const num=(n:unknown):n is number=>Number.isSafeInteger(n)&&Number(n)>=0;
@@ -18,7 +18,7 @@ const unique=(xs:unknown[])=>new Set(xs).size===xs.length;
 function marks(v:unknown):v is Mark[]{return Array.isArray(v)&&v.length>=3&&v.length<=MAX_MARKS&&v.every(m=>keys(m,'i h')&&num(m.i)&&digest(m.h))&&unique(v.map(m=>m.h))&&unique(v.map(m=>m.i))&&v.every((m,i)=>!i||m.i>v[i-1].i);}
 function node(raw:unknown):raw is Node{
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return false;
-  const {firstSave,plans,undone,autoOff,...rest}=raw as Record<string,unknown>;if(firstSave!==undefined&&(!keys(firstSave,'name status')||!str(firstSave.name,120)||!['submitted','verified'].includes(String(firstSave.status))))return false;if(autoOff!==undefined&&autoOff!==true)return false;const v:unknown=rest;
+  const {syncSubmission,managedTitle,approvedSyncTitle,memo,firstSave,plans,undone,autoOff,...rest}=raw as Record<string,unknown>;if(syncSubmission!==undefined&&(!keys(syncSubmission,'old next')||!str(syncSubmission.old,120)||!str(syncSubmission.next,30)))return false;if([managedTitle,approvedSyncTitle].some(x=>x!==undefined&&!str(x,120)))return false;if(memo!==undefined&&!str(memo,240,true))return false;if(firstSave!==undefined&&(!keys(firstSave,'name status')||!str(firstSave.name,120)||!['submitted','verified'].includes(String(firstSave.status))))return false;if(autoOff!==undefined&&autoOff!==true)return false;const v:unknown=rest;
   if(plans!==undefined&&(!Array.isArray(plans)||plans.length>64||!plans.every(p=>keys(p,'slot name link')&&uid(p.slot)&&typeof p.name==='string'&&p.name.length<=80&&!/[\u0000-\u001f\u007f]/.test(p.name)&&typeof p.link==='boolean')||!unique(plans.map(p=>p.slot))))return false;
   if(undone!==undefined&&(!Array.isArray(undone)||undone.length>64||!undone.every(uid)||!unique(undone)))return false;
   return (keys(v,'id title created updated seen marks high')||keys(v,'id title created updated seen marks high titles')&&validTitles(v.titles))&&num(v.high)&&uid(v.id)&&str(v.title,80)&&num(v.created)&&num(v.updated)&&num(v.seen)&&marks(v.marks);}
@@ -55,14 +55,22 @@ export function parseBook(v:unknown):Book{
     });
     return parseBook({version:2,revision:v.revision,plots:migrated});
   }
+  // 2.6.1 이전의 좁은 동의를 전체 제목 변경 동의로 확대하지 않는다.
+  const opts=v as (Partial<Book>&{syncNames?:unknown;syncDatePattern?:unknown})|null;
+  if(opts&&(opts.syncAllTitles!==undefined||opts.syncNames!==undefined||opts.syncDatePattern!==undefined)){
+    const {syncAllTitles,syncNames,syncDatePattern,...rest}=opts;
+    if(rest.version!==2||syncAllTitles!==undefined&&syncAllTitles!==true||syncNames!==undefined&&syncNames!==true||
+      syncDatePattern!==undefined&&(syncDatePattern!==true||syncNames!==true))return err('제목 동기화 설정을 확인할 수 없어요.');
+    return {...parseBook(rest),...(syncAllTitles?{syncAllTitles:true as const}:{})};
+  }
   if(keys(v,'version revision plots')&&v.version===2&&num(v.revision)&&Array.isArray(v.plots)&&v.plots.length<=100&&v.plots.every(plot)){
-    const plots=v.plots; if(unique(plots.flatMap(p=>[p.id,...p.nodes.map(n=>n.id),...p.edges.map(e=>e.id),...p.scenes.map(s=>s.id)]))&&unique(plots.flatMap(p=>p.edges.flatMap(e=>[...new Set([e.candidate,e.origin?.candidate].filter((x):x is string=>!!x))]))))return {version:2,revision:v.revision,plots};
+    const plots=v.plots; if(unique(plots.flatMap(p=>[p.id,...p.nodes.map(n=>n.id),...p.edges.map(e=>e.id),...p.scenes.map(s=>s.id)]))&&unique(plots.flatMap(p=>p.edges.flatMap(e=>[...new Set([e.candidate,e.origin?.candidate].filter((x):x is string=>!!x))]))))return {version:2,revision:v.revision,plots:plots.map(p=>({...p,nodes:p.nodes.map(n=>{const {managedTitle:_managed,approvedSyncTitle:_approved,...current}=n as Node&{managedTitle?:string;approvedSyncTitle?:string};return current;})}))};
   }
   return err('저장 형식을 읽을 수 없습니다. 기존 자료는 그대로 보존했습니다.');
 }
 const label=(s:string,n:number,allow=false)=>str(s.trim(),n,allow)?s.trim():err('입력한 이름 또는 선택 기록의 길이를 확인해 주세요.');
 export function nextTitle(p:Plot){let i=1;while(p.nodes.some(n=>n.title==='분기 '+i))i++;return '분기 '+i;}
-export type Op={kind:'first-save-state';plot:string;node:string;name:string;verified:boolean}|{kind:'observe-choice';plot:string;node:string;enabled:boolean}|{kind:'reserve';plot:string;node:string;plan:Reservation}|{kind:'undo-auto';plot:string;node:string;candidate:string}|{kind:'title-verified';plot:string;node:string;approved:string}|{kind:'root';titles?:TitleOptions;name:string;title:string;marks:Mark[]}|{kind:'branch';autoSlot?:string;titles?:TitleOptions;plot:string;parent:string;title:string;choice:string;marks:Mark[];binding?:Binding;checkpoint?:string}|{kind:'rename';titles?:TitleOptions;plot:string;node?:string;title:string;choice?:string}|{kind:'remove';plot:string;node?:string}|{kind:'learn';plot:string;node:string;marks:Mark[];high?:number}|{kind:'scene';plot:string;node:string;title:string;memo:string;proof:Proof;witness:Mark[]}|{kind:'scene-edit';plot:string;id:string;title:string;memo:string}|{kind:'scene-drop';plot:string;id:string}|{kind:'relink';plot:string;child:string;checkpoint:string};
+export type Op={kind:'sync-submitting';plot:string;node:string;old:string;next:string}|{kind:'sync-options';enabled:boolean}|{kind:'sync-verified';plot:string;node:string;name:string}|{kind:'first-save-state';plot:string;node:string;name:string;verified:boolean}|{kind:'observe-choice';plot:string;node:string;enabled:boolean}|{kind:'reserve';plot:string;node:string;plan:Reservation}|{kind:'undo-auto';plot:string;node:string;candidate:string}|{kind:'title-verified';plot:string;node:string;approved:string}|{kind:'root';titles?:TitleOptions;name:string;title:string;marks:Mark[]}|{kind:'branch';autoSlot?:string;titles?:TitleOptions;plot:string;parent:string;title:string;choice:string;marks:Mark[];binding?:Binding;checkpoint?:string}|{kind:'rename';titles?:TitleOptions;plot:string;node?:string;title:string;memo?:string;choice?:string}|{kind:'remove';plot:string;node?:string}|{kind:'learn';plot:string;node:string;marks:Mark[];high?:number}|{kind:'scene';plot:string;node:string;title:string;memo:string;proof:Proof;witness:Mark[]}|{kind:'scene-edit';plot:string;id:string;title:string;memo:string}|{kind:'scene-drop';plot:string;id:string}|{kind:'relink';plot:string;child:string;checkpoint:string};
 export function apply(old:Book,op:Op,at=Date.now()):Book{
   const b:Book=structuredClone(old),nodes=b.plots.flatMap(p=>p.nodes);
   const makeNode=(title:string,m:Mark[]):Node=>{
@@ -71,12 +79,22 @@ export function apply(old:Book,op:Op,at=Date.now()):Book{
     if(which.id||which.ambiguous||which.insufficient)return err('이미 등록된 이야기이거나 다른 이야기와 구별할 수 없습니다.');
     return {id:crypto.randomUUID(),title:label(title,80),created:at,updated:at,seen:at,high:m[m.length-1].i,marks:m};
   };
-  if(op.kind==='root'){const n=makeNode(op.title||'원본',op.marks);assignTitles(n,op.titles);b.plots.push({id:crypto.randomUUID(),name:label(op.name||'새 이야기',80),created:at,updated:at,nodes:[n],edges:[],scenes:[]});}
+  if(op.kind==='sync-options'){
+    if(op.enabled)b.syncAllTitles=true;else delete b.syncAllTitles;
+  }else if(op.kind==='root'){const n=makeNode(op.title||'원본',op.marks);assignTitles(n,op.titles);b.plots.push({id:crypto.randomUUID(),name:label(op.name||'새 이야기',80),created:at,updated:at,nodes:[n],edges:[],scenes:[]});}
   else{
-    const p=b.plots.find(p=>p.id===op.plot);if(!p)return err('플롯이 변경되었습니다.');
-    if(op.kind==='first-save-state'){
+    const p=b.plots.find(p=>p.id===op.plot);if(!p)return err('이야기 모음이 변경되었습니다.');
+    if(op.kind==='sync-submitting'){
+      const n=p.nodes.find(n=>n.id===op.node);if(!n||!b.syncAllTitles||n.syncSubmission)return err('이미 제출했거나 설정이 변경되었어요.');
+      n.syncSubmission={old:op.old,next:op.next};
+    }else if(op.kind==='sync-verified'){
+      const n=p.nodes.find(n=>n.id===op.node);if(!n||!validTitles({hint:op.name}))return err('확인한 제목이 유효하지 않아요.');
+      delete n.syncSubmission;
+      n.firstSave={name:op.name,status:'verified'};n.titles={hint:op.name};n.updated=at;
+    }else if(op.kind==='first-save-state'){
       const n=p.nodes.find(x=>x.id===op.node);if(!n||!validTitles({hint:op.name}))return err('저장 제목을 확인할 수 없어요.');
-      n.firstSave={name:op.name,status:op.verified?'verified':'submitted'};if(op.verified)n.titles={...n.titles,hint:op.name};n.updated=at;
+      if(op.verified&&n.syncSubmission?.next===op.name)delete n.syncSubmission;
+      n.firstSave={name:op.name,status:op.verified?'verified':'submitted'};if(op.verified)n.titles=n.titles?.pending===op.name?{hint:op.name}:{...n.titles,hint:op.name};n.updated=at;
     }else if(op.kind==='observe-choice'){
       const n=p.nodes.find(n=>n.id===op.node);if(!n)return err('관찰할 이야기를 다시 선택해 주세요.');if(op.enabled)delete n.autoOff;else n.autoOff=true;
     }else if(op.kind==='reserve'){
@@ -92,33 +110,33 @@ export function apply(old:Book,op:Op,at=Date.now()):Book{
       const {index,idHash,textHash}=op.proof;
       p.scenes.push({id:crypto.randomUUID(),node:op.node,title:label(op.title,80),memo:label(op.memo,240,true),created:at,index,idHash,textHash,witness:op.witness});
     }else if(op.kind==='scene-edit'||op.kind==='scene-drop'){
-      const s=p.scenes.find(s=>s.id===op.id);if(!s)return err('체크포인트가 없습니다.');
+      const s=p.scenes.find(s=>s.id===op.id);if(!s)return err('책갈피가 없습니다.');
       if(op.kind==='scene-edit'){s.title=label(op.title,80);s.memo=label(op.memo,240,true);}
       else{p.scenes=p.scenes.filter(x=>x!==s);for(const e of p.edges)if(e.checkpoint===s.id)e.checkpoint=null;}
     }else if(op.kind==='relink'){
       const s=p.scenes.find(x=>x.id===op.checkpoint),e=p.edges.find(x=>x.child===op.child);
-      if(!s||!e||e.child===s.node||e.checkpoint===s.id)return err('시작 갈래, 자기 자신, 중복 또는 다른 플롯은 연결할 수 없습니다.');
+      if(!s||!e||e.child===s.node||e.checkpoint===s.id)return err('시작 이야기, 자기 자신, 이미 연결한 이야기나 다른 이야기 모음은 연결할 수 없습니다.');
       for(let n:string|undefined=s.node;n;n=p.edges.find(x=>x.child===n)?.parent)if(n===op.child)return err('순환하는 연결은 저장할 수 없습니다.');
       Object.assign(e,{parent:s.node,anchor:s.index,checkpoint:s.id,method:'manual',basis:'manual',shape:'unknown',candidate:null});
     }else if(op.kind==='branch'){
       if(!p.nodes.some(n=>n.id===op.parent))return err('출발 이야기를 다시 선택해 주세요.');
       const x=op.binding,cp=op.checkpoint?p.scenes.find(s=>s.id===op.checkpoint&&s.node===op.parent):null;
-      if(op.checkpoint&&(!cp||x&&cp.index!==x.anchor))return err('출발 체크포인트가 달라졌습니다.');
+      if(op.checkpoint&&(!cp||x&&cp.index!==x.anchor))return err('출발 책갈피가 달라졌습니다.');
       if(x&&(!num(x.sourceAt)||p.nodes.find(n=>n.id===op.parent)!.created>x.sourceAt||identify(nodes,x.source).id!==op.parent||compareMarks(x.dest,op.marks)!=='same'||b.plots.some(p=>p.edges.some(e=>e.candidate===x.id||e.origin?.candidate===x.id))))return err('후보가 달라졌거나 이미 등록되었습니다.');
       const parent=p.nodes.find(n=>n.id===op.parent)!,automatic=op.autoSlot!==undefined;
       if(automatic&&(!uid(op.autoSlot)||parent.autoOff||!x||!['middle','observed-tail'].includes(x.shape)||op.checkpoint||locate(b.plots,x.source).id!==op.parent||parent.undone?.includes(x.id)))return err('자동 등록 근거가 만료되었거나 취소되었어요.');
       const plan=automatic?parent.plans?.find(s=>s.slot===op.autoSlot):undefined;
       const n=makeNode(automatic?plan?.name.trim()||nextTitle(p):op.title||nextTitle(p),op.marks);
-      assignTitles(n,automatic?(plan?.link&&n.title.length<=30?{pending:n.title}:undefined):op.titles);
+      assignTitles(n,automatic?(!b.syncAllTitles&&plan?.link&&n.title.length<=30?{pending:n.title}:undefined):op.titles);
       if(automatic&&x){parent.high=Math.max(parent.high,...x.source.map(r=>r.i));parent.marks=enrich(parent.marks,x.source);}
       if(plan){parent.plans=parent.plans!.filter(d=>d!==plan);if(!parent.plans.length)delete parent.plans;}
       p.nodes.push(n);p.edges.push({id:crypto.randomUUID(),parent:op.parent,child:n.id,origin:x?{...(automatic?{automatic:true as const}:{}),parent:op.parent,anchor:x.anchor,basis:x.basis,shape:x.shape,candidate:x.id}:null,created:at,anchor:cp?.index??x?.anchor??null,checkpoint:cp?.id??null,shape:x?.shape??'unknown',basis:x?.basis??'manual',method:automatic?'auto':x?'confirmed':'manual',choice:label(op.choice,240,true),candidate:x?.id??null});
     }else if(op.kind==='title-verified'){
       const n=p.nodes.find(n=>n.id===op.node);
       if(!n||!n.titles?.pending||n.titles.pending!==op.approved)return err('승인한 제목이 변경됐어요.');
-      assignTitles(n,{hint:op.approved});if(n.firstSave)n.firstSave={status:'verified',name:op.approved};n.updated=at;
+      assignTitles(n,{hint:op.approved});if(n.syncSubmission?.next===op.approved)delete n.syncSubmission;if(n.firstSave)n.firstSave={status:'verified',name:op.approved};n.updated=at;
     }else if(op.kind==='rename'){
-      if(op.node){const n=p.nodes.find(n=>n.id===op.node);if(!n)return err('이야기가 없습니다.');n.title=label(op.title,80);assignTitles(n,op.titles);n.updated=at;const e=p.edges.find(e=>e.child===n.id);if(e&&op.choice!==undefined)e.choice=label(op.choice,240,true);}
+      if(op.node){const n=p.nodes.find(n=>n.id===op.node);if(!n)return err('이야기가 없습니다.');n.title=label(op.title,80);assignTitles(n,op.titles);n.updated=at;const e=p.edges.find(e=>e.child===n.id);if(op.memo!==undefined){const memo=label(op.memo,240,true);if(e)e.choice=memo;else if(memo)n.memo=memo;else delete n.memo;}else if(e&&op.choice!==undefined)e.choice=label(op.choice,240,true);}
       else p.name=label(op.title,80);
     }else if(op.kind==='remove'){
       if(!op.node)b.plots=b.plots.filter(x=>x!==p);

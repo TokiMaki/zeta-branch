@@ -12,7 +12,7 @@ export function storyPath(p:Plot){
     else items.push({key:'entry:'+n.id,lane:n.id,index:incoming.anchor,kind:'entry',label:incoming.anchor==null?'분기 · 시점 미확인':'분기 #'+incoming.anchor,rank:1});
     for(const s of p.scenes.filter(s=>s.node===n.id))items.push({key:s.id,lane:n.id,index:s.index,kind:'scene',label:s.title,rank:2});
     for(const e of p.edges.filter(e=>e.parent===n.id)){
-      const key='fork:'+n.id+':'+(e.anchor??'?');if(!items.some(i=>i.key===key))items.push({key,lane:n.id,index:e.anchor,kind:'fork',label:e.anchor===null?'분기 시점 미확인':'분기점 #'+e.anchor,rank:3});
+      const key='fork:'+n.id+':'+(e.anchor??'?');if(!items.some(i=>i.key===key))items.push({key,lane:n.id,index:e.anchor,kind:'fork',label:e.anchor===null?'분기 시점 미확인':'이야기가 갈라진 위치 #'+e.anchor,rank:3});
     }
     items.push({key:n.id,lane:n.id,index:n.high,kind:'tip',label:n.title,rank:4});
   }

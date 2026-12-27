@@ -88,6 +88,13 @@ export class SavedPicker{
     const row=this.batch!.rows[this.plan.order[this.picked-1]];
     return row&&row.button.firstElementChild?.textContent?.trim()===old?row.menu:null;
   }
+  // 현재 미리보기를 연 동일 본문 객체가 원래 목록의 동일 위치에 여전히 연결돼 있을 때만 새 문구를 읽는다.
+  reflected(token:string,expected:string){
+    if(!this.owned(token)||!this.inPreview||!this.batch||!this.picked)return false;
+    const index=this.plan.order[this.picked-1],row=this.batch.rows[index],current=snapshot(this.d);
+    return !!current&&current.list===this.batch.list&&current.rows.length===this.batch.rows.length&&current.rows.every((v,i)=>v.button===this.batch!.rows[i].button&&v.menu===this.batch!.rows[i].menu)&&
+      row.button.firstElementChild?.textContent?.trim()===expected;
+  }
   wasList(token:string,e:Element){return this.owned(token)&&this.inPreview&&this.batch?.list===e;}
   cancel(){this.mutations?.disconnect();this.mutations=null;clearTimeout(this.expiry);this.lastTitle=null;this.plan={order:[],matches:0};this.batch=null;this.token='';this.signatures=null;this.inPreview=false;this.dirty=false;}
   begin(token:string,expanded=false,hint?:string,reviewing=false,recheck=false){const budget=recheck&&this.token===token?{scrolls:this.scrolls,started:this.started}:null;this.cancel();this.reviewing=reviewing;this.expanded=expanded;const batch=snapshot(this.d);if(!batch)return false;

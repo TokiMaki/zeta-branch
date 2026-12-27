@@ -227,6 +227,8 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         if(lastMembership&&Date.now()-lastMembership.at>600000)lastMembership=null;
         return {current:readMenuMembership(m.probeToken),lastFailure:lastMembership?.value??null};
       }
+      case 'saved-title-reflected':return topHere&&guard===m.run&&!document.hidden&&typeof m.next==='string'&&picker.reflected(m.run,m.next);
+      case 'saved-title-release':if(!topHere||guard!==m.run||document.hidden)return false;if(writer?.run===m.run)writer=null;return true;
       case 'saved-title-closed':{
         if(!topHere||guard!==m.run||document.hidden||Date.now()>=until)return false;
         const title=inspectTitleSurface(document);if(title.screen==='title-dialog'&&title.reason==='structure-observed')return 'dialog';
