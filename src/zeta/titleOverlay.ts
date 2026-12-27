@@ -35,7 +35,7 @@ export function titlePortal(doc:Document,frame:HTMLIFrameElement,owner:Element,b
   return {
     // 관찰은 claim/bound/pinned를 쓰지 않는다. 후보인 형제와 이미 증명된 배경은 별개다.
     read(box:Element,screen:string,hits:()=>Array<Element|null>){const {shade,gates}=assess(box),points=hits(),extra=nested.read(box,screen==='title-dialog',points);return membershipSample(doc,box,screen,
-      {owner,button,frame,ownerParent:parent,slot,old:oldNodes,shade,verifiedShade:pinned?.shade??null,pinned:!!pinned||nested.pinned(),gates,hits:()=>points,nested:extra.reason,layers:extra.layers});},
+      {owner,button,frame,ownerParent:parent,slot,old:oldNodes,shade,verifiedShade:pinned?.shade??null,pinned:!!pinned||nested.pinned(),gates,hits:()=>points,nested:extra.reason,layers:extra.layers,transition:screen==='title-dialog'?nested.transition(box):null});},
     // 다섯 프레임 표본까지 확인한 뒤에만 실제 레이어를 기억한다.
     claim(box:Element,covered:(mask:(e:Element|null)=>boolean)=>boolean){
       if(nested.pinned())return nested.bound(box,false);const p=find(box);if(!p)return !pinned&&nested.claim(box);if(!covered(e=>!!e&&(box.contains(e)||e===p.shade)))return false;pinned=p;return true;

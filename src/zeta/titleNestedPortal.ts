@@ -5,12 +5,12 @@ const passive=(e:Element)=>e.localName==='div'&&!e.hasAttribute('role')&&
   !e.matches('[tabindex],[contenteditable],[inert],[hidden],[aria-label],[aria-labelledby],[aria-modal],[aria-live]')&&
   ![...e.attributes].some(a=>a.name.startsWith('on'))&&[...e.childNodes].every(n=>n.nodeType!==3||!n.textContent?.trim());
 const controls='button,input,textarea,select,a[href],[role="button"],[role="menuitem"],[tabindex],[contenteditable],form,iframe';
-type Branch={host:Element;layers:Element[];box:Element;dialog:boolean};
+type Branch={host:Element;layers:Element[];box:Element;dialog:boolean;short?:boolean;newHost?:boolean;editObjects?:WeakSet<Element>};
 const same=(a:Element[],b:Element[])=>a.length===b.length&&a.every((x,i)=>x===b[i]);
 export function nestedTitlePortal(doc:Document,old:WeakSet<Element>|null,roots:Element[],owner:Element,frame:Element,button:Element,
     ownerOK:()=>boolean,hits:()=>Array<Element|null>){
   const children=new Map(roots.filter(e=>e.childElementCount<=64).map(e=>[e,[...e.children]]));
-  let pin:Branch|null=null,expectDialog=false,editBaseline:WeakSet<Element>|null=null;
+  let menuAtEdit:Branch|null=null;let pin:Branch|null=null,expectDialog=false,editBaseline:WeakSet<Element>|null=null;
   function inspect(box:Element,dialog:boolean,samples:Array<Element|null>){
     const layers:Element[]=[];let n=box.parentElement;
     while(n&&n!==doc.body&&old&&!old.has(n)&&layers.length<7){layers.push(n);n=n.parentElement;}
@@ -18,6 +18,28 @@ export function nestedTitlePortal(doc:Document,old:WeakSet<Element>|null,roots:E
     if(!old)return reject('baseline-limit');
     if(!ownerOK()||!owner.contains(frame)||!owner.contains(button))return reject('owner-moved');
     if(!doc.body.contains(box)||old.has(box))return reject('surface-old');
+    // 실제 제목창의 배경/host는 메뉴의 네 층과 다르다. 정적인 모양이 아니라 수정 직전 표본과 5개 실제 적중점으로 한 번만 인계한다.
+    const shade=box.parentElement,shortHost=shade?.parentElement;
+    if(dialog&&pin&&shade&&shortHost?.parentElement===doc.body&&box.localName==='div'){
+      const shortLayers=[shade],bad=(reason:string)=>({reason,layers:shortLayers,value:null as Branch|null});
+      if(!passive(shade)||!passive(shortHost)||shade.children.length!==1||shade.firstElementChild!==box||
+        shortHost.contains(owner)||owner.contains(shortHost))return bad('dialog-shape');
+      if(!pin.short&&(!expectDialog||!editBaseline||pin.dialog||pin.box.isConnected||pin.layers.some(e=>e.isConnected)))return bad('dialog-transition');
+      if(pin.short&&(pin.host!==shortHost||pin.box!==box||pin.layers[0]!==shade))return bad('dialog-swapped');
+      const freshHost=pin.short?!!pin.newHost:!roots.includes(shortHost);
+      const editObjects=pin.short?pin.editObjects:editBaseline;
+      if(!editObjects||editObjects.has(box)||editObjects.has(shade)||freshHost&&editObjects.has(shortHost)||[...box.querySelectorAll('*')].some(e=>editObjects.has(e)))return bad('dialog-reused');
+      if(!same([...doc.body.children].filter(e=>!freshHost||e!==shortHost),roots))return bad('competing-root');
+      if(freshHost?shortHost.childElementCount!==1:!children.has(shortHost)||!same([...shortHost.children].filter(e=>e!==shade),children.get(shortHost)!))return bad('dialog-host');
+      if(!pin.short&&shortHost!==pin.host&&!same([...pin.host.children],children.get(pin.host)??[]))return bad('dialog-transition');
+      if(box.querySelectorAll('*').length>128||!dialogRoles(box).action)return bad('surface-controls');
+      const now=doc.body.querySelectorAll('*');if(now.length>12000)return bad('baseline-limit');
+      if([...now].some(e=>!old.has(e)&&!(freshHost&&e===shortHost)&&!shade.contains(e))||
+         [...shade.querySelectorAll('*')].some(e=>old.has(e)))return bad('competing-layer');
+      if(samples.length!==5||!samples.some(e=>e===shade)||!samples.every(e=>!!e&&(e===shade||box.contains(e))))return bad('dialog-hits');
+      return {reason:'ok',layers:shortLayers,value:{host:shortHost,layers:shortLayers,box,dialog:true,short:true,newHost:freshHost,editObjects}};
+    }
+    if(pin?.short)return reject('dialog-swapped');
     if(layers.length!==4)return reject('layer-depth');
     if(layers.some(x=>!passive(x)))return reject('layer-kind');
     if(layers.some((x,i)=>x.children.length!==1||x.firstElementChild!==(i?layers[i-1]:box)))return reject('layer-children');
@@ -55,10 +77,14 @@ export function nestedTitlePortal(doc:Document,old:WeakSet<Element>|null,roots:E
     read:(box:Element,dialog:boolean,samples:Array<Element|null>)=>inspect(box,dialog,samples),
     claim(box:Element){const v=inspect(box,false,hits()).value;if(!v)return false;pin=v;return true;},
     armed(box:Element){if(!pin||pin.dialog||pin.box!==box)return;const all=doc.body.querySelectorAll('*');
-      if(all.length<=12000){editBaseline=new WeakSet([...all]);expectDialog=true;}},
+      if(all.length<=12000){menuAtEdit=pin;editBaseline=new WeakSet([...all]);expectDialog=true;}},
     bound(box:Element,dialog:boolean){if(!pin)return true;const v=inspect(box,dialog,hits()).value;if(!v)return false;pin=v;
       if(dialog){expectDialog=false;editBaseline=null;}return true;},
-    mask:(box:Element,e:Element|null)=>!!e&&pin?.box===box&&pin.layers.slice(1).includes(e),
+    mask:(box:Element,e:Element|null)=>!!e&&pin?.box===box&&(pin.short?e===pin.layers[0]:pin.layers.slice(1).includes(e)),
+    transition(box:Element){const shade=box.parentElement,host=shade?.parentElement,baseline=pin?.editObjects??editBaseline;
+      if(!menuAtEdit||!baseline||!shade||!host||host.parentElement!==doc.body)return null;
+      const age=(e:Element)=>baseline.has(e)?'before-edit':'new-after-edit';
+      return {host:host===menuAtEdit.host?'same-menu-host':age(host)==='before-edit'?'other-existing':'new-after-edit',surface:age(box),backdrop:age(shade),menuGone:!menuAtEdit.box.isConnected,layersGone:menuAtEdit.layers.every(v=>!v.isConnected)};},
     pinned:()=>!!pin
   };
 }

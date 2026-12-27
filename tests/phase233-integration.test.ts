@@ -9,6 +9,8 @@ import {setup} from './backgroundFixture';
 import {apply,parseBook,KEY} from '../src/product/model';
 import {evidence} from '../src/product/identity';
 import {Product} from '../src/ui/product/Product';
+import {observedTitleLabel} from './fixtures/observedTitleLabel';
+import {observedFullTitleField} from './fixtures/observedFullTitleField';
 
 // jsdom 26에는 브라우저 PointerEvent 생성자가 없다. 네이티브 생성자가 있으면 사용하고, 없으면 기본값도 같은 제한된 시험 대역을 쓴다.
 class FixturePointerEvent extends MouseEvent {
@@ -17,9 +19,11 @@ class FixturePointerEvent extends MouseEvent {
 }
 const PointerFixture=globalThis.PointerEvent??FixturePointerEvent;
 afterEach(()=>{vi.restoreAllMocks();vi.useRealTimers();vi.unstubAllGlobals();vi.resetModules();document.body.replaceChildren();});
+const labelModes=["full-f12","full-f12-metadata","full-f12-no-metadata","full-f12-event","full-f12-extra-data","full-f12-form","full-f12-link","full-f12-namespace","full-f12-stroke","full-f12-action","exact","dynamic","wrong-for","duplicate-id","wrong-limit","foreign-placeholder","autocomplete","svg-target","handler","form","icon-link","extra-child","late-button","old-title","wrong-target"].map(s=>'edit2313-short-observed-'+s);
+const containerModes=["box-focus","ancestor-focus","double-focus","helper-unknown-with-focus","box-focus-handler","ancestor-click","ancestor-positive","ancestor-zero","box-editable","unsafe-helper-formaction","combined-blockers","late-focus-handler","global-focus","focus-sibling","explicit-submit","focus-unknown-role","upper-focus-plus-handler","malformed-tab","helper-not-local","mixed-labels","short-reused","short-new","short-other-old","short-unnamed","short-unknown-label","short-old-cover","short-elsewhere","short-global-hit","short-competing","short-stale-menu","short-late-swap","short-duplicate","short-unverified-frame"].map(s=>'edit2313-'+s);
 const dialogModes=["helper","role","label-ref","decorative","readonly","disabled","unknown-icon","outside","conflict","role-conflict","duplicate","tab-positive","nested","hidden","late-helper","late-ready","never-ready","ready-replaced","missing-complete-ready","missing-complete-timeout","duplicate-cancel","duplicate-complete","input-label","bad-type","unbound-ref","other-name","outer-extra","native-role","helper-disabled","competing","own-field-ref"].map(s=>'edit2312-'+s);
 const nestedModes=["edit2311-success","edit2311-replace-chain","edit2311-same-surface","edit2311-mixed-levels","edit2311-old-layer","edit2311-host-hit","edit2311-body-hit","edit2311-wrong-hit","edit2311-one-foreign","edit2311-competing-layer","edit2311-second-menu","edit2311-extra-control","edit2311-extra-input","edit2311-old-menu","edit2311-dialog-old-wrapper","edit2311-dialog-competing","edit2311-dialog-host-changed","edit2311-dialog-alien-hit","edit2311-dialog-replaced-twice","edit2311-target-replaced","edit2311-id-mismatch","edit2311-wrong-title","edit2311-measured","edit2311-menu-hit","edit2311-inner-hit","edit2311-foreign-delta","edit2311-chain-deeper","edit2311-dead-button","edit2311-other-role","edit2311-foreign-surface","edit2311-dialog-late-competitor"];
-it.each([...dialogModes,...nestedModes,'success','unchecked','ambiguous-opener','wrong-old','not-reflected','unsafe-menu','covered-menu','covered-replaced','stale-local','wrong-target','edit','edit-refresh','edit-manual-refresh','edit-old-pending','edit-stale','edit-cancel','edit-other-frame','edit-missing-top','edit-no-proof','edit-ambiguous-frame','edit-lost-intent','edit-mixed-runtime','edit-unbound-origin','edit-aux-manual','edit-aux-auto','edit-aux-labelref','edit-approved-unbound','edit-competing-bind','edit-browser-competitor','edit-foreign-cover','edit-src-changed','edit-forged-origin','edit-other-doc','edit236-header','edit236-nav-replaced','edit236-offtarget','edit236-modifier','edit236-duplicate','edit236-unknown','edit236-unsafe-menu','edit236-stale-frame','edit236-unpaired','edit236-wrong-slot','edit236-late','edit236-visible-before','edit236-foreign-menu','edit236-unpaired-post','edit237-layout','edit237-ascent','edit237-ancillary','edit237-specific-auto','edit237-duplicate-menu','edit237-back-target','edit237-wrong-control','edit237-duplicate-final','edit237-missing-final','edit237-foreign-target','edit237-unsafe-actions','edit237-other-preview','edit237-competing-icon','edit237-disjoint','edit237-limit','edit237-duplicate-back','edit237-role-menu','edit237-app-root','edit237-outside-region','edit238-mouse-false','edit238-mouse-true','edit238-pen-false','edit238-touch-false','edit238-absent-click','edit238-no-down','edit238-nonprimary-down','edit238-wrong-id','edit238-wrong-type','edit238-empty-type','edit238-unknown-type','edit238-right-down','edit238-right-click','edit238-ctrl-click','edit238-alt-click','edit238-meta-click','edit238-shift-click','edit238-repeat-down','edit238-late','edit238-wrong-target','edit238-untrusted','edit238-double-click','edit238-unsafe-menu','edit238-mouse-down-only','edit238-invalid-id','edit238-no-click-id','edit238-stale-frame','edit238-expired-request','edit239-portal','edit239-backdrop','edit239-empty-host','edit239-portal-inert-hit','edit239-duplicate','edit239-unexpected-dialog','edit239-alien-backdrop','edit239-unknown-backdrop','edit239-stale-backdrop','edit239-wrong-id','edit239-child-screen','edit239-child-timeout','edit239-signal-lost','edit239-stale-frame','edit239-mixed-hit','edit239-old-title','edit239-guard-after-proof','edit239-portal-replaced','edit239-live','edit239-unknown-child','edit239-unknown-top','edit239-moved-shade','edit239-replace-menu'])('저장 한 번부터 실제 제목 쓰기·재검증: %s',async mode=>{
+it.each([...labelModes,...containerModes,...dialogModes,...nestedModes,'success','unchecked','ambiguous-opener','wrong-old','not-reflected','unsafe-menu','covered-menu','covered-replaced','stale-local','wrong-target','edit','edit-refresh','edit-manual-refresh','edit-old-pending','edit-stale','edit-cancel','edit-other-frame','edit-missing-top','edit-no-proof','edit-ambiguous-frame','edit-lost-intent','edit-mixed-runtime','edit-unbound-origin','edit-aux-manual','edit-aux-auto','edit-aux-labelref','edit-approved-unbound','edit-competing-bind','edit-browser-competitor','edit-foreign-cover','edit-src-changed','edit-forged-origin','edit-other-doc','edit236-header','edit236-nav-replaced','edit236-offtarget','edit236-modifier','edit236-duplicate','edit236-unknown','edit236-unsafe-menu','edit236-stale-frame','edit236-unpaired','edit236-wrong-slot','edit236-late','edit236-visible-before','edit236-foreign-menu','edit236-unpaired-post','edit237-layout','edit237-ascent','edit237-ancillary','edit237-specific-auto','edit237-duplicate-menu','edit237-back-target','edit237-wrong-control','edit237-duplicate-final','edit237-missing-final','edit237-foreign-target','edit237-unsafe-actions','edit237-other-preview','edit237-competing-icon','edit237-disjoint','edit237-limit','edit237-duplicate-back','edit237-role-menu','edit237-app-root','edit237-outside-region','edit238-mouse-false','edit238-mouse-true','edit238-pen-false','edit238-touch-false','edit238-absent-click','edit238-no-down','edit238-nonprimary-down','edit238-wrong-id','edit238-wrong-type','edit238-empty-type','edit238-unknown-type','edit238-right-down','edit238-right-click','edit238-ctrl-click','edit238-alt-click','edit238-meta-click','edit238-shift-click','edit238-repeat-down','edit238-late','edit238-wrong-target','edit238-untrusted','edit238-double-click','edit238-unsafe-menu','edit238-mouse-down-only','edit238-invalid-id','edit238-no-click-id','edit238-stale-frame','edit238-expired-request','edit239-portal','edit239-backdrop','edit239-empty-host','edit239-portal-inert-hit','edit239-duplicate','edit239-unexpected-dialog','edit239-alien-backdrop','edit239-unknown-backdrop','edit239-stale-backdrop','edit239-wrong-id','edit239-child-screen','edit239-child-timeout','edit239-signal-lost','edit239-stale-frame','edit239-mixed-hit','edit239-old-title','edit239-guard-after-proof','edit239-portal-replaced','edit239-live','edit239-unknown-child','edit239-unknown-top','edit239-moved-shade','edit239-replace-menu'])('저장 한 번부터 실제 제목 쓰기·재검증: %s',async mode=>{
   const x=await setup(),v=(await x.panel()).value!,sender={id:'ext',url:'chrome-extension://ext/sidepanel.html'};
   const states:string[]=[],requests:string[]=[];vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
   const editing=mode.startsWith('edit'),unchecked=mode==='unchecked'||mode==='edit-old-pending';
@@ -32,13 +36,14 @@ it.each([...dialogModes,...nestedModes,'success','unchecked','ambiguous-opener',
   const style=document.createElement('style');style.textContent='* {opacity:1; visibility:visible}';document.head.append(style);
   const host=document.createElement('div'),root=createRoot(host),stage=document.createElement('div');document.body.append(stage);
   const click=async(t:string)=>{const b=[...host.querySelectorAll('button')].find(e=>e.textContent===t);expect(b).toBeTruthy();await act(async()=>b!.click());};
-  const old=x.sent.getMockImplementation()!,tally={open:0,edit:0,input:0,done:0,remove:0,continue:0};let saved='기존',ordinal=0,run='',covered=false;const starts:{node?:string;saveTitle?:string;titleIntent?:string}[]=[];
+  const labelCase=mode.startsWith('edit2313-short-observed-')?mode.slice('edit2313-short-observed-'.length):'';
+  const old=x.sent.getMockImplementation()!,tally={open:0,edit:0,input:0,done:0,remove:0,continue:0};let saved=labelCase?'테스트':'기존',ordinal=0,run='',covered=false;const starts:{node?:string;saveTitle?:string;titleIntent?:string}[]=[];
   const bg=chrome.runtime.onMessage.addListener;let content!:(m:unknown,s:unknown,r:(v:{ok:boolean;value:unknown})=>void)=>boolean;
   chrome.runtime.onMessage.addListener=(f)=>{content=f as typeof content;};
   const listenerSpy=vi.spyOn(document,'addEventListener');
   await import('../src/entrypoints/content/index');chrome.runtime.onMessage.addListener=bg;
   const deliver=(kind:string,extra={})=>new Promise<{ok:boolean;value:unknown}>(ok=>{const handled=content({protocol:'zeta-branch-runtime-1',kind,run,...extra},{id:'ext'},ok);if(!handled)ok({ok:false,value:null});});
-  const dialogMode=mode.startsWith('edit2312-'),ct=(s:string)=>mode==='edit2312-'+s;let helperClicks=0;let pendingRestore:(()=>void)|null=null;const nested=dialogMode||mode.startsWith('edit2311-'),p239=nested||mode.startsWith('edit239-'),p238=p239||mode.startsWith('edit238-'),p236=mode.startsWith('edit236-'),p237=p238||mode.startsWith('edit237-'),direct237=p237&&mode!=='edit237-specific-auto';
+  const cx=(s:string)=>mode==='edit2313-'+s,dialogMode=mode.startsWith('edit2312-')||mode.startsWith('edit2313-'),ct=(s:string)=>mode==='edit2312-'+s;const short=mode.startsWith('edit2313-short-');let shortShade:HTMLElement|null=null,shortHost:HTMLElement|null=null;let helperClicks=0;let pendingRestore:(()=>void)|null=null;const nested=dialogMode||mode.startsWith('edit2311-'),p239=nested||mode.startsWith('edit239-'),p238=p239||mode.startsWith('edit238-'),p236=mode.startsWith('edit236-'),p237=p238||mode.startsWith('edit237-'),direct237=p237&&mode!=='edit237-specific-auto';
   const gestureOkay=['edit238-mouse-false','edit238-mouse-true','edit238-pen-false','edit238-touch-false','edit238-absent-click','edit236-header','edit236-nav-replaced','edit237-layout','edit237-ascent','edit237-ancillary','edit237-specific-auto'].includes(mode);let exercised=false;let layer:HTMLElement|null=null,shade:HTMLElement|null=null,relay:HTMLElement|null=null,alien:HTMLElement|null=null;
   let chain:HTMLElement[]=[],oldLayer:HTMLElement|null=null,oldMenu:HTMLElement|null=null;
   const is=(s:string)=>mode==='edit2311-'+s;
@@ -116,14 +121,37 @@ it.each([...dialogModes,...nestedModes,'success','unchecked','ambiguous-opener',
        if(is('second-menu'))relay!.append(box.cloneNode(true));
        if(mode==='edit239-duplicate')layer!.append(box.cloneNode(true));
       if(mode==='edit239-unexpected-dialog'){const prompt=document.createElement('div');prompt.setAttribute('role','alertdialog');layer!.append(prompt);}
-      const [edit,rm]=box.querySelectorAll('button');rm.onclick=()=>{tally.remove++;};edit.onclick=()=>{tally.edit++;if(nested&&!is('same-surface')){const fresh=document.createElement('aside');
-           if(is('replace-chain')||is('dialog-old-wrapper')||is('dialog-host-changed')){layer!.remove();const host=is('dialog-host-changed')?relay!.previousElementSibling as HTMLElement:relay!;freshNested(host,fresh,is('dialog-old-wrapper')?oldLayer:null);}
+      const [edit,rm]=box.querySelectorAll('button');rm.onclick=()=>{tally.remove++;};edit.onclick=()=>{tally.edit++;if(nested&&!is('same-surface')){const fresh=document.createElement(short?'div':'aside');
+           if(short){
+             if(!cx('short-stale-menu'))layer!.remove();
+             shortHost=cx('short-new')?document.createElement('div'):cx('short-other-old')?relay!.nextElementSibling as HTMLElement:relay!;
+             if(cx('short-new'))document.body.append(shortHost);
+             shortShade=cx('short-old-cover')?shortHost.children[0] as HTMLElement:document.createElement('div');
+             shortHost.append(shortShade);shortShade.append(fresh);
+           }else if(is('replace-chain')||is('dialog-old-wrapper')||is('dialog-host-changed')){layer!.remove();const host=is('dialog-host-changed')?relay!.previousElementSibling as HTMLElement:relay!;freshNested(host,fresh,is('dialog-old-wrapper')?oldLayer:null);}
            else box.replaceWith(fresh);box=fresh;}
          box.innerHTML='<p>저장된 대화의 제목을 입력해주세요</p><input><button>취소</button><button>완료</button>';
         if(is('dialog-competing'))relay!.append(document.createElement('div'));
          const submit=box.querySelectorAll('button')[1];if(dialogMode){
            const f=box.querySelector('input')!,wrap=document.createElement('div');f.before(wrap);wrap.append(f);
            const h=document.createElement(ct('role')?'span':'button');h.setAttribute('aria-label','입력값 지우기');h.innerHTML='<svg aria-hidden="true"><path/></svg>';h.onclick=()=>{helperClicks++;};
+           if(['box-focus','double-focus','helper-unknown-with-focus','box-focus-handler','late-focus-handler','combined-blockers'].some(cx))box.tabIndex=-1;
+           if(['ancestor-focus','double-focus','ancestor-click','combined-blockers','focus-sibling'].some(cx))box.parentElement!.tabIndex=-1;
+           if(cx('explicit-submit'))h.setAttribute('type','submit');if(cx('focus-unknown-role')){box.tabIndex=-1;box.setAttribute('role','checkbox');}
+           if(cx('upper-focus-plus-handler')){box.parentElement!.tabIndex=-1;box.parentElement!.parentElement!.setAttribute('onclick','');}
+           if(cx('malformed-tab'))box.setAttribute('tabindex','-5');if(cx('mixed-labels'))h.title='테스트 비공개 문구';
+           if(cx('box-focus-handler'))box.setAttribute('onclick','');
+           if(cx('ancestor-click')||cx('combined-blockers'))box.parentElement!.setAttribute('onclick','');
+           if(cx('ancestor-positive'))box.parentElement!.tabIndex=2;if(cx('ancestor-zero'))box.parentElement!.tabIndex=0;
+           if(cx('global-focus'))document.body.tabIndex=-1;if(cx('focus-sibling'))box.parentElement!.append(document.createElement('div'));
+           if(cx('box-editable'))box.setAttribute('contenteditable','true');
+           if(cx('unsafe-helper-formaction')||cx('combined-blockers'))h.setAttribute('formaction','private-fixture-value');
+           if(cx('helper-unknown-with-focus')||cx('combined-blockers'))h.removeAttribute('aria-label');
+           if(short){const p=box.querySelector('p')!,label=document.createElement('label');label.textContent=p.textContent;p.replaceWith(label);
+             if(cx('short-unnamed')||cx('short-unknown-label'))h.removeAttribute('aria-label');if(cx('short-unknown-label')){wrap.replaceWith(label);label.append(wrap);wrap.replaceWith(...wrap.children);label.append(h);}
+             if(cx('short-competing'))shortHost!.append(document.createElement('div'));if(cx('short-duplicate'))box.append(submit.cloneNode(true));
+             if(cx('short-unverified-frame'))stage.querySelector('iframe')?.replaceWith(document.createElement('iframe'));
+           }
            if(ct('role')){h.setAttribute('role','button');h.tabIndex=0;}
            if(ct('label-ref')){h.removeAttribute('aria-label');h.setAttribute('aria-labelledby','clear-fixture');h.insertAdjacentHTML('beforeend','<span id="clear-fixture">제목 지우기</span>');}
            if(ct('duplicate-cancel'))box.append(box.querySelector('button')!.cloneNode(true));
@@ -137,7 +165,8 @@ it.each([...dialogModes,...nestedModes,'success','unchecked','ambiguous-opener',
            if(ct('own-field-ref')){const label=document.createElement('span');label.id='field-fixture';label.textContent='대화 제목';wrap.prepend(label);f.setAttribute('aria-labelledby',label.id);}
            if(ct('competing')){const alien=document.createElement('div');alien.setAttribute('role','alertdialog');document.body.append(alien);}
            if(ct('missing-complete-ready')||ct('missing-complete-timeout')){submit.remove();if(ct('missing-complete-ready'))pendingRestore=()=>box.append(submit);}
-           if(ct('decorative'))wrap.insertAdjacentHTML('beforeend','<svg aria-hidden="true"><path/></svg>');else wrap.append(h);
+           if(ct('decorative'))wrap.insertAdjacentHTML('beforeend','<svg aria-hidden="true"><path/></svg>');else if(!cx('short-unknown-label'))wrap.append(h);
+           if(cx('helper-not-local'))box.append(h);
            if(ct('readonly'))f.readOnly=true;if(ct('disabled'))f.disabled=true;
            if(ct('unknown-icon'))h.removeAttribute('aria-label');if(ct('outside'))box.append(h);
            if(ct('conflict'))h.setAttribute('title','삭제');if(ct('role-conflict'))h.setAttribute('role','checkbox');
@@ -145,9 +174,41 @@ it.each([...dialogModes,...nestedModes,'success','unchecked','ambiguous-opener',
            if(ct('nested'))h.insertAdjacentHTML('beforeend','<span role="button" tabindex="0"></span>');
            if(ct('hidden')){const x=document.createElement('input');x.type='hidden';box.append(x);}
            if(ct('late-ready')||ct('never-ready')||ct('ready-replaced')){submit.disabled=true;}
+           if(labelCase){
+             const source=box.querySelector('input')!.parentElement!;
+             source.outerHTML=labelCase.startsWith('full-f12')?observedFullTitleField:observedTitleLabel;const label=box.querySelector<HTMLLabelElement>('label[for]')!,input=label.querySelector('input')!,addon=label.querySelector('button')!;
+             if(labelCase.startsWith('full-f12')){
+               const svg=addon.querySelector('svg')!,path=svg.querySelector('path')!;
+               if(labelCase==='full-f12-metadata'||labelCase==='full-f12-no-metadata'){
+                 for(const e of [label.parentElement!,label,input,addon])for(const a of [...e.attributes])
+                   if(a.name.startsWith('data-sentry-')||a.name==='bis_skin_checked'){
+                     if(labelCase==='full-f12-no-metadata')e.removeAttribute(a.name);else e.setAttribute(a.name,'unrelated-test-tag');
+                   }
+               }
+               if(labelCase==='full-f12-event')addon.setAttribute('onpointerdown','');
+               if(labelCase==='full-f12-extra-data')label.setAttribute('data-sentry-unseen','x');
+               if(labelCase==='full-f12-form')addon.setAttribute('form','other-form');
+               if(labelCase==='full-f12-link')svg.setAttributeNS('http://www.w3.org/1999/xlink','xlink:href','#other');
+               if(labelCase==='full-f12-namespace')svg.setAttributeNS('http://www.w3.org/2000/xmlns/','xmlns','urn:other');
+               if(labelCase==='full-f12-stroke')path.setAttribute('stroke','url(#other)');
+               if(labelCase==='full-f12-action')svg.append(document.createElementNS(svg.namespaceURI,'animate'));
+             }
+             if(labelCase==='dynamic'){input.id='new-fixture-id';label.htmlFor=input.id;}
+             if(labelCase==='wrong-for')label.htmlFor='not-the-input';
+             if(labelCase==='duplicate-id'){const other=document.createElement('span');other.id=input.id;box.append(other);}
+             if(labelCase==='wrong-limit')input.maxLength=31;
+             if(labelCase==='foreign-placeholder')input.placeholder='비교용 다른 입력';
+             if(labelCase==='autocomplete')input.autocomplete='on';
+             if(labelCase==='svg-target')addon.querySelector('path')!.setAttribute('tabindex','0');
+             if(labelCase==='handler')addon.setAttribute('onclick','');
+             if(labelCase==='form')addon.setAttribute('form','unbound-form');
+             if(labelCase==='icon-link')addon.querySelector('svg')!.innerHTML='<a href="#unknown"><path/></a>';
+             if(labelCase==='extra-child')addon.append(document.createElement('span'));
+             for(const t of ['click','focus','input'])addon.addEventListener(t,()=>{helperClicks++;});
+           }
          }
-         const field=box.querySelector('input')!;field.value=(is('wrong-title')||mode==='wrong-old'||mode==='edit239-old-title')?'다른 대상':saved;field.oninput=()=>{tally.input++;if(ct('late-helper'))box.insertAdjacentHTML('beforeend','<button>추가</button>');if(is('dialog-late-competitor'))relay!.append(document.createElement('div'));if(is('dialog-replaced-twice'))box.replaceWith(box.cloneNode(true));};submit.onclick=()=>{tally.done++;if(mode!=='not-reflected')saved=field.value;list();};};}};}
-  Object.defineProperty(document,'elementFromPoint',{configurable:true,value:(x:number,y:number)=>{const el=[...document.querySelectorAll('*')][Math.floor(x/5)-1];return covered&&el?.tagName==='IFRAME'?(nested?(is('menu-hit')?chain[0]?.firstElementChild:is('inner-hit')?chain[0]:is('host-hit')?relay:is('body-hit')?document.body:is('wrong-hit')||is('one-foreign')&&y>5?alien:is('dialog-alien-hit')&&tally.edit?relay:chain[is('mixed-levels')&&y>5?1:2]):p239?(mode==='edit239-portal'?layer?.querySelector('aside'):mode==='edit239-alien-backdrop'||mode==='edit239-mixed-hit'&&y>5?alien:shade):mode==='edit-foreign-cover'?stage:stage.querySelector('aside')):el??null;}});
+         const field=box.querySelector('input')!;field.value=(labelCase==='old-title'||is('wrong-title')||mode==='wrong-old'||mode==='edit239-old-title')?'다른 대상':saved;field.oninput=()=>{tally.input++;if(labelCase==='late-button')field.parentElement!.querySelector('button')!.setAttribute('formaction','#not-allowed');if(cx('short-late-swap'))shortShade?.replaceWith(shortShade.cloneNode(true));if(cx('late-focus-handler'))box.setAttribute('onclick','');if(ct('late-helper'))box.insertAdjacentHTML('beforeend','<button>추가</button>');if(is('dialog-late-competitor'))relay!.append(document.createElement('div'));if(is('dialog-replaced-twice'))box.replaceWith(box.cloneNode(true));};submit.onclick=()=>{tally.done++;if(short){shortShade?.remove();if(cx('short-new'))shortHost?.remove();}if(mode!=='not-reflected')saved=field.value;list();};};}};}
+  Object.defineProperty(document,'elementFromPoint',{configurable:true,value:(x:number,y:number)=>{const el=[...document.querySelectorAll('*')][Math.floor(x/5)-1];return covered&&el?.tagName==='IFRAME'?(short&&tally.edit?(cx('short-global-hit')?document.body:cx('short-elsewhere')?shortHost:shortShade):nested?(is('menu-hit')?chain[0]?.firstElementChild:is('inner-hit')?chain[0]:is('host-hit')?relay:is('body-hit')?document.body:is('wrong-hit')||is('one-foreign')&&y>5?alien:is('dialog-alien-hit')&&tally.edit?relay:chain[is('mixed-levels')&&y>5?1:2]):p239?(mode==='edit239-portal'?layer?.querySelector('aside'):mode==='edit239-alien-backdrop'||mode==='edit239-mixed-hit'&&y>5?alien:shade):mode==='edit-foreign-cover'?stage:stage.querySelector('aside')):el??null;}});
   vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this:HTMLElement){const left=([...document.querySelectorAll('*')].indexOf(this)+1)*5;return {left,right:left+4,top:0,bottom:10,width:4,height:10} as DOMRect;});
   Object.assign(chrome.runtime,{sendMessage:async(m:{protocol?:string;kind:string;run?:string;node?:string;saveTitle?:string;titleIntent?:string})=>{if(m.protocol==='zeta-saved-interrupt-1'||m.protocol==='zeta-title-input-after-1')return x.send(m,x.sender('top'));if(m.kind==='saved-start'){run=m.run!;starts.push({...m});list();}requests.push(m.kind);const wire=JSON.parse(JSON.stringify(m));if(mode==='edit-lost-intent'&&m.kind==='saved-start')delete wire.saveTitle;
     if(mode==='edit-mixed-runtime'&&m.kind==='saved-start'){states.push('legacy-review');return {ok:true,value:{stage:'title-review',count:1,oldTitle:'기존',newTitle:'분기 1'}};}
@@ -155,7 +216,7 @@ it.each([...dialogModes,...nestedModes,'success','unchecked','ambiguous-opener',
     const reply=await x.send(wire,sender);if(reply.value&&'stage' in reply.value)states.push(String(reply.value.stage));if(reply.value&&'reason' in reply.value&&typeof reply.value.reason==='string')notes.push(reply.value.reason);return reply;}});
   x.sent.mockImplementation(async(id,m,target)=>{
     if(target.documentId!=='top-doc'&&m.kind==='saved-title-proof'&&p239){
-      if(is('id-mismatch')||mode==='edit239-wrong-id')return {ok:true,value:'child-id-different'};
+      if(labelCase==='wrong-target'&&tally.edit||is('id-mismatch')||mode==='edit239-wrong-id')return {ok:true,value:'child-id-different'};
       if(mode==='edit239-child-screen')return {ok:true,value:'child-screen'};
       if(mode==='edit239-live')vi.setSystemTime(Date.now()+180000);
       if(mode==='edit239-unknown-child')return {ok:true,value:'private-impl-type'};
@@ -232,10 +293,14 @@ it.each([...dialogModes,...nestedModes,'success','unchecked','ambiguous-opener',
     expect(requests).not.toContain('saved-approve-title');expect(x.sent.mock.calls.some(([,m])=>m.kind==='saved-final')).toBe(false);
     if(mode==='edit-aux-manual')expect(notes.join(' ')).toMatch(/title-opener-name.*iframe=2.*유효 바인딩=1.*원본 연결=true/);
     if(p237)expect(exercised).toBe(direct237);
-    expect(helperClicks).toBe(0);if(['helper','role','label-ref','decorative','late-ready','native-role','own-field-ref','missing-complete-ready'].some(ct)||is('measured')||is('success')||is('replace-chain')||is('same-surface')||is('mixed-levels')||['edit239-portal','edit239-backdrop','edit239-empty-host','edit239-portal-inert-hit'].includes(mode)||gestureOkay||aux||['success','covered-menu','edit','edit-refresh','edit-manual-refresh','edit-missing-top'].includes(mode)){expect(states,host.textContent??'').toContain('title-confirmed');expect(ordinal).toBe(2);expect(tally).toEqual({open:1,edit:1,input:1,done:1,remove:0,continue:0});expect(node.titles).toEqual({hint:'분기 1'});}
+    expect(helperClicks).toBe(0);if(['exact','dynamic','full-f12','full-f12-metadata','full-f12-no-metadata'].includes(labelCase)||['short-reused','short-new','short-other-old'].some(cx)||['helper','role','label-ref','decorative','late-ready','native-role','own-field-ref','missing-complete-ready'].some(ct)||is('measured')||is('success')||is('replace-chain')||is('same-surface')||is('mixed-levels')||['edit239-portal','edit239-backdrop','edit239-empty-host','edit239-portal-inert-hit'].includes(mode)||gestureOkay||aux||['success','covered-menu','edit','edit-refresh','edit-manual-refresh','edit-missing-top'].includes(mode)){expect(states,host.textContent??'').toContain('title-confirmed');expect(ordinal).toBe(2);expect(tally).toEqual({open:1,edit:1,input:1,done:1,remove:0,continue:0});expect(node.titles).toEqual({hint:'분기 1'});}
     else{expect(node.titles).toEqual(unchecked?undefined:{pending:(mode==='stale-local'||mode==='edit-stale')?'다른 이름':'분기 1'});expect(tally.done).toBe(mode==='not-reflected'?1:0);expect(tally.remove+tally.continue).toBe(0);
-      if(dialogMode){expect(tally.open).toBe(1);expect(tally.edit).toBe(1);expect(tally.input).toBe(ct('late-helper')?1:0);expect(tally.done+tally.remove+tally.continue).toBe(0);if(!ct('ready-replaced')){
-        const log=notes.join(' ');expect(log).toMatch(/\[title-dialog reason=[a-z-]+ visible=\d+ fields=\d+ cancel=\d+ complete=\d+ extras=\d+ extraButtons=\d+ helpers=\d+ nested=(true|false) type=[a-z]+ enabled=[a-z]+\]/);expect(log).not.toContain('테스트 비공개 문구');
+      if(dialogMode){expect(tally.open).toBe(1);expect(tally.edit).toBe(1);expect(tally.input).toBe(labelCase==='late-button'||ct('late-helper')||cx('short-late-swap')?1:0);expect(tally.done+tally.remove+tally.continue).toBe(0);if(!ct('ready-replaced')&&(!short||['short-unnamed','short-unknown-label','short-duplicate'].some(cx))){
+        const log=notes.join(' ');if(mode.startsWith('edit2313-')){
+          expect(log).toContain('[title-container');expect(log).not.toContain('private-fixture-value');
+          if(cx('short-unnamed')||cx('short-unknown-label')){const before={...tally};const res=await chrome.runtime.sendMessage({protocol:'zeta-branch-panel-1',kind:'saved-title-probe',expectedTabId:1,windowId:1});const l=res.value.top.layout;expect(res.value.membership.current.transition).toMatchObject({host:'same-menu-host',surface:'new-after-edit',backdrop:'new-after-edit',menuGone:true,layersGone:true});expect(res.value.membership.lastFailure.failedAt).toBe('dialog-structure');expect(l.box).toMatchObject({tag:'div',tab:'absent',gate:'plain'});expect(l.ancestors).toEqual([]);expect(l.conflicts).toEqual([]);expect(l.extras[0]).toMatchObject({native:true,label:'glyph-or-absent',semantic:false});expect(log).toContain('reason=extra');expect(tally).toEqual(before);}
+          if(cx('combined-blockers')){const before={...tally};const report=await chrome.runtime.sendMessage({protocol:'zeta-branch-panel-1',kind:'saved-title-probe',expectedTabId:1,windowId:1});const l=report.value.top.layout;expect(l.extras[0]).toMatchObject({native:true,relation:'same-parent',semantic:false,labelState:'unknown'});expect(l.box.gate).toBe('focus-only');expect(l.ancestors[0]).toMatchObject({depth:1,gate:'reject'});expect(l.conflicts[0].flags).toContain('formaction');expect(tally).toEqual(before);for(const part of ['formaction','handler','glyph-or-absent','same-parent'])expect(log).toContain(part);}
+        }expect(log).toMatch(/\[title-dialog reason=[a-z-]+ visible=\d+ fields=\d+ cancel=\d+ complete=\d+ extras=\d+ extraButtons=\d+ helpers=\d+ nested=(true|false) type=[a-z]+ enabled=[a-z]+\]/);expect(log).not.toContain('테스트 비공개 문구');
         const reasons:Record<string,string>={readonly:'input-readonly',disabled:'inactive','unknown-icon':'extra',outside:'helper-scope',conflict:'label','role-conflict':'role',duplicate:'helper-count','tab-positive':'tabindex',nested:'nested',hidden:'hidden-control','never-ready':'mount-timeout','missing-complete-timeout':'mount-timeout','duplicate-cancel':'cancel-count','duplicate-complete':'complete-count','input-label':'label','bad-type':'input-type','unbound-ref':'label','other-name':'label','outer-extra':'role','helper-disabled':'inactive',competing:'competing'};const k=mode.slice('edit2312-'.length);if(reasons[k])expect(log).toContain('reason='+reasons[k]);}
         }
       else if(nested){expect(tally.open).toBe(1);const after=is('dialog-old-wrapper')||is('dialog-competing')||is('dialog-host-changed')||is('dialog-alien-hit')||is('dialog-replaced-twice')||is('wrong-title')||is('dialog-late-competitor');expect(tally.edit).toBe(after?1:0);expect(tally.input).toBe(is('dialog-replaced-twice')||is('dialog-late-competitor')?1:0);
@@ -302,5 +367,5 @@ it.each([...dialogModes,...nestedModes,'success','unchecked','ambiguous-opener',
       if(mode==='edit-stale')expect(host.textContent).toContain('title-save-mismatch');
       if(mode==='covered-replaced')expect(host.textContent).toContain('title-preview-identity');
       if(['wrong-old','not-reflected','unsafe-menu'].includes(mode))expect(states,host.textContent??'').toContain('stopped');}
-  }finally{await act(async()=>root.unmount());style.remove();}
+  }finally{if(cx('global-focus'))document.body.removeAttribute('tabindex');await act(async()=>root.unmount());style.remove();}
 });

@@ -11,6 +11,8 @@ import {ContinueOnce,verifiedFinal} from '../../zeta/continueGate';
 import {NavGate,SurfaceProbe,verifiedNavigation} from '../../zeta/nativeNavigation';
 import {ProtectionTrace} from '../../zeta/protectionTrace';
 import {inspectTitleSurface} from '../../zeta/titleProbe';
+import {inspectDialog} from '../../zeta/titleDialog';
+import {safeLayout} from '../../zeta/titleDialogLayout';
 import {SavedPicker} from '../../zeta/savedPicker';
 import {CaptureReader} from '../../zeta/captureReader';
 import {captureFrame,scrollVerified,isRelevantMutation,activatedSlide} from '../../zeta/capture';
@@ -122,11 +124,11 @@ function clearMembership(){window.clearTimeout(readerTimer);window.clearTimeout(
 for(const event of ['pagehide','hashchange','popstate'])window.addEventListener(event,clearMembership);
 function readMenuMembership(probeToken?:unknown){if(document.hidden||!topHere)return null;let box:Element|undefined;
   const {screen,reason}=inspectTitleSurface(document,b=>{box=b;});
-  if(!box||reason!=='structure-observed'||screen!=='actions-menu')return null;
+  if(!box||reason!=='structure-observed'||(screen!=='actions-menu'&&screen!=='title-dialog'))return null;
   const f=typeof probeToken==='string'&&diagArm?.tokens.has(probeToken)&&diagArm&&diagArm.until>Date.now()&&diagArm.tokens.size===1&&diagArm.bindings.size===1?[...diagArm.bindings.values()][0]:null;
   return membershipReader?.(box,screen)??membershipSample(document,box,screen,undefined,f?.isConnected?{frame:f,hits:()=>frameHits(f)}:undefined);
 }
-function keepMembership(failedAt:'top-membership'|'obstruction'|'manual-menu-scope'){
+function keepMembership(failedAt:'top-membership'|'obstruction'|'manual-menu-scope'|'dialog-structure'){
   const value=readMenuMembership();if(!value)return;lastMembership={at:Date.now(),value:{...value,failedAt}};window.clearTimeout(lastTimer);
   lastTimer=window.setTimeout(()=>{lastMembership=null;},600000);
 }
@@ -195,7 +197,7 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         if(!topHere||!writer||writer.run!==m.run||guard!==m.run||Date.now()>=until||document.hidden)return 'top-request';
         const w=writer;const current=()=>writer===w&&guard===m.run&&Date.now()<until&&!document.hidden&&picker.owned(m.run);
         await w.tool.settleDialog(current);if(!current())return 'top-request';
-        const result=w.overlayCheck();if(result==='top-membership'||result==='obstruction')keepMembership(result);return result;
+        const result=w.overlayCheck();if(result==='top-membership'||result==='obstruction')keepMembership(result);else if(typeof result==='string'&&result.startsWith('dialog-'))keepMembership('dialog-structure');return result;
       }
       case 'saved-title-membership':{
         if(!topHere||document.hidden)return null;
@@ -257,7 +259,10 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         await w.tool.settleDialog(current);if(!current())return 'guard-lost';
         w.proof(m.coveredProof===true);try{const res=w.tool.step();if(res==='stopped'&&['overlay-top-membership','manual-menu-scope','overlay-obstruction'].includes(w.tool.reason))keepMembership(w.tool.reason==='manual-menu-scope'?'manual-menu-scope':w.tool.reason==='overlay-obstruction'?'obstruction':'top-membership');return res==='stopped'&&w.tool.reason?w.tool.reason:res;}finally{w.proof(false);}
       }
-      case 'saved-title-probe':return !document.hidden?inspectTitleSurface(document):null;
+      case 'saved-title-probe':{
+        if(document.hidden)return null;const v=inspectTitleSurface(document);
+        if(!topHere||v.screen!=='title-dialog')return v;
+        return {...v,layout:safeLayout(inspectDialog(document).detail.layout)};}
       case 'saved-protection-read':return topHere&&!document.hidden?trace.read():null;
       case 'saved-protection-landed':if(topHere)trace.landed(m.run);return true;
       case 'saved-surface':{

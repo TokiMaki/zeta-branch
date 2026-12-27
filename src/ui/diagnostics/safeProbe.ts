@@ -1,3 +1,4 @@
+import {safeLayout} from '../../zeta/titleDialogLayout';
 // 복사/표시가 새로운 응답 필드나 자유 문자열을 그대로 통과시키지 않도록 한다.
 const vocab:Record<string,string[]>={
  screen:['unknown','actions-menu','title-dialog'],reason:['hidden-document','no-body','inspection-limit','candidate-limit','ambiguous-containers','no-local-match','no-visible-markers','competing-surface','ambiguous-or-missing-controls','disabled-control','mixed-actions','structure-observed'],
@@ -12,6 +13,7 @@ function pick(o:unknown,keys:string){if(!o||typeof o!=='object')return null;cons
   else if(typeof v==='string'&&vocab[k]?.includes(v))out[k]=v;}return out;}
 const title='screen reason surfaces menu promptSeen fields fieldType edit remove cancel complete unique disabled form native surface';
 const shape='surface buttons save skip cancel overwrite remove confirm other fields native disabled form candidate';
-export const safeTitle=(r:{top:unknown;frame:unknown;frameReason:unknown})=>({top:pick(r.top,title),frame:pick(r.frame,title),...pick(r,'frameReason')});
+export const safeTitle=(r:{top:unknown;frame:unknown;frameReason:unknown})=>{const l=safeLayout(r.top&&typeof r.top==='object'&&'layout' in r.top?r.top.layout:null);
+  return {top:pick(r.top,title),frame:pick(r.frame,title),...pick(r,'frameReason'),...(l?{dialogContainer:l}:{})};};
 type SafeTrace={before:ReturnType<typeof pick>;after:ReturnType<typeof pick>;destinationVerified?:boolean;preservation?:string;outcome?:string;promptClosedObserved?:boolean};
 export const safeProtection=(o:unknown):SafeTrace|null=>{if(!o||typeof o!=='object')return null;const r=o as Record<string,unknown>;return {before:pick(r.before,shape),after:pick(r.after,shape),...pick(r,'outcome promptClosedObserved destinationVerified preservation')};};
