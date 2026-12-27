@@ -19,3 +19,9 @@ it.each(['integers','negative','unbounded','not-enum','raw-extra'])('미리보�
   if(mode==='integers'||mode==='raw-extra'){expect(note).toContain('controls=4 target=yes continues=1 menus=1 backs=1 depth=2');expect(note).not.toContain('private');}
   else expect(note).toBe('');
 });
+
+it.each(['primary','mouseButton','pointerType','alt','ctrl','meta','shift','downApproved'])('포인터 진단은 각 필드를 닫힌 분류로 제한한다: %s',key=>{
+  const d=eventTrace(new MouseEvent('click',{button:2,altKey:true}),'top','opener','valid',true,'none');
+  expect(safeInputNote(d)).toContain('mouseButton=right primary=absent pointerType=absent alt=yes ctrl=no meta=no shift=no downApproved=no');
+  expect(safeInputNote({...d,[key]:'private-unfiltered'})).toBe('');
+});

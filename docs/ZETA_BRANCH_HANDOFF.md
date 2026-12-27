@@ -1,6 +1,15 @@
 # Zeta Branch 인수인계
 
-## 최신 인수인계 · Phase 2.3.7 (2026-12-27)
+## 최신 인수인계 · Phase 2.3.8 (2026-12-27)
+
+2.3.7 실측: 직접 ⋮의 **click**이 `reason=modifiers`로 중단. 원본 iframe, 바인딩, 요청과 가드는 유효했다. 예전 통합 사유로는 사용자의 실제 버튼·키·isPrimary 값을 판별할 수 없다. 주 pointerdown → 같은 mouse click(isPrimary=false) 표본으로 동일 거부를 재현했다.
+
+- 제목 수동 입력에서만 click.isPrimary가 false인 경우를 별도 처리한다. 신뢰한 primary/왼쪽 pointerdown의 ID·기기·버튼과 클릭을 대조하며, 1.5초·동일 로컬 버튼/검증된 교체 슬롯·프레임·요청·목적지와 실제 메뉴 확인을 유지한다. 키보드/touchstart/MouseEvent down으로 이 예외를 열지 않는다. 삭제·최종 이어하기 자동 클릭 없음.
+- 실패 시 변형키별·오른쪽 버튼 등 비주버튼·비주 down·unpaired click·잘못된 기기·ID 등을 구별한다. 비식별 진단 `mouseButton/primary/pointerType/alt/ctrl/meta/shift/downApproved`는 닫힌 분류이며 실제 ID는 기록하지 않는다.
+- 기존 554 + 통합 28 + 비식별 진단 8 = **590/590**(Vitest 586/29파일, Node 4). 수정 전 초기 신규 23개 중 19실패/4통과. 앞선 실패에는 진단 사유 개편 전 기대 차이도 포함한다. Windows 기존 의존성 `typecheck/test/build` 종료 0. dist 6개·참조 5개, MV3 manifest SHA-256 `db3d13eccb1ec6a6522aaa24e0874b6fa84e54560df2b2c6695836b0d1de6cfb`; 패널 자산은 종전과 같고 content/background 재빌드. 시작 HEAD `aaaf030`, feature/technical-spike, clean. Git 쓰기 없음.
+- **새 Chrome/Zeta 실기 및 브라우저의 실제 click 속성은 미확인.** jsdom 대역 통합과 실제 Chromium 표본을 구분한다. `tests/fixtures/phase238-pointer.html`을 로컬 Chrome에서 열어 한 번 누르면 네트워크/계정/저장 없이 trusted 표본을 확인할 수 있다. Windows 드라이버 경로 미발견 및 별도 브라우저의 로컬 문서 접근 제한으로 이번 세션에서 직접 계측하지 못했다. 실제 재시험은 §7·MANUAL_TEST 첫 절 참고.
+
+## 이전 인수인계 · Phase 2.3.7 (2026-12-27)
 
 2.3.6 사용자 실측: 목적지 확인 뒤 직접 ⋮의 pointerdown에서 `title-input-interrupted`. 상위 문서·native/SVG·header·generic, `reason=control-count`, 가드와 요청은 유효했고 원본 iframe 1개는 가려지지 않았다. 뒤로가기·⋮·이어하기가 함께 있었다. 실제 공통 부모와 정확한 버튼 수는 미확인이다.
 
@@ -285,7 +294,7 @@ Codex에 보낼 최소 자료는 관찰 탭의 수치와 오류 문구다. 화�
 ```text
 첨부한 ZETA_BRANCH_HANDOFF.md를 먼저 읽어줘. 이 세션은 Zeta Branch의 기획, 기술 검토, 실험 판정과 Dot Nexus 작업 지시문 작성을 담당해. 실제 코드 변경은 Dot Nexus에 맡긴다. 내가 별도로 요청하기 전에는 직접 수정하거나 작업을 발송하지 마.
 
-맨 위 Phase 2.3.7과 MANUAL_TEST 첫 절부터 봐줘. 2.3.6 실측은 확인된 원본 프레임에서 직접 ⋮ pointerdown이 control-count로 중단된 거야. 상단 뒤로가기·⋮·하단 이어하기는 확인했지만 공통 조상과 총개수는 미확인이야. 역할별 수정의 554개 합성·단위 회귀와 실기 성공을 구분해. 최신 dist·시험 탭·패널을 다시 열고 기존 분기 편집 → 제목 연동 체크 → 저장 한 번. title-opener-manual이 뜰 때만 해당 ⋮를 한 번 직접 누르고 같은 방/새 제목 재확인을 봐줘. 중단 시 단계·역할 이유와 수치만 기록하고 실제 이름·ID·HTML은 남기지 마. 결과가 불명확하면 재제출하지 마.
+맨 위 Phase 2.3.8과 MANUAL_TEST 첫 절을 봐줘. 2.3.7 실측은 원본 프레임/요청은 유효한데 직접 ⋮의 click에서 modifiers로 중단된 거야. 당시 실제 isPrimary 값은 알 수 없어. 로컬 전용 시험 HTML에서 직접 클릭해 down/click 안전 속성을 볼 수 있어. 590개 자동 시험과 실제 사이트 성공을 구분해. 새 dist·시험 탭·패널 리로드 → 기존 분기 편집·연동 체크·저장 1회 → manual일 때만 ⋮ 1회 → 동일 방 새 제목 재확인. 실패 시 reason/mouseButton/primary/pointerType/변형키/downApproved/guard/pair/pre/post만 전달하고 실제 제목·ID·URL은 남기지 마. 결과가 불분명하면 재제출하지 마.
 ```
 
 ## 8. Dot Nexus에 보낼 첫 지시문

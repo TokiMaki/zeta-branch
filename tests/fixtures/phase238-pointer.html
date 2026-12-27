@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>제목 메뉴 포인터 입력 표본</title>
+<h1>로컬 포인터 시험</h1>
+<p>이 페이지에는 계정 연결, 저장, 외부 요청이 없습니다. 변형키 없이 버튼을 한 번 누르세요. 입력 판정의 표본이며 제품 통합 시험이 아닙니다.</p>
+<button type="button" id="sample">시험 입력</button>
+<pre id="out" aria-live="polite"></pre>
+<script>
+'use strict';
+const sample=document.querySelector('#sample'),out=document.querySelector('#out');
+if(typeof PointerEvent!=='function')out.textContent='PointerEvent 미지원';
+else{
+  const down=new PointerEvent('pointerdown',{pointerType:'mouse',pointerId:1,button:0,isPrimary:true});
+  const click=new PointerEvent('click',{pointerType:'mouse',pointerId:1,button:0,isPrimary:false});
+  out.textContent='네이티브 생성자 합성 점검: '+(down.isPrimary===true&&click.isPrimary===false&&!down.isTrusted&&!click.isTrusted?'통과':'실패')+' (실제 입력과 별개)';
+}
+let prior=null;
+for(const type of ['pointerdown','click'])sample.addEventListener(type,e=>{
+  if(!e.isTrusted)return;
+  const pt=['mouse','pen','touch'].includes(e.pointerType)?e.pointerType:e.pointerType===''?'empty':'absent/other';
+  const row=JSON.stringify({event:type,trusted:true,pointerEvent:typeof PointerEvent==='function'&&e instanceof PointerEvent,button:e.button===0?'left':e.button===2?'right':'other',
+    primary:typeof e.isPrimary==='boolean'?e.isPrimary:'absent',pointerType:pt,alt:e.altKey,ctrl:e.ctrlKey,meta:e.metaKey,shift:e.shiftKey,
+    samePointerId:type==='click'&&prior!==null&&typeof e.pointerId==='number'?e.pointerId===prior:'not-compared'});
+  if(type==='pointerdown'){prior=typeof e.pointerId==='number'?e.pointerId:null;out.textContent=out.textContent.split('\n')[0]+'\n'+row;}
+  else{out.textContent+='\n'+row;prior=null;}
+});
+</script></html>

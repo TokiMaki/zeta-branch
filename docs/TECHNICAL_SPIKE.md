@@ -1,5 +1,13 @@
 # 기술 검증 계획
 
+## Phase 2.3.8 · 제목 수동 클릭 이벤트 검증
+
+2.3.7 실측은 정상 바인딩된 상위 미리보기의 SVG ⋮에서 **click**이 modifiers로 거부된 것이다. pointerdown의 이전 control-count 오류와 다르다. 예전 진단은 버튼/변형키/isPrimary를 합쳤으므로 이 사용자의 실제 isPrimary 값 자체는 미확인이다. 수정 전 통합 시험에서 주 pointerdown 뒤 같은 mouse click의 isPrimary만 false인 경우 같은 거부를 재현했다.
+
+입력 이벤트를 단계별로 검증한다. 주 포인터(true), 왼쪽 버튼, 숫자 ID와 mouse/pen/touch인 승인된 pointerdown만 대응 click의 isPrimary 차이를 허용한다. 이 경우 클릭의 ID·기기·버튼·변형키, 유효 시간·요청·프레임·버튼 소속과 슬롯, 실제 메뉴 등은 여전히 대조한다. 일반 키보드·touchstart·구형 MouseEvent는 false 클릭에 대한 승인을 만들지 않는다. 진단에 pointerId/원문을 싣지 않는다.
+
+테스트 구성: 기존 분기 편집 진입점의 PointerEvent 속성 회귀(네이티브 생성자가 없는 jsdom 26에서는 시험용 대역)와 닫힌 분류의 직렬화. 전용 오프라인 `tests/fixtures/phase238-pointer.html`은 네이티브 생성자와 실제 trusted input의 안전 속성을 각각 보여준다. 이 세션의 Windows 웹드라이버는 경로에서 확인되지 않았고 독립 브라우저가 로컬 데이터 문서를 열 수 없어 자동 실기 계측은 완료하지 않았다. 설치/실제 계정 없이 합성 검증과 실기를 구분한다.
+
 ## Phase 2.3.7 · 미리보기 역할별 판정
 
 2.3.6의 직접 입력 실패는 사용자 실측상 원래 프레임 바인딩과 가드는 유효했으며 pointerdown에서 control-count였다. 상단 뒤로가기와 ⋮, 하단 이어하기가 같이 있다는 정보만 출발점으로 삼았다. 구체적인 중첩 태그와 총 개수는 실측하지 않았다.

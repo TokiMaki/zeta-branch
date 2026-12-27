@@ -56,7 +56,7 @@ export class TitleApply {
   reason='';
   trace:TitleInputTrace|null=null;
   private manualBox:((box:Element)=>boolean)|null=null;
-  private press:{button:HTMLButtonElement;parent:Element;slot:number;until:number;pointer:number|null}|null=null;
+  private press:{button:HTMLButtonElement;parent:Element;slot:number;until:number;pointer:number|null;primaryDown:boolean;pointerType:string|null}|null=null;
   private waitUntil=0;private spentOpen=false;
   private cover(){const item=this.state==='menu'?surface(this.doc,false):['dialog','populated'].includes(this.state)?surface(this.doc,true):null;
     return item&&this.state==='menu'&&this.manualBox&&!this.manualBox(item.box)?null:item;}
@@ -69,28 +69,47 @@ export class TitleApply {
   manual(e:Event){
     const valid=this.live(),screen=titleScreen(this.doc),prior=this.trace;
     const d=this.trace=eventTrace(e,'top',this.state,valid?'valid':this.issue(),valid,screen);
+    const p=this.press;d.downApproved=p?.primaryDown?'yes':'no';
     const fail=(why:TitleInputTrace['reason'])=>{d.reason=why;d.post='pending';this.press=null;return false;};
     if(this.state!=='opener')return fail('phase');
     if(!valid)return fail('guard');if(!e.isTrusted)return fail('untrusted');
     if(!['pointerdown','touchstart','click','keydown'].includes(e.type))return fail('event');
     const k=e as Partial<MouseEvent & KeyboardEvent & PointerEvent>;
-    if(k.altKey||k.ctrlKey||k.metaKey||k.shiftKey||k.button!==undefined&&k.button!==0||k.isPrimary===false||
-      e.type==='keydown'&&(k.repeat||!['Enter',' '].includes(k.key??'')))return fail('modifiers');
+    if(k.altKey)return fail('modifier-alt');if(k.ctrlKey)return fail('modifier-ctrl');
+    if(k.metaKey)return fail('modifier-meta');if(k.shiftKey)return fail('modifier-shift');
+    if(k.button!==undefined&&k.button!==0)return fail('button-not-left');
+    if(e.type==='keydown'&&k.repeat)return fail('key-repeat');
+    if(e.type==='keydown'&&!['Enter',' '].includes(k.key??''))return fail('key-not-activate');
+    const device=k.pointerType==='mouse'||k.pointerType==='pen'||k.pointerType==='touch';
+    const validId=typeof k.pointerId==='number'&&Number.isSafeInteger(k.pointerId)&&k.pointerId>=0;
+    // 예외는 실제 주 포인터의 정상 down에만 발급한다. 키보드·touchstart·구형 MouseEvent는 대신할 수 없다.
+    const primaryDown=e.type==='pointerdown'&&k.isPrimary===true&&k.button===0&&device&&validId;
+    if(e.type==='pointerdown'&&(k.isPrimary!==undefined||k.pointerType!==undefined||k.pointerId!==undefined)){
+      if(k.isPrimary!==true)return fail('nonprimary-down');if(!device)return fail('pointer-type-invalid');
+      if(!validId)return fail('pointer-id-invalid');
+    }
+    // click.isPrimary만 down과 달라도 될 뿐이다. 동일 포인터 ID/종류와 로컬 버튼 쌍 검증을 생략하지 않는다.
+    if(e.type==='click'&&k.isPrimary===false){
+      if(!p?.primaryDown||k.button!==0)return fail('primary-click-unpaired');
+      if(!validId||p.pointer!==k.pointerId)return fail('pointer-id-mismatch');
+      if(!device||p.pointerType!==k.pointerType)return fail('pointer-type-mismatch');
+    }else if(k.isPrimary===false)return fail('nonprimary-down');
     if(screen!=='none')return fail('pre-surface');
     if(!(e.target instanceof Element)||e.target.ownerDocument!==this.doc)return fail('no-button');
     let rejected:TitleInputTrace['reason']='scope';
     const reviewed=this.opener(),b=reviewed?.contains(e.target)?reviewed:this.fallback?.(e.target,why=>{rejected=why;},s=>{d.counts=s;});
     if(!(b instanceof HTMLButtonElement)||!b.contains(e.target)||!b.parentElement||invalid(b))return fail(rejected);
     if(!visibleControl(b)||!exposedControl(b))return fail('occluded');
-    const p=this.press,slot=[...b.parentElement.children].indexOf(b);
+    const slot=[...b.parentElement.children].indexOf(b);
     if(p&&Date.now()>p.until)return fail('expired');
     if(e.type!=='click'){
       if(p&&!(e.type==='touchstart'&&b===p.button))return fail('pair');
-      if(!p)this.press={button:b,parent:b.parentElement,slot,until:Date.now()+1500,pointer:typeof k.pointerId==='number'?k.pointerId:null};
+      if(!p)this.press={button:b,parent:b.parentElement,slot,until:Date.now()+1500,pointer:typeof k.pointerId==='number'?k.pointerId:null,primaryDown,pointerType:device?k.pointerType!:null};
       d.reason='accepted-down';return true;
     }
     if(p){
-      if(p.pointer!==null&&typeof k.pointerId==='number'&&p.pointer!==k.pointerId)return fail('pair');
+      if(p.pointer!==null&&typeof k.pointerId==='number'&&p.pointer!==k.pointerId)return fail('pointer-id-mismatch');
+      if(p.primaryDown&&k.pointerType!==undefined&&p.pointerType!==k.pointerType)return fail('pointer-type-mismatch');
       const replaced=p.button!==b;
       if(b.parentElement!==p.parent||p.slot!==slot||replaced&&(p.button.isConnected||explicitName(p.button)!==explicitName(b)||
         p.button.getAttribute('aria-haspopup')!==b.getAttribute('aria-haspopup')||p.button.textContent!==b.textContent))return fail('pair');

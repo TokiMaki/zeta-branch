@@ -1,5 +1,11 @@
 # Phase 1 실제 Chrome 검증 체크리스트
 
+## Phase 2.3.8 · 직접 누른 ⋮의 pointerdown과 click 구분
+
+1. **사이트와 무관한 실기 계측(선택):** 로컬 Chrome에서 `tests/fixtures/phase238-pointer.html`을 열고 시험 버튼을 변형키 없이 한 번 누른다. 생성자 점검 문구는 **합성** 검사다. 그 아래 trusted pointerdown/click 두 줄에서 primary, pointerType, button, 변형키와 같은 ID 여부만 본다. 페이지는 네트워크·저장을 사용하지 않으며 제품 성공 판정이 아니다.
+2. 최신 dist를 다시 로드하고 보존한 시험 대화 탭·패널을 새로 연다. 기존 분기 편집 → 시험 이름·제목 연동 체크 → 저장 **한 번**. 목적지가 확인되고 `title-opener-manual`일 때만 같은 미리보기 ⋮를 한 번 직접 누른다. 제목 수정/완료 후 같은 방 새 제목이 재확인되어야 성공이다. 삭제·최종 이어하기·다른 확인 버튼은 누르지 않는다.
+3. 중단 시 reason, mouseButton, primary, pointerType, alt/ctrl/meta/shift, downApproved와 기존 guard/pair/pre/post만 남긴다. 실제 제목·ID·URL·HTML은 제외한다. 이전 2.3.7의 `reason=modifiers`만으로 어떤 속성이 달랐는지 단정할 수 없다. 제출 여부가 불확실하면 재제출하지 않는다.
+
 ## Phase 2.3.7 · 상단 뒤로가기와 ⋮, 별도 하단 이어하기
 
 1. 확인한 이전 실패는 직접 ⋮의 pointerdown에서 `control-count`였다. 최신 dist를 다시 로드하고 보존한 시험 대화 탭 및 패널을 새로 연다. 새 빌드의 실기 결과는 아직 없다.
