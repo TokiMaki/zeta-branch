@@ -4,7 +4,7 @@ import {createRoot} from 'react-dom/client';
 import {expect,it,vi} from 'vitest';
 import {branchCurve,currentRoute,storyPath,STORY_CARD_WIDTH,STORY_CARD_HEIGHT,type Vertex} from '../src/product/path';
 import {Tree} from '../src/ui/product/Tree';
-import {mapFixture,longName} from './fixtures/storyMap';
+import {mapFixture,longName,tailFixture} from './fixtures/storyMap';
 
 // Conservative enclosures of the rounded connector's straight portions and
 // bends; they encompass the actual curves without raster approximations.
@@ -92,6 +92,11 @@ it('product SVG: no ordinary-wheel cancellation; Ctrl zoom fixes cursor coordina
     expect((80-xx)/kk).toBeCloseTo((80-x)/k,8);expect((100-yy)/kk).toBeCloseTo((100-y)/k,8);
     const chosen=svg.querySelector('.node.picked')!;await act(async()=>chosen.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})));
     expect(select).toHaveBeenCalledExactlyOnceWith('n2');expect(camera()).toEqual([xx,yy,kk]);
+    const five=tailFixture();await act(async()=>root.render(<Tree plot={five} current="n4" selected="n2" select={select}/>));
+    const beforeAppend=camera();await act(async()=>root.render(<Tree plot={tailFixture('ten')} current="n4" selected="n2" select={select}/>));
+    expect(camera()).toEqual(beforeAppend);expect(svg.querySelector('.node.picked')?.getAttribute('aria-label')).toBe('분기 2');
+    expect(svg.querySelectorAll('.node.live')).toHaveLength(1);expect(svg.querySelectorAll('.story-point.fork.on-route')).toHaveLength(1);
+    expect(svg.querySelectorAll('.route.live')).toHaveLength(1);
   }finally{await act(async()=>root.unmount());host.remove();spy.mockRestore();vi.unstubAllGlobals();}
 });
 
@@ -122,4 +127,53 @@ it('small maps center at readable scale; complex maps center the current endpoin
       expect(fx+fk*layout.width).toBeLessThanOrEqual(width+1e-6);expect(fy+fk*layout.height).toBeLessThanOrEqual(490+1e-6);
     }
   }finally{await act(async()=>root.unmount());host.remove();spy.mockRestore();vi.unstubAllGlobals();}
+});
+
+it('저장된 자동 말단 계보는 한 갈림길이고 이동·현재 경로와 후속 사건은 실제 이야기에 남는다',()=>{
+  const p=tailFixture(),original=structuredClone(p),g=storyPath(p);
+  const forkKeys=(graph:typeof g)=>[...graph.vertices.values()].filter(v=>v.kind==='fork').map(v=>v.key).sort();
+  expect(forkKeys(g)).toEqual(['fork:n0:14']);expect(g.points.size).toBe(5);
+  expect(g.forks).toHaveLength(4);expect(g.vertices.get('fork:n0:14')?.alternatives).toBe(5);
+  expect(new Set([...g.points.values()].map(v=>v.y)).size).toBe(1);
+  const r=currentRoute(p,g,'n3');expect([...r.edges]).toEqual(['e2']);expect([...r.ranges.keys()]).toEqual(['n3','n0']);
+  expect(r.ranges.get('n0')?.[1]).toBe(g.vertices.get('fork:n0:14')?.y);expect(p).toEqual(original);
+  p.nodes.forEach((n,i)=>n.high=200+i);p.edges.reverse();expect(forkKeys(storyPath(p))).toEqual(forkKeys(g));
+  const q=tailFixture('nested'),before=structuredClone(q),nested=storyPath(q);
+  expect(forkKeys(nested)).toEqual(['fork:n0:14','fork:n2:20']);
+  expect(nested.points.get('n5')?.y).toBe(nested.points.get('n2')?.y);expect(nested.points.get('n6')?.y).toBe(nested.points.get('n2')?.y);
+  expect([...currentRoute(q,nested,'n6').edges]).toEqual(['e5','e1']);expect(q).toEqual(before);
+  // 옆 이야기에서도 #20으로 나눴지만 진입한 선택은 다르다.
+  q.edges[5]={...q.edges[5],parent:'n1',origin:{...q.edges[5].origin!,parent:'n1'}};
+  expect(forkKeys(storyPath(q))).toEqual(['fork:n0:14','fork:n1:20','fork:n2:20']);
+  const old=mapFixture(4);old.edges.forEach((e,i)=>{e.anchor=[14,20,35][i];});
+  expect(forkKeys(storyPath(old))).toEqual(['fork:n0:14','fork:n0:20','fork:n0:35']);
+  const big=tailFixture('ten'),many=storyPath(big);
+  expect(forkKeys(many)).toEqual(forkKeys(g));expect(many.height).toBe(g.height);
+  for(const [id,v] of g.points)expect(many.points.get(id)).toMatchObject({x:v.x,y:v.y,tone:v.tone});
+});
+it('수동 변경/근거 누락/중간·미확인/실제 답변 반증이 있으면 연속 번호를 통합하지 않는다',()=>{
+  const breaks=[{method:'manual'},{method:'confirmed'},{origin:null},{shape:'unknown'},{anchor:null},{shape:'middle'},{candidate:'other'},{checkpoint:'manual-scene'}] as const;
+  for(const change of breaks){
+    const p=tailFixture();Object.assign(p.edges[1],change);
+    const g=storyPath(p);expect(g.forks[1].a).not.toBe(g.forks[0].a);expect(g.forks[2].a).not.toBe(g.forks[1].a);
+  }
+  const p=tailFixture();
+  p.edges[1].origin={...p.edges[1].origin!,parent:'n3'};expect(storyPath(p).forks[1].a.lane).toBe('n1');
+  const q=tailFixture(),sample=tailFixture('mixed').scenes[0];
+  q.scenes=['n0','n3'].map((node,i)=>({...sample,node,id:'s'+i,index:14,textHash:(i?'c':'b').repeat(64)}));
+  const g=storyPath(q);expect(new Set(g.forks.map(f=>f.a.key)).size).toBe(4);
+  expect(g.vertices.get('s1')?.lane).toBe('n3');
+  q.scenes[1].textHash=q.scenes[0].textHash;expect(new Set(storyPath(q).forks.map(f=>f.a.key)).size).toBe(1);
+  // 같은 말단이라도 새 기록에 실제 답변 변경 근거가 있으면 합쳐선 안 된다.
+  const newer=tailFixture(),h=(n:number)=>n.toString(16).padStart(64,'0');
+  newer.edges.forEach((e,k)=>{e.past={start:12,rows:[12,13,14].map(i=>[h(k*100+i),h((k+1)*100+i),h(10000+i),4,0,false])};});
+  expect(new Set(storyPath(newer).forks.map(f=>f.a.key)).size).toBe(1);
+  newer.scenes=[{...sample,node:'n2',index:14,idHash:h(214),textHash:h(88887)}];
+  expect(storyPath(newer).forks[1].a.key).not.toBe(storyPath(newer).forks[0].a.key);
+  newer.scenes=[];
+  newer.edges[1].past!.rows[2][2]=h(88888);
+  expect(storyPath(newer).forks[1].a.key).not.toBe(storyPath(newer).forks[0].a.key);
+  const sibling=newer.edges[1];sibling.parent=sibling.origin!.parent=newer.edges[0].parent;
+  sibling.past!.rows.forEach((r,i)=>{r[0]=newer.edges[0].past!.rows[i][0];});
+  expect(storyPath(newer).forks[1].a.key).not.toBe(storyPath(newer).forks[0].a.key);
 });

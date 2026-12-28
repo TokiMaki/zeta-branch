@@ -36,6 +36,10 @@ it('가린 자식 증명은 같은 요청의 미리보기 정상 ID를 매번 DO
     expect(marks).toHaveLength(5);expect(await send('saved-guard',{since:Date.now()-1,until:Date.now()+30000})).toBe(true);
     expect(await send('saved-title-proof',{marks})).toBe(true);
     expect(await send('saved-title-proof',{marks,detail:true})).toBe(true);expect(await send('saved-title-proof',{marks,run:'other',detail:true})).toBe('child-request');expect(await send('saved-title-proof',{marks,run:'other'})).toBe(false);
+    for(const row of doc.querySelectorAll<HTMLElement>('[data-index]'))row.dataset.index=String(Number(row.dataset.index)*2);
+    const sparse=evidence(((await send('capture',{force:true})) as {capture:FrameCapture}).capture);
+    expect(await send('saved-title-proof',{marks:sparse,exactSubset:true})).toBe(true);
+    expect(await send('saved-title-proof',{marks:sparse.slice(1),exactSubset:true})).toBe(false);
     rows(true);expect(await send('saved-title-proof',{marks})).toBe(false);expect(await send('saved-title-proof',{marks,detail:true})).toBe('child-screen');
     rows(false,8);expect(await send('saved-title-proof',{marks})).toBe(false);expect(await send('saved-title-proof',{marks,detail:true})).toBe('child-id-different');
     rows(false,3);expect(await send('saved-title-proof',{marks,detail:true})).toBe('child-id-insufficient');

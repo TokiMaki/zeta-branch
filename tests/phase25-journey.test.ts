@@ -7,14 +7,21 @@ import {setup} from './backgroundFixture';
 import {apply,parseBook,KEY} from '../src/product/model';
 import {evidence} from '../src/product/identity';
 import {observedFullTitleField} from './fixtures/observedFullTitleField';
+import {roomFingerprint} from '../src/product/room';
 import {siteTitle} from '../src/zeta/firstSave';
 import type {Status} from '../src/product/savedJourney';
 afterEach(()=>{vi.restoreAllMocks();vi.useRealTimers();vi.unstubAllGlobals();vi.resetModules();document.body.replaceChildren();});
-it.each(['product','first','saved','checkpoint','resume','wrong','quota','revisit','lost-submit','latched','stale-title','sync-date','sync-same','sync-personal','sync-wrong','sync-no-opener','sync-arbitrary','sync-off','sync-cycle','sync-unconfirmed','sync-migrated','sync-not-reflected','sync-long','sync-auto-name','sync-other','sync-row','sync-duplicate','sync-covered','sync-back-outside','sync-foreign-editor','sync-no-header','sync-stay-refresh','sync-stay-delay','sync-stay-transient','sync-stay-conflict','sync-priority','sync-fallback','sync-return-title','sync-list-skip'])('제품 이동/실측 DOM 경로: %s',async mode=>{
- const x=await setup();if(mode==='product')delete x.session['zeta.observe.1'];const v=(await x.panel()).value!,base=evidence(v.capture),rootTitle='긴 출발 '+'가'.repeat(24)+'😀마지막';
+const subsetModes=['exact','shift','special','missing','bookmark','wide','shifted-extension','shifted-mixed','node-clash','scene-clash','mixed','reorder','duplicate','reread'].map(v=>'sync-subset-'+v);
+const finalFrames=['hidden','detached','stale','duplicate','miss','pending','active','replaced','renavigated','repeat','stuck','hidden-binding','outside-chat','same-frame-conflict'].map(v=>'final-frame-'+v);
+const titlePairs=['sync-pair-frame-title-only','sync-pair-hidden','sync-pair-no-opener','sync-pair-stage-competitor','sync-pair-uncertain','sync-pair-menu-absent','sync-pair-skip-popup'];
+it.each([...titlePairs,...finalFrames,...subsetModes,'sync-mix-control','sync-mix-uncertain','sync-mix-one','sync-mix-two','sync-mix-all','sync-mix-partial','sync-mix-duplicate','final-aux','sync-stay-aux','final-type','final-unknown','menu-gap','menu-aux','menu-replaced','menu-competition','short-wrong','short-product','short-one','short-two','short-collision','product','first','uuid-first','saved','checkpoint','resume','wrong','quota','revisit','lost-submit','latched','stale-title','sync-date','sync-same','sync-personal','sync-wrong','sync-no-opener','sync-arbitrary','sync-off','sync-cycle','sync-unconfirmed','sync-migrated','sync-not-reflected','sync-long','sync-auto-name','sync-other','sync-row','sync-duplicate','sync-covered','sync-back-outside','sync-foreign-editor','sync-no-header','sync-stay-refresh','sync-stay-delay','sync-stay-transient','sync-stay-conflict','sync-priority','sync-fallback','sync-return-title','sync-list-skip'])('제품 이동/실측 DOM 경로: %s',async mode=>{
+ const subset=mode.startsWith('sync-subset-')?mode.slice(12):'',hash=(n:number)=>n.toString(16).padStart(64,'0');
+ const product=mode==='product'||mode==='short-product',short=mode.startsWith('short-'), end=short?(mode==='short-two'?1:0):12; const x=await setup();if(product)delete x.session['zeta.observe.1'];const v=(await x.panel()).value!,base=evidence(v.capture),rootTitle='긴 출발 '+'가'.repeat(24)+'😀마지막';
  let book=apply(parseBook(undefined),{kind:'root',marks:base,title:rootTitle,name:'시험'});
+ const roomAddress='https://zeta-ai.io/ko/rooms/00000000-0000-4000-8000-00000000000a',roomKey=await roomFingerprint(roomAddress);
+ if((mode==='uuid-first'||mode==='menu-competition')){x.address(roomAddress);book=apply(book,{kind:'bind-room',plot:book.plots[0].id,node:book.plots[0].nodes[0].id,marks:base,roomKey:roomKey!});}
  const plot=book.plots[0],source=plot.nodes[0];
- const dst=base.map(m=>({...m,h:(m.i+100).toString(16).padStart(64,'0')}));
+ const dst=subset?Array.from({length:15},(_,i)=>({i,h:hash(i+100)})):base.map(m=>({...m,h:(m.i+100).toString(16).padStart(64,'0')}));
  if(mode==='sync-auto-name'){
    const slot=crypto.randomUUID();book=apply(book,{kind:'reserve',plot:plot.id,node:source.id,plan:{slot,name:'',link:true}});
    book=apply(book,{kind:'sync-options',enabled:true});
@@ -26,9 +33,38 @@ it.each(['product','first','saved','checkpoint','resume','wrong','quota','revisi
    if(mode==='sync-migrated')book=parseBook({...book,syncNames:true,syncDatePattern:true});
    else book=apply(book,{kind:'sync-options',enabled:!['sync-off','sync-priority','sync-fallback'].includes(mode)});
  }
+ const otherKey=await roomFingerprint(roomAddress.replace(/a$/,'b'));if(short){x.move(0,end);x.address(roomAddress);book=parseBook({...book,plots:[{...book.plots[0],nodes:book.plots[0].nodes.map((n,j)=>({...n,high:end,marks:n.marks.slice(0,end+1),roomKey:j===0?roomKey:otherKey}))}]});}
  const dest=book.plots[0].nodes[1],scIndex=2;
+ const mixed=mode.startsWith('sync-mix-'),aux=mode==='final-aux'||mode==='sync-stay-aux'||mode==='final-unknown';
+ if(mixed){
+   book=apply(book,{kind:'sync-options',enabled:false});
+   const marks=(offset:number,n:number,start=0)=>base.slice(0,n).map((q,i)=>({i:i+start,h:(i+offset).toString(16).padStart(64,'0')}));
+   if(mode!=='sync-mix-control'){
+     const more=(m:typeof base,key?:string)=>{book=apply(book,{kind:'root',marks:m,title:'별도 방',name:'다른 모음',roomKey:key});};
+     if(mode==='sync-mix-all'){
+       x.address(roomAddress);book=apply(book,{kind:'bind-room',plot:plot.id,node:source.id,marks:base,roomKey:roomKey!});
+       book=apply(book,{kind:'bind-room',plot:plot.id,node:dest.id,marks:dst,roomKey:otherKey!});
+       more(marks(670,4));book.plots.at(-1)!.nodes[0].marks=marks(670,4,40);
+       more(marks(300,base.length),'c'.repeat(64));
+       book=apply(book,{kind:'scene',plot:plot.id,node:dest.id,title:'장면',memo:'',proof:{index:2,idHash:dst[2].h,textHash:'1'.repeat(64)},witness:dst.slice(0,4)});
+     }
+     more(marks(610,mode==='sync-mix-two'?2:1),'e'.repeat(64));const p=book.plots.at(-1)!;
+     if(mode==='sync-mix-all'){
+       book=apply(book,{kind:'root',marks:marks(640,2),roomKey:'d'.repeat(64),title:'두 행',name:'추가'});
+       const extra=book.plots.pop()!;const owner=book.plots.at(-1)!;owner.nodes.push(extra.nodes[0]);owner.edges.push({...book.plots[0].edges[0],id:crypto.randomUUID(),parent:owner.nodes[0].id,child:extra.nodes[0].id,method:'manual',origin:null,candidate:null});
+     }
+     if(mode==='sync-mix-partial')p.nodes[0].marks=[dst[0]];
+     if(mode==='sync-mix-duplicate')p.nodes[0].marks=[...dst];
+   }
+ }
+ if(subset){
+   for(const [off,n] of [[900,5],[950,1],[970,2]])book=apply(book,{kind:'root',marks:Array.from({length:n},(_,j)=>({i:j,h:hash(off+j)})),roomKey:n<3?hash(off):undefined,title:'다른 이야기',name:'다른 모음'});
+   if(subset==='node-clash')book.plots.at(-1)!.nodes[0].marks[0]={i:0,h:dst[3].h};
+   if(subset==='scene-clash')book=apply(book,{kind:'scene',plot:plot.id,node:source.id,title:'기존 장면',memo:'',proof:{index:3,idHash:dst[3].h,textHash:hash(900)},witness:base.slice(0,4)});
+   if(subset==='bookmark'){book=apply(book,{kind:'scene',plot:plot.id,node:dest.id,title:'대상 장면',memo:'',proof:{index:12,idHash:hash(112),textHash:hash(700)},witness:dst.slice(9,13)});book.plots[0].nodes[1].marks=dst.map(m=>m.i>=9&&m.i<=12?{...m,i:m.i+7,h:hash(m.i+510)}:m).sort((a,b)=>a.i-b.i);}
+ }
  if(mode==='checkpoint'){book=apply(book,{kind:'scene',plot:plot.id,node:dest.id,title:'장면',memo:'',proof:{index:scIndex,idHash:(100+scIndex).toString(16).padStart(64,'0'),textHash:(1000+scIndex).toString(16).padStart(64,'0')},witness:dst.slice(0,4)});}
- let trip={offset:0,title:'원본',source:'',first:false};if(mode==='product')book=parseBook(undefined);
+ let trip={offset:0,title:'원본',source:'',first:false};if(product)book=parseBook(undefined);
  Object.assign(chrome.storage.local,{get:async()=>({[KEY]:book}),set:async(a:Record<string,typeof book>)=>{if(a[KEY])book=a[KEY];}});
  Object.defineProperty(navigator,'locks',{configurable:true,value:{request:async(_k:string,fn:()=>unknown)=>fn()}});
  Object.assign(chrome.runtime,{sendMessage:async()=>({ok:true})});
@@ -42,16 +78,29 @@ it.each(['product','first','saved','checkpoint','resume','wrong','quota','revisi
  const wire=(m:{kind:string})=>new Promise<{ok:boolean;value:unknown}>(resolve=>content({protocol:'zeta-branch-runtime-1',...m},{id:'ext'},resolve));
  const buttons=(w:string)=>[...document.querySelectorAll('button')].find(b=>b.textContent===w)!;
  let pauses=0,run=crypto.randomUUID(),back=false,save=0,done=0,discard=0,final=0;
- function chat(){document.body.innerHTML='<main><header><div><button aria-label="대화 메뉴 열기"><svg/></button></div></header><iframe></iframe></main>';x.setScreen('chat');x.setTop('main');x.show();
-   document.querySelector('button')!.onclick=()=>{x.setTop('main');document.body.insertAdjacentHTML('beforeend','<div role="dialog">'+['새로하기','이어하기','대화 프로필','책갈피 목록','대화 삭제'].map(w=>'<div><button><span>'+w+'</span></button></div>').join('')+'</div>');buttons('이어하기').onclick=list;};}
- function list(){x.setTop('saved-rooms');x.hide();document.body.innerHTML='<div data-testid="saved-room-list-scroll"><div><button><span></span><span>목록<span> · </span>정보</span></button><button aria-expanded="false">⋮</button></div></div>';const b=document.querySelector('button')!;b.firstElementChild!.textContent=mode==='product'?trip.title:back?siteTitle(rootTitle):sync?zetaName:'동명';b.onclick=preview;if(mode==='sync-list-skip'){const other=b.parentElement!.cloneNode(true) as HTMLElement;b.parentElement!.before(other);const wrong=other.querySelector('button')!;wrong.firstElementChild!.textContent='목적지';wrong.children[1].append('1');wrong.onclick=()=>{visited.push(0);selectedOffset=300;preview();};b.onclick=()=>{visited.push(1);selectedOffset=100;preview();};}if(['sync-priority','sync-fallback','sync-return-title'].includes(mode)&&(!back&&(mode!=='sync-return-title'||submits>0))){const row=b.parentElement!,host=row.parentElement!;host.replaceChildren();const names=mode==='sync-return-title'?['다른 방',zetaName]:['다른 방','목적지','연습','목적지'];names.forEach((name,i)=>{const clone=row.cloneNode(true) as HTMLElement,button=clone.querySelector('button')!;button.firstElementChild!.textContent=name;button.children[1].append(String(i));button.onclick=()=>{visited.push(i);selectedOffset=i===(mode==='sync-fallback'?0:mode==='sync-return-title'?1:3)?100:300+i*30;preview();};host.append(clone);});}if(mode==='sync-wrong'){const row=b.parentElement!,other=row.cloneNode(true) as HTMLElement;row.after(other);other.querySelector('button')!.onclick=preview;}}
- function preview(){previews++;x.show();x.replace(0,12);x.setScreen('preview');x.setTop('main');const offset=mode==='product'?trip.offset:back?0:(mode==='wrong'||mode==='sync-wrong')?200:selectedOffset;x.mapRows(r=>({...r,idHash:(r.index+offset).toString(16).padStart(64,'0')}));
+ function chat(){if(subset&&final){x.move(0,14);x.omit([]);x.mapRows(r=>({...r,idHash:hash(r.index+100)}));}if(short||mode==='sync-mix-all')shortRoom(product?trip.offset:previews>0&&!back?100:0);document.body.innerHTML='<main><header><div><button aria-label="대화 메뉴 열기"><svg/></button></div></header><iframe></iframe></main>';x.setScreen('chat');x.setTop('main');x.show();
+   document.querySelector('button')!.onclick=()=>{x.setTop('main');if(mode.startsWith('menu-'))x.hide();if(mode==='menu-replaced')x.replace();if(mode==='menu-competition')x.address(roomAddress.replace(/a$/,'c'));const render=()=>{document.body.insertAdjacentHTML('beforeend','<div role="dialog">'+['새로하기','이어하기','대화 프로필','책갈피 목록','대화 삭제'].map(w=>'<div><button><span>'+w+'</span></button></div>').join('')+'</div>');buttons('이어하기').onclick=list;};if(mode==='menu-gap')recoverButton=render;else render();};}
+ function list(){x.setTop('saved-rooms');x.hide();document.body.innerHTML='<div data-testid="saved-room-list-scroll"><div><button><span></span><span>목록<span> · </span>정보</span></button><button aria-expanded="false">⋮</button></div></div>';const b=document.querySelector('button')!;b.firstElementChild!.textContent=product?trip.title:back?siteTitle(rootTitle):sync?zetaName:'동명';b.onclick=preview;if(mixed){const row=b.parentElement!,host=row.parentElement!;host.replaceChildren();
+   const offsets=mode==='sync-mix-all'?[300,350,100]:[350,100];offsets.forEach((off,i)=>{const clone=row.cloneNode(true) as HTMLElement,bt=clone.querySelector('button')!;bt.firstElementChild!.textContent='목적지';bt.children[1].append(String(i));bt.onclick=()=>{visited.push(i);selectedOffset=off;preview();};host.append(clone);});}if(mode==='sync-list-skip'){const other=b.parentElement!.cloneNode(true) as HTMLElement;b.parentElement!.before(other);const wrong=other.querySelector('button')!;wrong.firstElementChild!.textContent='목적지';wrong.children[1].append('1');wrong.onclick=()=>{visited.push(0);selectedOffset=300;preview();};b.onclick=()=>{visited.push(1);selectedOffset=100;preview();};}if(['sync-priority','sync-fallback','sync-return-title'].includes(mode)&&(!back&&(mode!=='sync-return-title'||submits>0))){const row=b.parentElement!,host=row.parentElement!;host.replaceChildren();const names=mode==='sync-return-title'?['다른 방',zetaName]:['다른 방','목적지','연습','목적지'];names.forEach((name,i)=>{const clone=row.cloneNode(true) as HTMLElement,button=clone.querySelector('button')!;button.firstElementChild!.textContent=name;button.children[1].append(String(i));button.onclick=()=>{visited.push(i);selectedOffset=i===(mode==='sync-fallback'?0:mode==='sync-return-title'?1:3)?100:300+i*30;preview();};host.append(clone);});}if(mode==='sync-wrong'){const row=b.parentElement!,other=row.cloneNode(true) as HTMLElement;row.after(other);other.querySelector('button')!.onclick=preview;}}
+ function preview(){previews++;x.show();const start=mode==='sync-mix-uncertain'&&selectedOffset!==100?40:0;x.replace(start,start+end);x.setScreen('preview');x.setTop('main');const offset=product?trip.offset:back?0:(mode==='wrong'||mode==='sync-wrong'||mode==='short-wrong')?200:selectedOffset;x.mapRows(r=>({...r,idHash:(r.index+offset).toString(16).padStart(64,'0')}));
+   if(subset){
+     const shiftedBoundary=subset==='shifted-extension'||subset==='shifted-mixed',start=shiftedBoundary?1:subset==='exact'?2:0;
+     x.move(start,start+(subset==='special'?11:subset==='wide'?31:subset==='shifted-extension'?15:subset==='shifted-mixed'?14:10));
+     x.mapRows(r=>{const j=r.index-start,special=subset==='special'&&j===5,k=j-(subset==='special'&&j>5?1:0),
+       idx=subset==='shifted-mixed'&&k===14?600:shiftedBoundary||subset==='wide'?k:subset==='missing'?[0,1,3,4,5,6,7,9,10,13,14][k]:subset==='reorder'&&k===4?7:subset==='reorder'&&k===5?6:subset==='duplicate'&&k===4?5:subset==='mixed'&&k===6?600:k+2;
+       return {...r,special,idHash:hash(100+idx)};});
+   }
    document.body.innerHTML='<main><div data-chat-room><iframe></iframe><div><button>대화 이어하기</button></div></div></main>';
-   if(sync&&mode!=='sync-no-opener'){const pane=document.querySelector('[data-chat-room]')!;// 실측 헤더. 클래스/Sentry 값과 경로 좌표는 권한이 아니다.
+   if(titlePairs.includes(mode)){const primary=document.querySelector('iframe')!;primary.src='https://frame.pingpong.ai/';const other=document.createElement('iframe');other.src='https://frame.pingpong.ai/';other.hidden=true;document.body.append(other);if(mode==='sync-pair-frame-title-only'){const unbound=document.createElement('iframe');unbound.hidden=true;document.body.append(unbound);}}
+   if(mode==='final-type')buttons('대화 이어하기').type='button';
+   if(mode.startsWith('final-frame-hidden')||mode==='final-frame-outside-chat'){const other=document.createElement('iframe');other.hidden=mode!=='final-frame-outside-chat';document.body.append(other);}
+   if(mode==='final-frame-active'){const other=document.createElement('iframe');document.querySelector('[data-chat-room]')!.append(other);}
+   if(aux){const extra=document.createElement('iframe');if(mode!=='final-unknown')extra.src='https://example.invalid/fixture';document.body.append(extra);}
+   if(sync&&mode!=='sync-no-opener'&&mode!=='sync-pair-no-opener'&&mode!=='sync-pair-skip-popup'){const pane=document.querySelector('[data-chat-room]')!;// 실측 헤더. 클래스/Sentry 값과 경로 좌표는 권한이 아니다.
    // depth 1..6의 자식/버튼 수를 실측대로 둔다. testid 값은 임의의 시험값이다.
    const markup='<div><div data-testid="fixture-wrapper"><header><div><div><button type="button" aria-label="뒤로가기"></button><span></span><div class="absolute right-0"><button type="button" aria-label="더보기" aria-expanded="false" data-sentry-element="IconButton" data-sentry-source-file="index.tsx" data-sentry-component="Button"><svg viewBox="0 0 24 24"><path fill="currentColor" stroke="currentColor" d="M12 4h1 M12 12h1 M12 20h1"/></svg></button></div></div></div></header></div></div>';
    pane.insertAdjacentHTML('afterbegin',markup);const header=pane.querySelector('header')!,more=header.querySelector<HTMLButtonElement>('button[aria-label="더보기"]')!;
-   if(['sync-priority','sync-fallback','sync-list-skip'].includes(mode)){const b=header.querySelector<HTMLButtonElement>('[aria-label="뒤로가기"]')!;b.innerHTML='<svg/>';b.onclick=list;}
+   if(mixed||['sync-priority','sync-fallback','sync-list-skip'].includes(mode)){const b=header.querySelector<HTMLButtonElement>('[aria-label="뒤로가기"]')!;b.innerHTML='<svg/>';b.onclick=list;}
    if(mode==='sync-other'){const other=document.createElement('section');other.setAttribute('data-chat-room','');pane.after(other);other.append(header);}
    // 서로 다른 레이아웃에서도 같은 방/같은 역할만 본다. 추가된 보조 제어는 실행하지 않는다.
    if(mode==='sync-personal'){header.append(more);pane.insertAdjacentHTML('beforeend','<button type="button">시험 정보</button>');}
@@ -59,27 +108,74 @@ it.each(['product','first','saved','checkpoint','resume','wrong','quota','revisi
    if(mode==='sync-back-outside')pane.append(header.querySelector('[aria-label="뒤로가기"]')!);
    if(mode==='sync-row')more.parentElement!.setAttribute('role','listitem');
    if(mode==='sync-duplicate'){const copy=more.cloneNode(true) as HTMLButtonElement;more.parentElement!.after(copy);copy.onclick=()=>{menus++};}
-   if(mode==='sync-return-title')header.querySelector('span')!.textContent=zetaName;const host=mode==='sync-foreign-editor'?document.body:pane;host.insertAdjacentHTML('beforeend','<aside></aside>');const box=host.querySelector('aside')!;more.onclick=()=>{menus++;box.innerHTML='<button>제목 수정</button><button>대화 삭제</button>';box.querySelector('button')!.onclick=()=>{edits++;box.innerHTML='<p>저장된 대화의 제목을 입력해주세요</p><input><button>취소</button><button>완료</button>';const field=box.querySelector('input')!;field.value=zetaName;field.oninput=()=>{inputs++};buttons('완료').onclick=()=>{submits++;if(mode!=='sync-not-reflected')zetaName=field.value;if(mode.startsWith('sync-stay-')||mode==='sync-return-title'){box.remove();if(mode==='sync-return-title')header.querySelector('span')!.textContent=zetaName;if(mode==='sync-stay-refresh'||mode==='sync-stay-conflict'){x.replace(0,12);const f=pane.querySelector('iframe')!;f.replaceWith(document.createElement('iframe'));if(mode==='sync-stay-conflict')x.mapRows(r=>({...r,idHash:(r.index+300).toString(16).padStart(64,'0')}));}if(mode==='sync-stay-transient'){x.hide();recoverButton=()=>{x.show();x.replace(0,12);};}if(mode==='sync-stay-delay'){const b=buttons('대화 이어하기'),p=b.parentElement!;b.remove();recoverButton=()=>{p.append(b)};}}else if(mode==='sync-unconfirmed')box.remove();else list();};};};}
-   buttons('대화 이어하기').onclick=()=>{final++;if((mode==='product'&&!trip.first)||back||mode==='saved'||mode==='checkpoint')return chat();
+   if(mode==='sync-return-title')header.querySelector('span')!.textContent=zetaName;const host=mode==='sync-foreign-editor'?document.body:pane;host.insertAdjacentHTML('beforeend','<aside></aside>');const box=host.querySelector('aside')!;more.onclick=()=>{menus++;if(mode==='sync-pair-menu-absent')return;box.innerHTML='<button>제목 수정</button><button>대화 삭제</button>';box.querySelector('button')!.onclick=()=>{edits++;box.innerHTML='<p>저장된 대화의 제목을 입력해주세요</p><input><button>취소</button><button>완료</button>';const field=box.querySelector('input')!;field.value=zetaName;field.oninput=()=>{inputs++};buttons('완료').onclick=()=>{submits++;if(mode!=='sync-not-reflected')zetaName=field.value;if(subset||mode.startsWith('sync-pair-')||mode.startsWith('sync-stay-')||mode==='sync-return-title'){box.remove();if(mode==='sync-return-title')header.querySelector('span')!.textContent=zetaName;if(mode==='sync-stay-refresh'||mode==='sync-stay-conflict'){x.replace(0,12);const f=pane.querySelector('iframe')!;f.replaceWith(document.createElement('iframe'));if(mode==='sync-stay-conflict')x.mapRows(r=>({...r,idHash:(r.index+300).toString(16).padStart(64,'0')}));}if(mode==='sync-stay-transient'){x.hide();recoverButton=()=>{x.show();x.replace(0,12);};}if(mode==='sync-stay-delay'){const b=buttons('대화 이어하기'),p=b.parentElement!;b.remove();recoverButton=()=>{p.append(b)};}}else if(mode==='sync-unconfirmed')box.remove();else list();};};};}
+   buttons('대화 이어하기').onclick=()=>{final++;if((product&&!trip.first)||back||mode==='saved'||mode==='checkpoint')return chat();
      if(mode==='quota'){document.body.insertAdjacentHTML('beforeend','<div role="alert">저장 공간 부족</div>');return;}
      const box=document.createElement('div');document.body.append(box);box.innerHTML='<h5>현재 대화를 저장하고 이어할까요?</h5><button type="button">저장 안함</button><button type="button">저장</button>';
      buttons('저장 안함').onclick=()=>{discard++};buttons('저장').onclick=()=>{save++;box.innerHTML='<h5>어떤 제목으로 저장할까요?</h5><p>한 번 저장한 대화는 이어하면 자동으로 저장돼요</p>'+observedFullTitleField+'<button type="button">취소</button><button type="button">완료</button>';box.querySelector('input')!.value='2026. 12. 28.';
       if(mode==='stale-title')box.querySelector('input')!.oninput=()=>box.querySelector('input')!.value='직접 변경';
-      buttons('완료').onclick=()=>{done++;expect(box.querySelector('input')!.value).toBe(siteTitle(mode==='product'?trip.source:rootTitle));if(mode!=='latched')chat();};};};}
- const old=x.sent.getMockImplementation()!;
- x.sent.mockImplementation(async(id,m,t)=>{if(t.documentId==='top-doc'){
-   if(m.kind==='arm'){await wire(m);const f=document.querySelector('iframe');if(f)window.dispatchEvent(new MessageEvent('message',{origin:'https://frame.pingpong.ai',source:f.contentWindow,data:{zetaFrameProbe:m.tokens![0]}}));}
+      buttons('완료').onclick=()=>{done++;expect(box.querySelector('input')!.value).toBe(siteTitle(product?trip.source:rootTitle));if(mode!=='latched')chat();};};};}
+ let finalChecks=0,oldToken='',lateWindow:Window|null=null;
+ let lastPreviewForce=-1;let roomKeyForTrip=roomKey; const shortRoom=(offset:number)=>{const next=offset===0?roomAddress:roomAddress.replace(/a$/,'b');x.address(next);roomKeyForTrip=offset===0?roomKey:otherKey;}; const old=x.sent.getMockImplementation()!;
+ x.sent.mockImplementation(async(id,m,t)=>{if(((mode==='uuid-first'||mode==='menu-competition')||short||mode==='sync-mix-all')&&m.kind==='room-active-key')return {ok:true,value:roomKeyForTrip};if(((mode==='uuid-first'||mode==='menu-competition')||short||mode==='sync-mix-all')&&m.kind==='room-chat-clear')return {ok:true,value:true};if(t.documentId==='top-doc'){
+   if(m.kind==='arm'){
+     const f=document.querySelector('iframe'),pm=m as typeof m & {documents:string[]},token=m.tokens?.[0],inPreview=!!f?.closest('[data-chat-room]');
+     const respond=(t:string,w:Window|null)=>window.dispatchEvent(new MessageEvent('message',{origin:'https://frame.pingpong.ai',source:w,data:{zetaFrameProbe:t}}));
+     const dup=inPreview&&mode==='final-frame-duplicate',pend=inPreview&&(mode==='final-frame-pending'&&finalChecks===0||mode==='final-frame-stuck'),removed=inPreview&&mode==='final-frame-detached',currentMiss=inPreview&&mode==='final-frame-miss'&&finalChecks===0;
+     const otherDoc=inPreview&&['final-frame-hidden-binding','final-frame-outside-chat','final-frame-active','final-frame-same-frame-conflict'].includes(mode);
+     if((dup||pend||removed||otherDoc)&&token){await wire({...pm,tokens:[...m.tokens!,token+'x'],documents:[...pm.documents,dup?pm.documents[0]:'previous']} as typeof pm);}
+     else await wire(m);
+     if(f&&token&&!currentMiss)respond(token,f.contentWindow);
+     if(titlePairs.includes(mode)&&inPreview&&m.tokens?.[1])respond(m.tokens[1],document.querySelectorAll('iframe')[1].contentWindow);
+     if(f&&inPreview&&mode==='final-frame-repeat'&&token)respond(token,f.contentWindow);
+     if(f&&dup&&token)respond(token+'x',f.contentWindow);
+     if(otherDoc&&f&&token)respond(token+'x',(mode==='final-frame-same-frame-conflict'?f:document.querySelectorAll('iframe')[1]).contentWindow);
+     if(removed&&token){const d=document.createElement('iframe');document.body.append(d);respond(token+'x',d.contentWindow);d.remove();}
+     if(mode==='final-frame-stale'&&f&&token){if(inPreview&&oldToken)respond(oldToken,lateWindow);else if(!inPreview){oldToken=token;lateWindow=f.contentWindow;}}
+   }
+   if(m.kind==='saved-final-binding')finalChecks++;
+   if(mode==='sync-pair-skip-popup'&&m.kind==='saved-final'){document.body.insertAdjacentHTML('beforeend','<div role="dialog"><input/></div>');}
+   if(m.kind==='saved-final'&&mode==='final-frame-renavigated'){document.querySelector('iframe')!.dispatchEvent(new Event('load'));}
+   if(m.kind==='saved-final'&&mode==='final-frame-replaced'){const f=document.querySelector('iframe')!;f.replaceWith(document.createElement('iframe'));}
    if(m.kind==='saved-begin')hints.push((m as {hints?:string[];hint?:string}).hints??[(m as {hint?:string}).hint]);
-   if(m.kind.startsWith('saved-')){const value=await wire(m);return mode==='lost-submit'&&m.kind==='saved-first-step'&&value.value==='submitted'?{ok:false,value:null}:value;}
- }if(sync&&t.documentId!=='top-doc'&&m.kind==='saved-title-frame-clear')return {ok:true,value:true};if(mode==='product'&&m.kind==='capture'&&m.force&&t.documentId!=='top-doc'){const rows=x.capture().rows;if(rows.length)x.move(rows[0].index,rows.at(-1)!.index);}return old(id,m,t);});
- if(mode==='product'){chat();await productRoundtrip(x,()=>book,(value)=>{trip=value;},()=>({save,done,discard,final}));return;}
+   if(mode==='sync-pair-stage-competitor'&&m.kind==='saved-title-authorize'){const other=document.querySelectorAll('iframe')[1];other.hidden=false;document.querySelector('[data-chat-room]')!.append(other);}
+   if(m.kind.startsWith('saved-')){const value=await wire(m);if(mode==='sync-pair-uncertain'&&m.kind==='saved-title-apply'&&value.value==='submitted')return {ok:false,value:null};return mode==='lost-submit'&&m.kind==='saved-first-step'&&value.value==='submitted'?{ok:false,value:null}:value;}
+ }if(sync&&t.documentId!=='top-doc'&&m.kind==='saved-title-frame-clear')return {ok:true,value:true};if(subset==='reread'&&m.kind==='capture'&&m.force&&t.documentId!=='top-doc'&&document.querySelector('[data-chat-room]')){if(lastPreviewForce===Date.now())x.mapRows(r=>({...r,idHash:hash(r.index+103)}));lastPreviewForce=Date.now();}if(product&&m.kind==='capture'&&m.force&&t.documentId!=='top-doc'){const rows=x.capture().rows;if(rows.length)x.move(rows[0].index,rows.at(-1)!.index);}return old(id,m,t);});
+ if(titlePairs.includes(mode)){const get=chrome.webNavigation.getAllFrames.bind(chrome.webNavigation);vi.spyOn(chrome.webNavigation,'getAllFrames').mockImplementation(async(args)=>{const fs=await get(args);return fs&&document.querySelector('[data-chat-room]')?[...fs,{...fs[1],frameId:9,documentId:'aux-doc'}]:fs;});}
+ if(mode==='menu-aux'){const get=chrome.webNavigation.getAllFrames.bind(chrome.webNavigation);vi.spyOn(chrome.webNavigation,'getAllFrames').mockImplementation(async(args)=>{const fs=await get(args);return fs&&document.querySelector('[role=dialog]')?[...fs,{...fs[1],frameId:9,documentId:'aux'}]:fs;});}
+ if(product){chat();await productRoundtrip(x,()=>book,(value)=>{trip=value;},()=>({save,done,discard,final}),short?shortRoom:undefined);return;}
  const request=async(kind:string)=>{const reply=await x.send({protocol:'zeta-branch-panel-1',kind,run,node:back?source.id:dest.id,checkpoint:mode==='checkpoint'?book.plots[0].scenes[0].id:undefined,expectedTabId:1,expectedDoc:'top-doc',automatic:true,windowId:1},{id:'ext',url:'chrome-extension://ext/sidepanel.html'});return reply.value as unknown as Status;};
+ const candidateHistory:NonNullable<Status['candidateTrace']>[]=[];
  const travel=async()=>{let out=await request('saved-start');for(let i=0;i<38;i++){
+   if(out.candidateTrace)candidateHistory.push(out.candidateTrace);
    if(['arrived','moved','stopped','manual-return'].includes(out.stage))break;
    if(mode==='resume'&&save===1&&!done&&!pauses){pauses++;x.focus(2);expect((await request('saved-step')).stage).toBe('waiting');x.focus(1);}
    if(recoverButton&&++delay===3){recoverButton();recoverButton=undefined;}vi.setSystemTime(Date.now()+1300);out=await request('saved-step');
  }return out;};
- chat();let out=await travel();
+ chat();if(mode==='short-collision')book.plots[0].nodes[1].marks=[...book.plots[0].nodes[0].marks];let out=await travel();if(mode==='menu-replaced'||mode==='menu-competition'||mode==='short-wrong'||mode==='short-collision'){expect([out.stage,final,save]).toEqual(['stopped',0,0]);return;}
+ if(titlePairs.includes(mode)){if(mode==='sync-pair-stage-competitor'||mode==='sync-pair-skip-popup'){expect([final,save,done,submits]).toEqual([0,0,0,0]);return;}if(mode==='sync-pair-uncertain'){expect([final,save,done,submits]).toEqual([0,0,0,1]);return;}
+    if(mode==='sync-pair-frame-title-only')expect(out.titleTrace).toMatchObject({reason:'title-authorization-invalid',targetBound:true,competing:false});
+    expect(out.titleTrace).toMatchObject({skip:mode!=='sync-pair-hidden',submitted:mode==='sync-pair-hidden',recheck:'verified',stop:'none'});expect([out.stage,submits,final,save,done,discard],JSON.stringify(out)).toEqual(['arrived',mode==='sync-pair-hidden'?1:0,1,1,1,0]);return;}
+ if(subset==='wide'||subset==='shifted-extension'){expect([out.stage,submits,final,save,done]).toEqual(['arrived',1,1,1,1]);return;}
+ if(subset){const positive=['exact','shift','special','missing','bookmark'].includes(subset);
+   if(positive){expect([out.stage,submits,final,save,done,discard],JSON.stringify({out,trace:candidateHistory.at(-1)})).toEqual(['arrived',1,1,1,1,0]);expect(candidateHistory).toContainEqual(expect.objectContaining({ordinal:1,targetCount:15,previewCount:11,commonIds:11,target:'same',decision:'target',partialCollision:false,foreignCollision:false,allIncluded:true,ordered:true,ownNodeIds:subset==='bookmark'?7:11,ownSceneIds:subset==='bookmark'?4:0,otherNodeIds:0,otherSceneIds:0}));if(subset==='shift')expect(out.candidateTrace).toMatchObject({initialReason:'offset-limit',uniformOffset:true,offsetBeyondOne:true});}
+   else {expect([submits,final,save,done]).toEqual([0,0,0,0]);if(subset.endsWith('clash'))expect(out.candidateTrace).toMatchObject({decision:'collision',partialCollision:true,foreignCollision:true,otherNodeIds:subset==='node-clash'?1:0,otherSceneIds:subset==='scene-clash'?1:0});if(subset==='mixed'||subset==='shifted-mixed'||subset==='reorder')expect(out.candidateTrace).toMatchObject({foreignCollision:false,partialCollision:false,initialReason:subset==='reorder'?'order-conflict':'mixed-ids'});}
+   return;}
+ if(mixed){if(mode==='sync-mix-partial'||mode==='sync-mix-duplicate'){expect([out.stage,final,submits,save]).toEqual(['stopped',0,0,0]);return;}
+   expect(out.stage,JSON.stringify({out,visited})).toBe('arrived');expect(out.candidateTrace).toMatchObject({ordinal:visited.length,target:'same',decision:'target'});if(mode==='sync-mix-uncertain')expect(candidateHistory).toContainEqual(expect.objectContaining({target:'uncertain',decision:'unverified-skip',ordinal:1}));expect(visited).toEqual(mode==='sync-mix-all'?[0,1,2]:[0,1]);expect([final,save,done,discard]).toEqual([1,1,1,0]);return;}
+ if(mode.startsWith('final-frame-')){
+   if(mode.endsWith('active')||mode.endsWith('replaced')||mode.endsWith('renavigated')||mode.endsWith('stuck')||mode.endsWith('outside-chat')||mode.endsWith('same-frame-conflict')){
+     expect(out.finalTrace).toMatchObject({automatic:false,frameDecision:mode.endsWith('outside-chat')?'outside-unknown':mode.endsWith('same-frame-conflict')?'destination-document-conflict':mode.endsWith('active')?'room-competitor':mode.endsWith('stuck')?'pending-other':mode.endsWith('renavigated')?'destination-replaced':'destination-not-bound'});
+     expect([final,save,done,discard]).toEqual([0,0,0,0]);return;}
+   expect(out.finalTrace).toMatchObject({automatic:true,finalFramesBound:true,frameDecision:'ready'});
+   if(mode.endsWith('duplicate')||mode.endsWith('repeat'))expect(out.finalTrace?.duplicateDestination).toBe(true);
+   if(mode.endsWith('miss')||mode.endsWith('pending'))expect(out.finalTrace?.initialFrameDecision).toBe(mode.endsWith('miss')?'destination-not-bound':'pending-other');
+   if(mode.endsWith('hidden-binding'))expect(out.finalTrace).toMatchObject({otherDocumentBindings:1,auxiliaryFrames:1,competingFrame:false});
+   if(mode.endsWith('hidden'))expect(out.finalTrace).toMatchObject({iframeCount:2,visibleIframes:1,auxiliaryFrames:1,roomCompetitors:0,competingFrame:false,titleFramesBound:false});
+   expect([out.stage,final,save,done,discard],JSON.stringify(out.finalTrace)).toEqual(['arrived',1,1,1,0]);return;
+ }
+ if(mode==='final-aux'||mode==='sync-stay-aux'){expect(out.finalTrace).toMatchObject({sourceNode:true,frameBound:true,frameConnected:true,roomContainsFrame:true,competingFrame:false,titleFramesBound:true,preservationReady:true,automatic:true,reason:'started'});}
+ if(mode==='final-type'||mode==='final-unknown'){expect(out.finalTrace).toMatchObject({sourceNode:true,sourceTitle:true,destinationVerified:true,automatic:false,reason:mode==='final-type'?'native-button':'competing-frame'});if(mode==='final-type')expect(out.shape?.control).toBe('verified-structure');expect([final,save,done]).toEqual([0,0,0]);return;}
  if(sync){if(mode==='sync-list-skip'){expect(out.stage,out.reason).toBe('arrived');expect(visited).toEqual([0,1,1]);expect([submits,final,save,discard]).toEqual([1,1,1,0]);return;}if(mode==='sync-stay-conflict'){expect([submits,final,save]).toEqual([1,0,0]);expect(out.stage).toBe('stopped');return;}if(['sync-priority','sync-fallback'].includes(mode)){expect(out.stage,JSON.stringify({out,visited})).toBe('arrived');expect(visited).toEqual(mode==='sync-priority'?[1,3]:[1,3,0]);expect([menus,submits,final,save]).toEqual([0,0,1,1]);return;}if(mode.startsWith('sync-stay-')||mode==='sync-return-title'){expect({stage:out.stage,submits,previews,final,save,done,discard}).toEqual({stage:'arrived',submits:1,previews:1,final:1,save:1,done:1,discard:0});if(mode==='sync-return-title'){expect(book.plots[0].nodes[1]).toMatchObject({titles:{hint:zetaName},firstSave:{status:'verified',name:zetaName}});back=true;run=crypto.randomUUID();expect((await travel()).stage).toBe('arrived');book=parseBook(structuredClone(book));back=false;run=crypto.randomUUID();expect((await travel()).stage).toBe('arrived');expect(visited).toEqual([1]);expect(book.plots[0].nodes[1].titles?.hint).toBe(zetaName);expect(submits).toBe(1);}return;}if(mode==='sync-foreign-editor'){expect(out.stage).toBe('stopped');expect(out.reason).toMatch(/수정|제목/);expect([menus,edits,inputs,submits,final]).toEqual([1,0,0,0,0]);return;}if(mode==='sync-wrong'){expect([menus,submits,save,final]).toEqual([0,0,0,0]);return;}expect(out,JSON.stringify({out,menus,submits,previews})).toMatchObject({stage:'arrived'});const edit=['sync-date','sync-personal','sync-arbitrary','sync-cycle','sync-unconfirmed','sync-not-reflected','sync-long','sync-auto-name','sync-back-outside'].includes(mode);expect([menus,edits,inputs,submits]).toEqual(edit?[1,1,1,1]:[0,0,0,0]);expect([save,done,discard,final]).toEqual([1,1,0,1]);
    const reason:Record<string,RegExp>={'sync-no-header':/헤더/,'sync-no-opener':/더보기/,'sync-other':/헤더|미리보기/,'sync-row':/헤더|미리보기/,'sync-duplicate':/여러 개/,'sync-covered':/가려/,'sync-same':/이미 같/,'sync-off':/꺼져/,'sync-migrated':/꺼져/,'sync-not-reflected':/이전 제목/,'sync-unconfirmed':/반영됐는지/};
    if(reason[mode]){expect(out.reason).toMatch(reason[mode]);const cached=await request('saved-result');expect(cached.reason).toBe(out.reason);}
@@ -90,6 +186,6 @@ it.each(['product','first','saved','checkpoint','resume','wrong','quota','revisi
  expect(out,JSON.stringify(out)).toMatchObject({stage:mode==='checkpoint'?'moved':'arrived'});expect(final).toBe(1);if(mode==='resume')expect(pauses).toBe(1);expect(discard).toBe(0);
  if(mode==='saved'||mode==='checkpoint'){expect([save,done]).toEqual([0,0]);return;}
  expect([save,done]).toEqual([1,1]);expect(book.plots[0].nodes[0]).toMatchObject({title:rootTitle,firstSave:{name:siteTitle(rootTitle),status:'submitted'}});
- if(mode==='revisit'){back=true;run=crypto.randomUUID();out=await travel();expect(out.stage).toBe('arrived');expect([save,done,discard,final]).toEqual([1,1,0,2]);
+ if(mode==='revisit'||short){if(short){x.address(roomAddress.replace(/a$/,'b'));roomKeyForTrip=otherKey;}back=true;run=crypto.randomUUID();out=await travel();expect(out.stage).toBe('arrived');expect([save,done,discard,final]).toEqual([1,1,0,2]);
  expect(book.plots[0].nodes[0]).toMatchObject({firstSave:{status:'verified'},titles:{hint:siteTitle(rootTitle)}});}
 });

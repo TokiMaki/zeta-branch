@@ -120,7 +120,7 @@ export function App({product=false}:{product?:boolean}={}) {
   const [titleDiag,setTitleDiag]=useState(''),[protect,setProtect]=useState(''),[membership,setMembership]=useState('');
   const probeEpoch=useRef(0);
   const [developer,setDeveloper]=useState(false);
-  const [tab,choose]=useState<Tab>('관찰'), [view,setView]=useState<Dashboard|null>(null), [items,setItems]=useState<Snapshot[]>([]);
+  const [tab,choose]=useState<Tab>('관찰'), [view,setView]=useState<Dashboard|null>(null),[panelTab,setPanelTab]=useState<number|null>(null),[leftRooms,setLeftRooms]=useState<Set<number>>(()=>new Set()), [items,setItems]=useState<Snapshot[]>([]);
   const [fault,setFault]=useState(''), [storeFault,setStoreFault]=useState(''), [note,setNote]=useState(''), [name,setName]=useState('');
   const [busy,setBusy]=useState(false),[reading,setReading]=useState(false),[pending,confirm]=useState<{id:string|null}|null>(null);
   const [a,selectA]=useState(''),[b,selectB]=useState(''),[result,showResult]=useState<{a:string;b:string;v:Comparison}|null>(null);
@@ -142,11 +142,11 @@ export function App({product=false}:{product?:boolean}={}) {
               setNote('');manualScope.current=null;
             }
             // 배경 검증 당시의 비활성은 실패가 아니다. 현재 복귀 여부는 별도 창/탭 확인에서 판단한다.
-            const waitingForWindow=v.observationIntent===true && v.observationStatus==='paused' && v.observationReason==='window-not-focused';
+            const waitingForWindow=(product||v.observationIntent===true) && v.observationReason==='window-not-focused';
             if(v.observing || v.observationIntent===false)lastFocusProbe.current=null;
             retries.current=needsRecheck(v) && !waitingForWindow?Math.min(RECOVERY_CHECKS,retries.current+1):0;
             const next={...v,recoveryChecks:retries.current,waitingForWindow};
-            active.current=next;setView(next);setFault('');
+            active.current=next;if(v.tabId!=null)setPanelTab(v.tabId);if(v.tabId!=null&&(v.roomKey||v.screen==='chat'&&v.capture?.visible&&!v.roomBlocked)){const id=v.tabId;setLeftRooms(old=>{if(!old.has(id))return old;const next=new Set(old);next.delete(id);return next;});}setView(next);setFault('');
             if(force){manualScope.current=scope;setNote(v.manualCollectedAt!=null?'수동 재수집 완료 · '+stamp(v.manualCollectedAt):'수동 재수집 실패 · 현재 프레임을 확인할 수 없습니다.');}
           }
         }
@@ -154,7 +154,7 @@ export function App({product=false}:{product?:boolean}={}) {
       finally{if(inFlight.current===e){inFlight.current=null;if(alive.current)setReading(false);}}
     };
     line.current=line.current.then(run,run);
-  },[]);
+  },[product]);
   // 미연결/일시 정지로 조회가 멎은 열린 패널에서도 만료된 과거 후보를 계속 표시하지 않는다.
   const recent=parseReview(view?.recentCandidate);
   useEffect(()=>{
@@ -178,11 +178,13 @@ export function App({product=false}:{product?:boolean}={}) {
   useEffect(()=>{
     alive.current=true;refresh();
     function changed(){probeEpoch.current++;setTitleDiag('');setProtect('');setMembership('');retries.current=0;epoch.current++;inFlight.current=null;active.current=null;setView(null);setFault('');setNote('');setReading(false);if(!document.hidden)refresh();}
-    const updated=(id:number,info:chrome.tabs.TabChangeInfo)=>{if(id===active.current?.tabId&&(info.status||info.url))changed();};
+    const updated=(id:number,info:chrome.tabs.TabChangeInfo)=>{
+      if(product&&info.url){try{const u=new URL(info.url);if(u.origin!=='https://zeta-ai.io'||['/','/ko','/ko/'].includes(u.pathname))setLeftRooms(old=>new Set(old).add(id));}catch{/* 주소 미확인은 이탈 근거가 아니다. */}}
+      if(id===active.current?.tabId&&(info.status||info.url))changed();};
     let ownerWindow:number|undefined,disposed=false,lastFocus:number|undefined;
     void chrome.windows.getCurrent().then(w=>{if(!disposed)ownerWindow=w.id;}).catch(()=>{});
-    const activated=(info:chrome.tabs.TabActiveInfo)=>{if(ownerWindow===undefined || info.windowId===ownerWindow)changed();};
-    const removed=(id:number)=>{if(active.current?.tabId===id)changed();};
+    const activated=(info:chrome.tabs.TabActiveInfo)=>{if(ownerWindow===undefined || info.windowId===ownerWindow){setPanelTab(info.tabId);changed();}};
+    const removed=(id:number)=>{setLeftRooms(old=>new Set(old).add(id));setPanelTab(old=>old===id?null:old);if(active.current?.tabId===id)changed();};
     const visibility=()=>changed();
     const surface=()=>{if(!document.hidden && !active.current?.observing&&!active.current?.menuPending)changed();};
     const focus=(id:number)=>{const previous=lastFocus;lastFocus=id;
@@ -196,7 +198,7 @@ export function App({product=false}:{product?:boolean}={}) {
       chrome.tabs.onRemoved.removeListener(removed);window.removeEventListener('focus',surface);window.removeEventListener('pageshow',surface);
       chrome.tabs.onActivated.removeListener(activated);chrome.tabs.onUpdated.removeListener(updated);
       chrome.windows.onFocusChanged.removeListener(focus);document.removeEventListener('visibilitychange',visibility);};
-  },[refresh]);
+  },[refresh,product]);
   useEffect(()=>{
     if(product&&!developer)return;
     void reload();
@@ -206,14 +208,15 @@ export function App({product=false}:{product?:boolean}={}) {
   },[product,developer,reload]);
   useEffect(()=>{
     const retry=needsRecheck(view) && retries.current>0 && retries.current<RECOVERY_CHECKS;
-    if((!view?.observing&&!retry&&!view?.loadingGap&&!view?.menuPending)||busy||reading||document.hidden)return;
+    const productIdle=product&&!view?.waitingForWindow&&(!view||!view.observationIntent||view.observationStatus!=='paused'&&view.recoveryChecks!==RECOVERY_CHECKS);
+    if((!view?.observing&&!retry&&!view?.loadingGap&&!view?.menuPending&&!productIdle)||busy||reading||document.hidden)return;
     const e=epoch.current;
-    const timer=window.setTimeout(()=>{if(epoch.current===e && !locked.current)refresh();},view?.loadingGap&&retries.current>=RECOVERY_CHECKS?6000:1800);return ()=>clearTimeout(timer);
-  },[view,busy,reading,refresh]);
+    const timer=window.setTimeout(()=>{if(epoch.current===e && !locked.current)refresh();},view?.loadingGap&&retries.current>=RECOVERY_CHECKS?6000:productIdle&&!view?.observing&&!retry&&!view?.menuPending?6000:1800);return ()=>clearTimeout(timer);
+  },[view,busy,reading,refresh,product]);
   // 이벤트 누락 대비: 보이는 대기 패널만 초기에 한 번, 이후 12초 간격으로 창/탭 메타데이터를 확인한다.
   // 빠른 재확인 이후에는 활성 탭임을 확인했을 때만 낮은 빈도로 다시 표집한다.
   useEffect(()=>{
-    if(!view?.observationIntent || !(view.waitingForWindow || view.recoveryChecks===RECOVERY_CHECKS) || busy || reading || document.hidden)return;
+    if(!(view?.observationIntent||product&&view?.waitingForWindow) || !(view.waitingForWindow || view.recoveryChecks===RECOVERY_CHECKS) || busy || reading || document.hidden)return;
     const e=epoch.current,target=view.tabId;
     let disposed=false,timer:number,unverified=0;
     const valid=()=>!disposed && alive.current && e===epoch.current && !document.hidden && !locked.current;
@@ -237,7 +240,7 @@ export function App({product=false}:{product?:boolean}={}) {
     const recentlyProbed=lastFocusProbe.current!==null && Date.now()-lastFocusProbe.current<12_000;
     timer=window.setTimeout(()=>{void check();},view.waitingForWindow && !recentlyProbed?1800:12_000);
     return ()=>{disposed=true;clearTimeout(timer);};
-  },[view,busy,reading,refresh]);
+  },[view,busy,reading,refresh,product]);
   async function action(fn:(e:number)=>Promise<void>,failure:string,urgent=false) {
     if(locked.current)return;locked.current=true;setBusy(true);setNote('');
     const e=++epoch.current;inFlight.current=null;
@@ -262,7 +265,7 @@ export function App({product=false}:{product?:boolean}={}) {
     <select value={id} onChange={e=>{setId(e.target.value);showResult(null);}}><option value="">스냅샷 선택</option>
       {items.map(s=><option value={s.id} key={s.id}>{s.name} · {stamp(s.createdAt)}</option>)}</select></label>;
   const details=result&&items.some(s=>s.id===result.a)&&items.some(s=>s.id===result.b)?result.v:null;
-  if(product&&!developer)return <Product view={view} busy={busy||reading} refresh={()=>refresh(true)} toggle={()=>tabAction('toggle')} diagnostics={()=>setDeveloper(true)} warning={fault}/>;
+  if(product&&!developer)return <Product view={view} panelTab={panelTab} leftRoom={panelTab!=null&&leftRooms.has(panelTab)} busy={busy||reading} refresh={()=>refresh(true)} toggle={()=>tabAction('toggle')} diagnostics={()=>setDeveloper(true)} warning={fault}/>;
   return <main>{product&&<button onClick={()=>setDeveloper(false)}>이야기 트리로 돌아가기</button>}<header><small>ZETA BRANCH / LOCAL</small><h1>분기 관찰 도구</h1></header>
     <nav role="tablist" aria-label="진단 화면">{tabs.map((t,i)=><button key={t} role="tab" id={'tab-'+i} aria-controls="content" aria-selected={tab===t} tabIndex={t===tab?0:-1}
       onClick={()=>{choose(t);confirm(null);setNote('');}} onKeyDown={e=>{const j=e.key==='ArrowRight'?(i+1)%4:e.key==='ArrowLeft'?(i+3)%4:e.key==='Home'?0:e.key==='End'?3:-1;

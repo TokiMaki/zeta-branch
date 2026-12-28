@@ -1,3 +1,4 @@
+import {sameCopiedAnswer} from './answer';
 import {compareSnapshots} from './compare';
 import type {FrameCapture,Row,Screen} from '../message/model';
 
@@ -68,12 +69,15 @@ export const branchShapes=['middle','observed-tail','diverged','unknown'] as con
 export const decisions=['direct-candidate','indirect-candidate','indirect-tail-candidate','no-anchor','anchor-conflict','root-changed','navigation',
   'no-replacement','limited','ambiguous-anchor','anchor-missing','anchor-text','gap','prefix-text','few-texts','id-evidence','shape'] as const;
 export type Decision=typeof decisions[number];
+export const alignmentOutcomes=['no-anchor','duplicate','same-position','few','order','offset','not-tail','window','id','answer','contradiction','matched'] as const;
+type Alignment={outcome:typeof alignmentOutcomes[number];hits:number;ordered:number;anchorHits:number;mapped:number|null;offset:number|null;consistent:boolean};
 export interface GapStats {
+  alignment?:Alignment; initial?:{range:Range;same:number;hits:number;ordered:number;changed:boolean};
   before:Range; after:Range; anchor:number|null; pairs:number; matches:number; conflicts:number; replaced:number; unknown:number;
   missing:number; missingIndices:number[]; special:number; rechecked:boolean;
 }
 export interface BranchComparison {
-  confirmed?:boolean; waitingEvidence?:boolean; gapStats?:GapStats;
+  mappedAnchor?:number;confirmed?:boolean; short?:true; waitingEvidence?:boolean; gapStats?:GapStats;
   // v3 내보내기의 기존 전체 집계와 구분되는 기준점까지의 교집합 진단.
   commonRange:Range; commonPairs:number; commonTextMatches:number; commonIdChanges:number; decision:Decision;
   branchShape?:typeof branchShapes[number]; requiresConfirmation?:boolean;
@@ -84,7 +88,7 @@ export interface BranchComparison {
   repeatedAnchor:boolean; candidate:boolean; changed:boolean;
 }
 export interface BranchAttemptView {
-  userConfirmed?:boolean; recoveryStop?:'time-limit'|'retry-limit'|'window-changed';rightClickVerified?:boolean;alias:number; at:number; sourceStatus:SourceStatus; sourceScreen:Screen; commandScope:BranchScope;
+  userConfirmed?:boolean; shortConfirmed?:true; recoveryStop?:'time-limit'|'retry-limit'|'window-changed';rightClickVerified?:boolean;alias:number; at:number; sourceStatus:SourceStatus; sourceScreen:Screen; commandScope:BranchScope;
   anchorIndex:number|null; link:LinkEvidence; sourceRange:Range; sourceCollectedAt:number|null; sourceIdCount:number;
   effectiveAnchorIndex?:number|null; anchorEvidence?:AnchorEvidence;
   indirectRowIndex?:number|null; comparison:BranchComparison|null; screenChanged:boolean; blockedByNavigation:boolean;
@@ -96,7 +100,34 @@ function sourceRow(sample:BranchSample|null,sig:BranchSignal){
 }
 function knownId(r:Row){return r.normalized && !!r.idHash;}
 function knownText(r:Row){return r.textLength>0 && !!r.textHash;}
-export function compareBranch(source:BranchSample,after:BranchSample,anchor:number|null,evidence:AnchorEvidence=anchor===null?'none':'direct',blocked=false,pairedRightClick=false,confirmed=false):BranchComparison {
+// 관찰 가능한 처음부터 이어진 한두 정상 행만 허용한다. 0행, 잘린/가상 중간 구간, 미확인 ID는 근거가 아니다.
+export function shortWindow(s:BranchSample){
+  const rows=s.capture.rows,normal=rows.filter(r=>!r.special);
+  return !s.limited&&!!s.range&&s.range[0]<=1&&rows.every((r,i)=>r.index===s.range![0]+i)&&normal.length>=1&&normal.length<=2&&
+    normal.every(r=>knownId(r)&&knownText(r))&&new Set(normal.map(r=>r.idHash)).size===normal.length&&
+    new Set(normal.map(r=>r.textHash)).size===normal.length&&!!s.capture.contextHash;
+}
+// 원문은 보관하지 않는다. 동일한 본문 지문과 길이가 양쪽에서 유일한 행만 정렬한다.
+function orderedPast(left:Row[],right:Row[],anchor:number){
+  const sig=(r:Row)=>JSON.stringify([r.textHash,r.textLength]);
+  const groups=(rows:Row[])=>{const out=new Map<string,Row[]>();for(const r of rows)if(knownText(r)){const k=sig(r);out.set(k,[...(out.get(k)??[]),r]);}return out;};
+  const a=groups(left),b=groups(right),at=left.find(r=>r.index===anchor),anchors=at?(b.get(sig(at))??[]):[];
+  const pairs=left.filter(r=>r.index<=anchor&&a.get(sig(r))?.length===1&&b.get(sig(r))?.length===1).map(r=>[r.index,b.get(sig(r))![0].index]);
+  const tails:number[]=[];for(const [,j] of pairs){const k=tails.findIndex(v=>v>=j);if(k<0)tails.push(j);else tails[k]=j;}
+  const mapped=anchors.length===1?anchors[0].index:null,offset=mapped===null?null:mapped-anchor;
+  const consistent=offset!==null&&pairs.length>=3&&pairs.every(([i,j])=>j-i===offset);
+  const stats:Alignment={outcome:'no-anchor',hits:pairs.length,ordered:tails.length,anchorHits:anchors.length,mapped,offset,consistent};
+  const complete=(rows:Row[],g:Map<string,Row[]>)=>rows.every((r,i)=>knownText(r)&&knownId(r)&&!r.special&&(!i||r.index===rows[i-1].index+1)&&g.get(sig(r))?.length===1);
+  stats.outcome=anchors.length>1||at&&a.get(sig(at))!.length>1?'duplicate':offset===null?'no-anchor':offset===0?'same-position':pairs.length<3?'few':tails.length!==pairs.length?'order':
+    !consistent?'offset':mapped!==right.at(-1)?.index?'not-tail':!complete(left,a)||!complete(right,b)?'window':
+    new Set([...left,...right].map(r=>r.idHash)).size!==left.length+right.length?'id':'matched';
+  if(stats.outcome!=='matched'||offset===null)return {stats};
+  const start=Math.max(left[0].index,right[0].index-offset);
+  if(pairs.length!==anchor-start+1||pairs[0][0]!==start||right.some(r=>{const original=a.get(sig(r))?.[0];return original&&original.index!==r.index-offset;})){stats.outcome='contradiction';return {stats};}
+  if(pairs.some(([i,j])=>{const l=left.find(r=>r.index===i)!,r=right.find(r=>r.index===j)!;return !sameCopiedAnswer(l,r);})){stats.outcome='answer';return {stats};}
+  return {stats,start,mapped:mapped!};
+}
+export function compareBranch(source:BranchSample,after:BranchSample,anchor:number|null,evidence:AnchorEvidence=anchor===null?'none':'direct',blocked=false,pairedRightClick=false,confirmed=false,shortConfirmed=false,keyedAlignment=false):BranchComparison {
   const a=source.capture,b=after.capture,left=a.rows.filter(r=>!r.special),right=b.rows.filter(r=>!r.special);
   const old=left.find(r=>r.index===anchor),next=right.find(r=>r.index===anchor);
   const comparison=compareSnapshots({id:'A',name:'',capture:a,createdAt:a.collectedAt},{id:'B',name:'',capture:b,createdAt:b.collectedAt});
@@ -160,7 +191,7 @@ export function compareBranch(source:BranchSample,after:BranchSample,anchor:numb
     let start=commonRange[0];
     for(const n of [...observed,commonRange[1]+1]){for(let k=start;k<n&&missingIndices.length<12;k++)missingIndices.push(k);if(missingIndices.length===12)break;start=n+1;}
   }
-  const conflicts=common.filter(d=>d.textMatch===false).length+leftCommon.filter(r=>rightCommon.some(n=>n.index===r.index&&knownText(n)&&knownText(r)&&n.textLength!==r.textLength&&n.textHash===r.textHash)).length;
+  const conflicts=common.filter(d=>d.textMatch===false).length+leftCommon.filter(r=>rightCommon.some(n=>n.index===r.index&&knownText(n)&&knownText(r)&&n.textHash===r.textHash&&!sameCopiedAnswer(r,n))).length;
   const unknown=common.filter(d=>d.idMatch===null).length;
   const gapStats:GapStats={before:source.range,after:after.range,anchor,pairs:commonPairs,matches:commonTextMatches,conflicts,replaced:commonIdChanges,unknown,missing,missingIndices,special:special.size,rechecked:false};
   let waitingEvidence=false;
@@ -177,13 +208,35 @@ export function compareBranch(source:BranchSample,after:BranchSample,anchor:numb
     }else if(!shape)decision='shape';
     else decision=indirect?(left.at(-1)?.index===anchor?'indirect-tail-candidate':'indirect-candidate'):'direct-candidate';
   }
+  // 이 경로는 등록 UUID로 검증한 출발의 실제 사용자 확정에만 호출된다.
+  // 비교 후보는 아직 저장 권한이 아니며, 새 목적지 UUID/문서와 독립 표본을 나중에 결속해야 한다.
+  const short=shortConfirmed&&explicit&&shortWindow(source)&&shortWindow(after);
+  if(short){
+    const prefix=left.filter(r=>r.index<=anchor!),expected=a.rows.filter(r=>r.index<=anchor!);
+    const samePrefix=expected.length===b.rows.length&&expected.every((r,i)=>r.index===b.rows[i].index&&r.special===b.rows[i].special);
+    if(repeatedAnchor||conflicts||right.some(r=>knownId(r)&&oldIds.has(r.idHash)))waitingEvidence=false;
+    else if(!samePrefix||right.at(-1)?.index!==anchor){
+      decision=!next?'anchor-missing':'shape';waitingEvidence=!next;
+    }else if(!next||anchorTextMatch!==true||!knownId(old!)||prefix.length!==commonPairs||right.length!==commonPairs||commonPairs<1||
+      commonIdChanges!==commonPairs||commonTextMatches!==commonPairs||unknown!==0||missing!==0){decision='id-evidence';waitingEvidence=false;}
+    else{decision=indirect?(left.at(-1)?.index===anchor?'indirect-tail-candidate':'indirect-candidate'):'direct-candidate';waitingEvidence=false;}
+  }
+  if(explicit&&!shortConfirmed&&anchor!==null){
+    const alignment=orderedPast(left,right,anchor);gapStats.alignment=alignment.stats;
+    if(keyedAlignment&&alignment.start!==undefined&&alignment.mapped!==undefined&&source.capture.rows.length===left.length&&after.capture.rows.length===right.length){
+      const count=alignment.stats.hits,tail=left.at(-1)?.index===anchor;
+      return {confirmed:true,mappedAnchor:alignment.mapped,waitingEvidence:false,gapStats,commonRange:[alignment.start,anchor],commonPairs:count,commonTextMatches:count,commonIdChanges:count,
+        decision:indirect?(tail?'indirect-tail-candidate':'indirect-candidate'):'direct-candidate',branchShape:tail?'observed-tail':'middle',requiresConfirmation:true,anchorIncluded:true,anchorTextMatch:true,textMatches:comparison.textMatches,idMatches:comparison.idMatches,idMismatches,pairedUnknownIds:0,sourceUnknownIds:0,afterUnknownIds:0,
+        unobservedBefore:comparison.onlyA.length,unobservedAfter:comparison.onlyB.length,rangeBefore:source.range,rangeAfter:after.range,firstMismatchAfter,documentChanged,frameChanged,rootChanged,contextChanged,limited,repeatedAnchor:false,candidate:true,changed:true};
+    }
+  }
   const candidate=decision==='direct-candidate' || decision==='indirect-candidate' || decision==='indirect-tail-candidate';
   const branchShape=!candidate?'unknown':explicit?(left.at(-1)?.index===anchor?'observed-tail':'middle'):shortening?'middle':sameTailWindow?'observed-tail':'diverged';
   const changed=rootChanged || documentChanged || frameChanged || contextChanged || idMismatches>0 ||
     comparison.details.some(d=>d.textMatch===false) || comparison.onlyA.length>0 || comparison.onlyB.length>0 ||
     (comparison.alignment==='undetermined' && (source.range?.[0]!==after.range?.[0] || source.range?.[1]!==after.range?.[1]));
   // 정렬 불가일 때 상대편의 삭제·누락이라고 세지 않고 각 표본의 미대응 행만 표시한다.
-  return {confirmed:explicit,waitingEvidence,gapStats,commonRange,commonPairs,commonTextMatches,commonIdChanges,decision,branchShape,requiresConfirmation:candidate,anchorIncluded,anchorTextMatch,textMatches:comparison.textMatches,idMatches:comparison.idMatches,idMismatches,pairedUnknownIds,
+  return {confirmed:explicit,...(short&&candidate?{short:true as const}:{}),waitingEvidence,gapStats,commonRange,commonPairs,commonTextMatches,commonIdChanges,decision,branchShape,requiresConfirmation:candidate,anchorIncluded,anchorTextMatch,textMatches:comparison.textMatches,idMatches:comparison.idMatches,idMismatches,pairedUnknownIds,
     sourceUnknownIds:left.filter(r=>!knownId(r)).length,afterUnknownIds:right.filter(r=>!knownId(r)).length,
     unobservedBefore:comparison.alignment==='undetermined'?left.length:comparison.onlyA.length,
     unobservedAfter:comparison.alignment==='undetermined'?right.length:comparison.onlyB.length,
@@ -196,7 +249,7 @@ function continuous(p:RecentRightClick,s:BranchSample|null){
     s.scope.session!==p.scope.session || s.capture.contextHash!==p.contextHash)return false;
   return s.capture.rows.some(r=>r.index===p.rowIndex && !r.special && (knownId(r)||p.idHash===null&&r.activeSlide&&s.range?.[1]===r.index) && r.idHash===p.idHash && r.textHash===p.textHash);
 }
-type Attempt={pendingAt?:number;rechecked?:boolean;view:BranchAttemptView;source:BranchSample|null;sealed:boolean;retry?:{first:BranchSample;checks:number;at:number}};
+type Attempt={alignedSample?:BranchSample;alignmentKey?:string;firstMismatch?:{sample:BranchSample;stats:GapStats};pendingAt?:number;rechecked?:boolean;view:BranchAttemptView;source:BranchSample|null;sealed:boolean;retry?:{first:BranchSample;checks:number;at:number}};
 function sameIncompleteWindow(first:BranchSample,next:BranchSample){
   const x=first.scope,y=next.scope,a=first.capture,b=next.capture;
   return x.root===y.root&&x.documentId===y.documentId&&x.frameId===y.frameId&&!!a.contextHash&&a.contextHash===b.contextHash&&
@@ -264,8 +317,10 @@ export class BranchObservation {
       sourceIdCount:source?.capture.rows.filter(knownId).length??0,comparison:null,screenChanged:false,blockedByNavigation:false}};
     this.phase='command-observed';
   }
-  confirm(at:number){const a=this.attempt;if(a&&!a.sealed&&a.view.at===at&&a.view.rightClickVerified)a.view.userConfirmed=true;}
-  accept(screen:Screen,after:BranchSample|null,now:number){
+  confirm(at:number,short=false){const a=this.attempt;if(a&&!a.sealed&&a.view.at===at&&a.view.rightClickVerified){a.view.userConfirmed=true;if(short&&a.source&&shortWindow(a.source))a.view.shortConfirmed=true;}}
+  matchesRoom(key:string){return !this.attempt?.alignmentKey||this.attempt.alignmentKey===key;}
+  alignmentRetry(){return this.attempt&&!this.attempt.sealed?this.attempt.firstMismatch:undefined;}
+  accept(screen:Screen,after:BranchSample|null,now:number,room?:string,forced=false,firstWindow=false){
     this.expire(now);
     if(this.recent && (screen!=='chat' || !continuous(this.recent,after)))this.recent=null;
     const a=this.attempt;
@@ -283,7 +338,31 @@ export class BranchObservation {
     }
     if(!after || after.capture.collectedAt<=v.at){this.phase='waiting-after';return;}
     if(!a.source || v.sourceStatus!=='fresh'){this.phase='insufficient';return;}
-    const c=compareBranch(a.source,after,v.effectiveAnchorIndex??null,v.anchorEvidence??'none',v.blockedByNavigation,v.rightClickVerified,v.userConfirmed);
+    const pending=a.firstMismatch;
+    if(pending){
+      const f=pending.sample,scope=f.scope,n=after.scope;
+      if(room!==a.alignmentKey||scope.root!==n.root||scope.frameId!==n.frameId||scope.documentId!==n.documentId||scope.session!==n.session||f.capture.contextHash!==after.capture.contextHash){
+        v.recoveryStop='window-changed';a.sealed=true;this.phase='insufficient';return;
+      }
+      if(!forced){this.phase='waiting-after';return;}
+      if(after.capture.collectedAt<=f.capture.collectedAt){v.recoveryStop='window-changed';a.sealed=true;this.phase='insufficient';return;}
+    }
+    const c=compareBranch(a.source,after,v.effectiveAnchorIndex??null,v.anchorEvidence??'none',v.blockedByNavigation,v.rightClickVerified,v.userConfirmed,v.shortConfirmed===true,!!room);
+    if(room&&c.candidate&&c.mappedAnchor!==undefined){a.alignmentKey=room;a.alignedSample=after;}
+    const g=c.gapStats;
+    if(pending&&g){
+      const rows=pending.sample.capture.rows;
+      g.initial={range:pending.stats.after,same:pending.stats.matches,hits:pending.stats.alignment?.hits??0,ordered:pending.stats.alignment?.ordered??0,changed:!sameIncompleteWindow(pending.sample,after)};
+      a.rechecked=true;
+      // 동일 ID의 내용이 뒤바뀌거나 범위가 쪼개진 별도 후보는 과도기 교체로 승격하지 않는다.
+      const unsafe=after.capture.rows.some(n=>rows.some(o=>o.idHash===n.idHash&&(o.index!==n.index||o.textHash!==n.textHash||o.textLength!==n.textLength||o.activeSlide!==n.activeSlide||o.slideCount!==n.slideCount)));
+      if(unsafe||!c.candidate){c.candidate=false;c.requiresConfirmation=false;c.waitingEvidence=false;c.decision=unsafe?'id-evidence':c.decision;v.comparison=c;g.rechecked=true;a.sealed=true;this.phase='insufficient';return;}
+      a.firstMismatch=undefined;
+    }else if(firstWindow&&room&&g&&c.confirmed&&!v.shortConfirmed&&!c.candidate&&c.decision==='anchor-text'&&g.alignment?.hits===0&&g.pairs>=3&&!g.matches&&g.pairs===g.replaced&&!g.unknown&&!g.special&&!g.missing&&
+      g.anchor!==null&&g.after&&g.after[1]>g.anchor&&after.capture.contextHash&&after.capture.rows.every(r=>!r.special&&knownId(r)&&knownText(r))&&new Set(after.capture.rows.map(r=>r.textHash)).size===after.capture.rows.length&&
+      new Set([...a.source.capture.rows,...after.capture.rows].map(r=>r.idHash)).size===a.source.capture.rows.length+after.capture.rows.length){
+      a.firstMismatch={sample:after,stats:g};a.alignmentKey=room;c.waitingEvidence=true;
+    }
     v.screenChanged ||= c.documentChanged || c.frameChanged || c.contextChanged;
     if(a.pendingAt!==undefined&&after.capture.collectedAt>a.pendingAt)a.rechecked=true;
     if(c.gapStats)c.gapStats.rechecked=!!a.rechecked;
@@ -304,10 +383,15 @@ export class BranchObservation {
     }
   }
   // 명령 시점 표본은 현재 후보의 일시적인 등록 근거로만 제공한다.
-  matchesCurrent(s:BranchSample|null){
+  matchesCurrent(s:BranchSample|null,forced=false){
     const a=this.attempt,v=a?.view;if(!s||!a?.source||!v?.comparison?.candidate||v.blockedByNavigation)return false;
-    const c=compareBranch(a.source,s,v.effectiveAnchorIndex??null,v.anchorEvidence??'none',v.blockedByNavigation,v.rightClickVerified,v.userConfirmed);
-    return c.candidate&&c.decision===v.comparison.decision&&c.branchShape===v.comparison.branchShape;
+    const c=compareBranch(a.source,s,v.effectiveAnchorIndex??null,v.anchorEvidence??'none',v.blockedByNavigation,v.rightClickVerified,v.userConfirmed,v.shortConfirmed===true,!!a.alignmentKey);
+    const g=v.comparison.gapStats,first=a.alignedSample;
+    if(forced&&first&&s.capture.collectedAt>first.capture.collectedAt&&g&&!g.initial&&c.gapStats){
+      const fresh=c.gapStats;g.initial={range:g.after,same:g.matches,hits:g.alignment?.hits??0,ordered:g.alignment?.ordered??0,changed:!sameIncompleteWindow(first,s)};
+      g.after=fresh.after;g.matches=fresh.matches;g.pairs=fresh.pairs;g.replaced=fresh.replaced;g.conflicts=fresh.conflicts;g.alignment=fresh.alignment;g.rechecked=true;
+    }
+    return c.mappedAnchor===v.comparison.mappedAnchor&&c.candidate&&c.decision===v.comparison.decision&&c.branchShape===v.comparison.branchShape;
   }
   // 리스 만료 시 아직 짝이 없는 입력은 폐기한다. 검증된 명령의 불변 출발 표본과는 별개다.
   disarm(){this.recent=null;}

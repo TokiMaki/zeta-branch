@@ -84,3 +84,21 @@ it('같은 목록의 실제 채팅 형제와 활성 답변 구조가 있는 누�
   host.firstElementChild!.remove();
   expect((await describeInteraction(path(host.querySelector('p')!),'chat','contextmenu'))?.row).toBeNull();
 });
+
+
+it('행 지문 계산이 느린 짧은 대화 fallback도 실제 우클릭 뒤 메뉴 입력 순서를 보존한다',async()=>{
+  const host=fixture('<div><div data-index="0" data-key="message-example-1700000000000-Ab12"><span>A</span></div><button>여기서부터 새로하기</button></div>');
+  let finish!:(digest:ArrayBuffer)=>void;
+  vi.stubGlobal('crypto',{subtle:{digest:()=>new Promise<ArrayBuffer>(resolve=>{finish=resolve;})}});
+  const sent=vi.fn(),pair=vi.fn(),add=vi.spyOn(document,'addEventListener'),reader=new BranchSignalReader(document,'chat',sent,{read:()=>null,pair});
+  try{
+    reader.arm('live',8000);
+    const input=(kind:string,el:Element)=>(add.mock.calls.find(c=>c[0]===kind)![1] as EventListener)({type:kind,isTrusted:true,composedPath:()=>path(el)} as unknown as Event);
+    input('contextmenu',host.querySelector('span')!);input('click',host.querySelector('button')!);
+    await Promise.resolve();await Promise.resolve();expect(sent).not.toHaveBeenCalled();
+    finish(new Uint8Array(32).buffer);
+    await vi.waitFor(()=>expect(sent).toHaveBeenCalledTimes(2));
+    expect(sent.mock.calls.map(([s])=>[s.kind,s.seq])).toEqual([['contextmenu',1],['click',2]]);
+    expect(pair).not.toHaveBeenCalled(); // fallback이 감지하지 않은 신뢰 입력 쌍을 합성하지 않는다.
+  }finally{reader.disarm();vi.restoreAllMocks();vi.unstubAllGlobals();}
+});

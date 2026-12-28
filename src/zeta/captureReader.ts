@@ -4,14 +4,16 @@ export class CaptureReader<T> {
   private epoch = 0;
   private revision = 0;
   private recent: {value:T} | null = null;
+  // 요청에 의한 강제 재수집은 실제 DOM 변경이 아니다. 변경 통지가 없는 직전 입력용 표본만 별도로 유지한다.
+  private inputRecent: {value:T} | null = null;
   private pending: {revision:number; result:Promise<T>} | null = null;
   constructor(private capture:()=>Promise<T>, private observing:()=>boolean, private accept:(v:T)=>void) {}
-  current(){return this.observing()?this.recent?.value??null:null;}
-  invalidate() { this.revision++; this.recent=null; }
+  current(){return this.observing()?this.inputRecent?.value??null:null;}
+  invalidate() { this.revision++; this.recent=null; this.inputRecent=null; }
   reset() { this.epoch++; this.invalidate(); this.pending=null; }
   async read(force=false):Promise<T> {
     const epoch=this.epoch;
-    if(force) this.invalidate();
+    if(force){this.revision++;this.recent=null;}
     for(let attempt=0; attempt<4 && epoch===this.epoch; attempt++) {
       if(this.recent && this.observing()) return this.recent.value;
       let task=this.pending;
@@ -19,7 +21,7 @@ export class CaptureReader<T> {
         const revision=this.revision;
         const result=this.capture().then(value=>{
           if(epoch===this.epoch && revision===this.revision && this.observing()) {
-            this.accept(value); this.recent={value};
+            this.accept(value); this.recent={value};this.inputRecent={value};
           }
           return value;
         }).finally(()=>{if(this.pending?.result===result)this.pending=null;});

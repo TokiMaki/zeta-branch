@@ -30,3 +30,7 @@
 .tree .node:focus-visible .card,.tree .story-point:focus-visible .hit{stroke:#fff;stroke-width:3}
 .tree .map-tools{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:6px 8px;border-top:1px solid #383040}
 .tree .map-tools button{font-size:.8rem;min-height:30px;padding:3px 8px}.tree .map-tools button:nth-child(3){margin-left:auto}
+
+/* 전역 입력창의 크기가 체크박스에 적용되지 않게 한다. */
+.story label:has(>input[type="checkbox"]){display:flex;align-items:center;gap:8px}
+.story input[type="checkbox"]{flex:none;width:1.1rem;height:1.1rem;min-height:0;margin:0;padding:0;accent-color:#d5b2ff}

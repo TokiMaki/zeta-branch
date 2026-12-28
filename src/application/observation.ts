@@ -77,7 +77,7 @@ export class Observation {
     return {current,unique:this.known.size,min:indexes[0]??null,max:indexes.at(-1)??null,gaps};
   }
 }
-export type FrameInfo={frameId:number;documentId:string;screen:Screen;visible:boolean};
+export type FrameInfo={frameId:number;documentId:string;screen:Screen;visible:boolean;covered?:true};
 export const observationStates=['stopped','active','paused','reconnecting','unavailable'] as const;
 export type ObservationStatus=typeof observationStates[number];
 export const observationReasons=['window-not-focused','window-unverified','tab-not-active','stale-response','frame-unavailable'] as const;
@@ -88,7 +88,7 @@ export function needsRecheck(v:Dashboard|null){
     (v.observationIntent===undefined && v.observationStatus==='paused' && (v.observationReason==='stale-response' || v.observationReason==='tab-not-active')));
 }
 // 떠난 출발 문서의 마지막 표시를 연결할 때만 사용한다. 현재 프레임·입력·저장 증거가 아니다.
-export type Dashboard={displayOrigin?:{root:string;doc:string};menuPending?:boolean;loadingGap?:boolean;branchTrace?:import('../domain/branch/autoTrace').BranchTrace;autoSlot?:string;sceneRejectedIndex?:number;sceneSelection?:{proof:import('../product/scenes').Proof;at:number};productBinding?:import('../product/model').Binding;waitingForWindow?:boolean;observationReason?:ObservationReason;recoveryChecks?:number;observationIntent?:boolean;observationStatus?:ObservationStatus;recentCandidate?:import('../domain/branch/review').Review|null;newSession?:boolean;branch?:BranchView;manualCollectedAt?:number|null;tabId:number|null;screen:Screen;frames:FrameInfo[];selectedFrameId:number|null;capture:FrameCapture|null;observing:boolean;stats:Counts;events:RuntimeEvent[];warnings:string[]};
+export type Dashboard={branchInputReady?:true;branchRoomKey?:string;branchPending?:'pending'|'recovery';branchSource?:string;roomKey?:string;roomBlocked?:true;displayOrigin?:{root:string;doc:string};menuPending?:boolean;loadingGap?:boolean;branchTrace?:import('../domain/branch/autoTrace').BranchTrace;autoSlot?:string;sceneRejectedIndex?:number;sceneSelection?:{proof:import('../product/scenes').Proof;at:number};productBinding?:import('../product/model').Binding;waitingForWindow?:boolean;observationReason?:ObservationReason;recoveryChecks?:number;observationIntent?:boolean;observationStatus?:ObservationStatus;recentCandidate?:import('../domain/branch/review').Review|null;newSession?:boolean;branch?:BranchView;manualCollectedAt?:number|null;tabId:number|null;screen:Screen;frames:FrameInfo[];selectedFrameId:number|null;capture:FrameCapture|null;observing:boolean;stats:Counts;events:RuntimeEvent[];warnings:string[]};
 export function selectFrame(frames:FrameInfo[]):FrameInfo|null {
   const main=frames.find(f=>f.frameId===0 && f.visible);
   if(!main) return null;

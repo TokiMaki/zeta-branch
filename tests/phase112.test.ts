@@ -66,3 +66,14 @@ it('진단은 현재 안전 JSON에만 보이고 저장 및 기존 스냅샷 복
   expect(JSON.stringify(out)).not.toMatch(/private|unexportable/);
   expect(out.capture?.rows[0]).not.toHaveProperty('idDiagnostic');expect(JSON.stringify(out.snapshots)).not.toContain('hyphen');
 });
+
+
+it('요청 재수집 중 입력 표본은 유지하되 실제 DOM 무효화 뒤에는 즉시 폐기한다',async()=>{
+  let release!:(s:string)=>void;let count=0;
+  const r=new CaptureReader(()=>++count===1?Promise.resolve('verified'):new Promise<string>(resolve=>{release=resolve;}),()=>true,()=>{});
+  expect(await r.read()).toBe('verified');
+  const request=r.read(true);expect(r.current()).toBe('verified');
+  release('independent');expect(await request).toBe('independent');expect(r.current()).toBe('independent');
+  const changed=r.read(true);r.invalidate();expect(r.current()).toBeNull();
+  r.reset();release('old');expect(r.current()).toBeNull();await expect(changed).rejects.toThrow();
+});

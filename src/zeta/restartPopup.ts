@@ -21,6 +21,8 @@ function inspect(doc:Document){
     norm(cancel)!=='취소'||norm(confirm)!=='새로하기')return false;
   return {h,box,outer,cancel,confirm};
 }
+// 형태가 불명확한 같은 확인창도 활성 대화 위치를 부여하지 않는다.
+export const hasRestartSurface=(doc:Document)=>inspect(doc)!==null;
 // 리스가 열릴 때 이미 있던 창은 새 시도에 재사용하지 않는다. 사용자의 즉시 입력이
 // background의 의도 통지보다 앞서더라도 같은 문서의 짧은 이력만 재생한다.
 export class RestartPopupReader {

@@ -1,44 +1,125 @@
 import type {ContinueShape} from '../zeta/continueGate';
 import type {Dashboard} from '../application/observation';
 import type {Book} from './model';
-import {compareMarks,evidence,type Mark} from './identity';
+import {compareMarks,evidence,sameShortMarks,digest,type Mark} from './identity';
 import {locate} from './scenes';
 export const LIMIT=24,SCAN_TIME=120000,ARRIVAL_TIME=60000,SAMPLE_GAP=750,WAIT_PREVIEW=7500;
 export type Stage='title-working'|'title-submitted'|'title-review'|'title-confirmed'|'opening'|'manual-menu'|'manual-return'|'save-check'|'transition'|'finding'|'preview'|'found'|'waiting'|'moved'|'arrived'|'offscreen'|'changed'|'stopped';
-export type Status={verifyOnly?:boolean;nextPollMs?:number;elapsedMs?:number;searchMode?:'priority'|'sequential';sequentialPosition?:number;oldTitle?:string;newTitle?:string;stage:Stage;returnTrace?:import('../zeta/previewReturn').ReturnTrace;diagnostic?:import('../zeta/nativeNavigation').SafeSurface;reason?:string;count:number;shape?:ContinueShape};
+type PreviewFacts={ownNodeIds:number;ownSceneIds:number;otherNodeIds:number;otherSceneIds:number;allIncluded:boolean;ordered:boolean;uniformOffset:boolean;offsetBeyondOne:boolean;foreignCollision:boolean;initialReason:string};
+export type CandidateTrace=Partial<PreviewFacts>&{ordinal:number;targetCount:number;previewCount:number;commonIds:number;target:'same'|'different'|'uncertain';locate:'target'|'other'|'none';ambiguous:boolean;insufficient:boolean;otherInsufficient:boolean;partialCollision:boolean;shortApplied:boolean;decision:'sampling'|'target'|'different'|'unverified-skip'|'insufficient'|'collision'};
+export type FinalTrace={initialFrameDecision?:string;frameDecision?:string;iframeCount?:number;visibleIframes?:number;destinationBindings?:number;otherDocumentBindings?:number;duplicateDestination?:boolean;pendingOther?:boolean;unresolved?:number;roomCompetitors?:number;auxiliaryFrames?:number;finalFramesBound?:boolean;sourceNode:boolean;sourceTitle:boolean;destinationVerified:boolean;nativeButtonVerified:boolean;frameBound:boolean;frameConnected:boolean;competingFrame:boolean;roomContainsFrame:boolean;titleFramesBound:boolean;preservationReady:boolean;finalDecision:'manual'|'started';automatic:boolean;reason:string};
+export type TitleTrace={reason:string;started:boolean;submitted:boolean;submissionUncertain:boolean;targetBound:boolean;otherVisible:boolean;otherSameRoom:boolean;competing:boolean;skip:boolean;recheck:'pending'|'verified'|'blocked';stop:string};
+type JourneyTrace={titleTrace?:TitleTrace;candidateTrace?:CandidateTrace;finalTrace?:FinalTrace};
+export type Status=JourneyTrace&{verifyOnly?:boolean;nextPollMs?:number;elapsedMs?:number;searchMode?:'priority'|'sequential';sequentialPosition?:number;oldTitle?:string;newTitle?:string;stage:Stage;returnTrace?:import('../zeta/previewReturn').ReturnTrace;diagnostic?:import('../zeta/nativeNavigation').SafeSurface;reason?:string;count:number;shape?:ContinueShape};
 type Baseline={docs:string[];visible:string|null;marks:Mark[]};
 type Sample={doc:string;marks:Mark[];at:number};
-export type Run={syncNote?:string;sync?:{old:string;next:string;phase:'edit'|'submitted'|'verify-list'|'finish';refresh?:Sample;readinessChecks?:number};originNode?:string;originName?:string;firstSubmitted?:boolean;autoAttempt?:boolean;firstVerifyOnly?:boolean;firstFilled?:boolean;paused?:boolean;generation?:number;uncertain?:string;witness?:{screen:Dashboard['screen'];doc?:string;marks:Mark[]};saveTitle?:string;titleStep?:string;titleSubmittedAt?:number;verifyTitleOnly?:boolean;titleReturning?:boolean;titleBackArmed?:boolean;ordinalBase?:number;titleSession?:{old:string;next:string;active:boolean};manualAt?:number;nextRoot?:string;rebound?:boolean;priorRoot?:string;matchedMs?:number;sourcePosition?:number;titleHints?:string[];reviewTitle?:string;began?:number;searchMode?:'priority'|'sequential';token:string;root:string;checkpoint:string|null;target:string;window:number;since:number;until:number;
+export type Run=JourneyTrace&{subsetProof?:boolean;originFrame?:number;sourceMisses?:number;syncNote?:string;sync?:{old:string;next:string;phase:'edit'|'submitted'|'verify-list'|'finish';refresh?:Sample;readinessChecks?:number};originNode?:string;originName?:string;originRoomKey?:string;firstSubmitted?:boolean;autoAttempt?:boolean;firstVerifyOnly?:boolean;firstFilled?:boolean;paused?:boolean;generation?:number;uncertain?:string;witness?:{screen:Dashboard['screen'];doc?:string;marks:Mark[]};saveTitle?:string;titleStep?:string;titleSubmittedAt?:number;verifyTitleOnly?:boolean;titleReturning?:boolean;titleBackArmed?:boolean;ordinalBase?:number;titleSession?:{old:string;next:string;active:boolean;menuChecks?:number};manualAt?:number;nextRoot?:string;rebound?:boolean;priorRoot?:string;matchedMs?:number;sourcePosition?:number;titleHints?:string[];reviewTitle?:string;began?:number;searchMode?:'priority'|'sequential';token:string;root:string;checkpoint:string|null;target:string;window:number;since:number;until:number;
   count:number;phase:'pick'|'preview'|'arrive';base:Baseline|null;sample:Sample|null;pickedAt:number;found:Sample|null;preflight?:boolean;armed?:boolean;originDoc?:string;pendingReturn?:boolean;backClickedAt?:number;backStarted?:boolean;returnTrace?:import('../zeta/previewReturn').ReturnTrace;manualOpen?:boolean;menuClickedAt?:number;manualBack?:boolean;finalStarted?:boolean;pausedForDialog?:boolean;unknownDialog?:boolean;lastScroll?:number;shape?:ContinueShape};
 export const rootOf=(v:Dashboard)=>v.frames.find(f=>f.frameId===0&&f.visible)?.documentId;
 export const docOf=(v:Dashboard)=>v.frames.find(f=>f.frameId!==0&&f.frameId===v.selectedFrameId&&f.visible)?.documentId;
 const listOpen=(v:Dashboard)=>v.frames.some(f=>f.frameId===0&&f.visible&&f.screen==='saved-rooms');
 export function baseline(v:Dashboard):Baseline{return {docs:v.frames.filter(f=>f.frameId!==0).map(f=>f.documentId),
   visible:v.screen==='preview'?docOf(v)??null:null,marks:evidence(v.screen==='preview'?v.capture:null)};}
-function sameSample(a:Mark[],b:Mark[]){return a.length===b.length&&a.every((m,i)=>m.i===b[i].i&&m.h===b[i].h);}
+export function sameSample(a:Mark[],b:Mark[]){return a.length===b.length&&a.every((m,i)=>m.i===b[i].i&&m.h===b[i].h);}
+// 현재 방이나 분기 식별에는 사용하지 않는다. 책갈피와 노드에 중복 저장된 같은 근거는 한 번만 센다.
+function previewFacts(book:Book,target:string,c:Dashboard['capture'],marks:Mark[],global:ReturnType<typeof locate>){
+  // 저장/시간차 표본의 24행 한도 밖에도 타 소유자 ID나 내부 교체가 있는지 확인한다.
+  const full=c&&c.rows.length>marks.length?evidence(c,c.rows.length):marks;
+  const ids=new Set(full.map(m=>m.h)),own=new Map<string,number>(),foreign=new Set<string>(),expected=new Map<number,Set<string>>();
+  const node=book.plots.flatMap(p=>p.nodes).find(n=>n.id===target),reference=node?.marks??[];
+  const ownNode=new Set<string>(),ownScene=new Set<string>(),otherNode=new Set<string>(),otherScene=new Set<string>();
+  let consistent=true;
+  const gather=(m:Mark,id:string,scene:boolean)=>{
+    if(id===target){const hs=expected.get(m.i)??new Set<string>();hs.add(m.h);expected.set(m.i,hs);}
+    if(!ids.has(m.h))return;
+    if(id===target){
+      (scene?ownScene:ownNode).add(m.h);
+      if(own.has(m.h)&&own.get(m.h)!==m.i)consistent=false;
+      own.set(m.h,m.i);
+    }else{(scene?otherScene:otherNode).add(m.h);foreign.add(id);}
+  };
+  for(const p of book.plots){
+    for(const n of p.nodes)for(const m of n.marks)gather(m,n.id,false);
+    for(const q of p.scenes){for(const m of q.witness)gather(m,q.node,true);gather({i:q.index,h:q.idHash},q.node,true);}
+  }
+  const allIncluded=ids.size>0&&own.size===ids.size,positions=full.map(m=>own.get(m.h)),offsets=full.flatMap(m=>own.has(m.h)?[m.i-own.get(m.h)!]:[]);
+  consistent=consistent&&positions.every(i=>i===undefined||expected.get(i)?.size===1);
+  const ordered=allIncluded&&consistent&&positions.every((v,j)=>v!==undefined&&(j===0||v>(positions[j-1]??Infinity)));
+  const uniformOffset=!!offsets.length&&offsets.every(x=>x===offsets[0]),offsetBeyondOne=offsets.some(x=>Math.abs(x)>1);
+  // 다른 방 하나만 명백하게 식별되면 정상적인 '다른 후보'이지 충돌이 아니다.
+  const foreignCollision=foreign.size>0&&(own.size>0||foreign.size>1||!global.id||!foreign.has(global.id));
+  const complete=c?.screen==='preview'&&c.visible&&c.rows.filter(r=>!r.special).length===full.length;
+  // 기존 정상 경로: 충분한 저장 ID가 같은 위치로 겹치고 과거 관측 범위 바깥만 더 보이는 경우.
+  // 내부 행의 교체나 뒤섞인 ID는 연장된 범위로 인정하지 않는다.
+  const knownPositions=[...expected.keys()],minKnown=Math.min(...knownPositions),maxKnown=Math.max(...knownPositions);
+  const anchoredExtension=global.id===target&&consistent&&offsets.length>=3&&uniformOffset&&!offsetBeyondOne&&
+    full.some(m=>!own.has(m.h))&&reference.length>=3&&
+    full.every(m=>own.has(m.h)||m.i-offsets[0]<minKnown||m.i-offsets[0]>maxKnown);
+  const accepted=complete&&marks.length>=3&&(ordered&&(full.length===marks.length||global.id===target)||anchoredExtension)&&!foreignCollision;
+  const initialReason=foreignCollision?'foreign-overlap':!own.size?'no-common-id':marks.length<3?'short-sample':
+    !complete?'incomplete-sample':anchoredExtension?'strict-match':!allIncluded?'mixed-ids':!ordered?'order-conflict':global.id===target?'strict-match':
+    !uniformOffset?'nonuniform-offset':offsetBeyondOne?'offset-limit':'strict-uncertain';
+  const facts:PreviewFacts={ownNodeIds:ownNode.size,ownSceneIds:ownScene.size,otherNodeIds:otherNode.size,otherSceneIds:otherScene.size,allIncluded,ordered,uniformOffset,offsetBeyondOne,foreignCollision,initialReason};
+  return {facts,accepted,common:own.size,fullCount:full.length,requireExact:accepted&&allIncluded&&(global.id!==target||reference.length!==full.length)};
+}
+// 일반 식별은 완화하지 않는다. 이 이동 요청에 한해 등록된 짧은 노드의 전체 ID/위치를 비교한다.
+export function journeyMatch(book:Book,target:string,c:Dashboard['capture'],short:boolean,preview=false){
+  const marks=evidence(c),normal=locate(book.plots,marks,preview);
+  const subset=preview?previewFacts(book,target,c,marks,normal):undefined;
+  const result=(id:string|null,ambiguous:boolean,insufficient:boolean)=>({id,ambiguous,insufficient,subset});
+  if(subset?.facts.foreignCollision)return result(null,true,false);
+  if(subset?.accepted)return result(target,false,false);
+  // 목적지 자체와의 부분 일치는 weak/ambiguous에 포함될 수 있지만 다른 소유자와의 충돌이 아니다.
+  if(subset&&subset.common>0&&marks.length>=3){
+    return result(null,false,true);
+  }
+  if(!short||!c||marks.length>2||!marks.length)return result(normal.id,normal.ambiguous,normal.insufficient);
+  const nodes=book.plots.flatMap(p=>p.nodes),n=nodes.find(q=>q.id===target);
+  if(!n||!digest(n.roomKey)||nodes.filter(q=>q.roomKey===n.roomKey).length!==1||
+    !sameShortMarks(n.marks,marks)||c.rows.filter(q=>!q.special).length!==marks.length||
+    (n.high??0)>marks.at(-1)!.i)return subset&&subset.common?result(null,false,true):result(normal.id,normal.ambiguous,normal.insufficient);
+  const conflict=nodes.some(q=>q.id!==target&&q.marks.some(m=>marks.some(v=>v.h===m.h)))||
+    book.plots.some(p=>p.scenes.some(sc=>sc.node!==target&&marks.some(m=>m.h===sc.idHash||sc.witness.some(w=>w.h===m.h))));
+  return conflict?result(null,true,false):result(target,false,false);
+}
+// 후보를 전체 저장소에서 명명할 필요는 없다. 목적지/그 책갈피에 대한 대조와 실제 소유 충돌만 분리한다.
+function candidateTrace(r:Run,book:Book,marks:Mark[],short:boolean,match:ReturnType<typeof journeyMatch>):CandidateTrace{
+  const nodes=book.plots.flatMap(p=>p.nodes),node=nodes.find(n=>n.id===r.target)!;
+  const scenes=book.plots.flatMap(p=>p.scenes),witnesses=[node.marks,...scenes.filter(q=>q.node===r.target).map(q=>q.witness)];
+  const ids=new Set(marks.map(m=>m.h)),common=new Set(witnesses.flat().filter(m=>ids.has(m.h)).map(m=>m.h));
+  const global=locate(book.plots,marks,true),results=witnesses.map(w=>compareMarks(w,marks,true)),shortApplied=short&&node.marks.length>0&&node.marks.length<=2&&marks.length<=2&&digest(node.roomKey);
+  const target=match.id===r.target?'same':results.includes('different')&&!common.size?'different':'uncertain';
+  const facts=match.subset?.facts;
+  return {ordinal:r.count,targetCount:node.marks.length,previewCount:match.subset?.fullCount??marks.length,commonIds:match.subset?.common??common.size,target,...facts,
+    locate:global.id===r.target?'target':global.id?'other':'none',ambiguous:global.ambiguous,insufficient:global.insufficient,
+    otherInsufficient:nodes.some(n=>n.id!==r.target&&compareMarks(n.marks,marks,true)==='uncertain'),
+    partialCollision:facts?.foreignCollision??false,shortApplied,decision:'sampling'};
+}
 type IO={valid:()=>Promise<boolean>;pick:(ordinal:number)=>Promise<string|null>;release:()=>Promise<void|boolean>;
   jump:(doc:string)=>Promise<'moved'|'arrived'|'offscreen'|'changed'|'unverified'>;live:()=>boolean;now:()=>number};
 export async function advance(r:Run,v:Dashboard,book:Book,io:IO):Promise<Status>{
-  const state=(stage:Stage,reason?:string):Status=>({stage,count:r.count,reason,...(stage==='found'&&r.shape?{shape:r.shape}:{})});
+  const state=(stage:Stage,reason?:string):Status=>({stage,count:r.count,reason,candidateTrace:r.candidateTrace,finalTrace:r.finalTrace,...(stage==='found'&&r.shape?{shape:r.shape}:{})});
   const stop=(why:string)=>state('stopped',why),now=io.now(),marks=evidence(v.capture),doc=docOf(v);
   if(now>=r.until||!io.live())return stop('요청 시간이 지났거나 취소됐어요.');
   if(rootOf(v)!==r.root)return stop('탭 또는 상위 문서가 바뀌었어요.');
   const owner=book.plots.find(p=>p.nodes.some(n=>n.id===r.target)&&(r.checkpoint===null||p.scenes.some(s=>s.id===r.checkpoint&&s.node===r.target)));
   if(!owner||!owner.nodes.some(n=>n.id===r.target))return stop('기록이 바뀌었어요.');
+  const short=!!r.originNode&&r.preflight===true&&r.checkpoint===null&&!r.reviewTitle;
+  const match=journeyMatch(book,r.target,v.capture,short,v.screen==='preview');
   if(r.phase==='arrive'){
-    if(v.screen==='preview'&&doc&&r.found&&doc===r.found.doc&&locate(book.plots,marks,true).id===r.target)return r.pausedForDialog?stop('확인창이 닫혔지만 전환되지 않았어요. 이어하기를 다시 누르지 않아요.'):state(r.finalStarted?'transition':'found');
+    if(v.screen==='preview'&&doc&&r.found&&doc===r.found.doc&&match.id===r.target)return r.pausedForDialog?stop('확인창이 닫혔지만 전환되지 않았어요. 이어하기를 다시 누르지 않아요.'):state(r.finalStarted?'transition':'found');
     if(v.screen==='loading'||v.screen==='unknown'||v.screen==='main')return state('waiting');
-    if(v.screen==='chat'&&r.manualAt!==undefined&&(!doc||marks.length<3))return state('waiting');
-    if(v.screen!=='chat'||listOpen(v)||!doc||locate(book.plots,marks).id!==r.target)return stop('도착 대화가 일치하지 않거나 근거가 부족해요.');
+    if(v.screen==='chat'&&r.manualAt!==undefined&&(!doc||!marks.length||marks.length<3&&match.id!==r.target))return state('waiting');
+    if(v.screen!=='chat'||listOpen(v)||!doc||match.id!==r.target)return stop('도착 대화가 일치하지 않거나 근거가 부족해요.');
     const result=await io.jump(doc);return result==='unverified'?stop('이동 직전 문서나 행을 확인할 수 없어요.'):state(result);
   }
   if((!listOpen(v)&&r.phase!=='preview')||!await io.valid()||!io.live())return stop('목록 구조가 바뀌었거나 직접 조작이 감지됐어요.');
   if(r.phase==='pick'){
     // 시작할 때 이미 대상 미리보기가 열려 있다면 다시 클릭하지 않고 현재 증거를 두 번 검증한다.
-    if(!r.count&&v.screen==='preview'&&doc&&locate(book.plots,marks,true).id===r.target){
+    if(!r.count&&v.screen==='preview'&&doc&&match.id===r.target){
       if(!r.sample||r.sample.doc!==doc||!sameSample(r.sample.marks,marks)){r.sample={doc,marks,at:now};return state('preview');}
       if(now-r.sample.at<SAMPLE_GAP)return state('preview');
-      r.found=r.sample;r.phase='arrive';r.until=now+ARRIVAL_TIME;
+      r.subsetProof=match.subset?.requireExact===true;r.found=r.sample;r.phase='arrive';r.until=now+ARRIVAL_TIME;
       if(await io.release()===false||!io.live())return stop('미리보기나 화면 구조가 바뀌었어요.');
       return state('found');
     }
@@ -57,11 +138,19 @@ export async function advance(r:Run,v:Dashboard,book:Book,io:IO):Promise<Status>
   // 숨겨져 있던 기존 문서, 부분 겹침, 같은 ID의 지연 응답은 자동으로 승격하지 않는다.
   if(r.base.docs.includes(doc)&&!(r.base.visible===doc&&compareMarks(r.base.marks,marks)==='different')){
     r.sample=null;return state('preview');}
-  if(marks.length<3){r.sample=null;return state('preview');}
+  const trace=r.candidateTrace=candidateTrace(r,book,marks,short,match);
+  if(marks.length<3&&match.id!==r.target){r.sample=null;if(now-r.pickedAt>=WAIT_PREVIEW){trace.decision=trace.partialCollision?'collision':'insufficient';return stop('현재 미리보기에서 고유한 메시지 근거가 충분하지 않아 자동 이동하지 않았어요.');}return state('preview');}
   if(!r.sample||r.sample.doc!==doc||!sameSample(r.sample.marks,marks)){r.sample={doc,marks,at:now};return state('preview');}
   if(now-r.sample.at<SAMPLE_GAP)return state('preview');
-  const identity=locate(book.plots,marks,true);
-  if(identity.ambiguous||identity.insufficient)return stop('후보의 안정 ID 근거가 부족하거나 겹쳐요.');
-  if(identity.id===r.target){r.found=r.sample;r.phase='arrive';r.until=now+ARRIVAL_TIME;if(await io.release()===false||!io.live())return stop('미리보기나 화면 구조가 바뀌었어요.');return state('found');}
+  const identity=match;
+  if(trace.partialCollision){trace.decision='collision';return stop('후보의 메시지 ID가 다른 등록 근거와 겹쳐 자동 이동하지 않았어요.');}
+  if(trace.commonIds>0&&identity.id!==r.target){trace.decision='insufficient';return stop('목적지와 일부 근거는 같지만 전체 메시지 순서와 일치를 확인하지 못했어요.');}
+  if(identity.id!==r.target&&trace.target!=='different'&&!identity.id){
+    if(now-r.pickedAt<WAIT_PREVIEW)return state('preview');
+    if(!r.preflight||marks.length<3){trace.decision='insufficient';return stop('목적지와 대조할 메시지 근거가 부족해요.');}
+    // 검증된 목록 복귀 경로만 허용한다. 확인되지 않은 후보를 목적지로 승격하지 않는다.
+    trace.decision='unverified-skip';
+  }else trace.decision=identity.id===r.target?'target':'different';
+  if(identity.id===r.target){r.subsetProof=match.subset?.requireExact===true;r.found=r.sample;r.phase='arrive';r.until=now+ARRIVAL_TIME;if(await io.release()===false||!io.live())return stop('미리보기나 화면 구조가 바뀌었어요.');return state('found');}
   r.phase='pick';r.pendingReturn=true;return state('finding');
 }

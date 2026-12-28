@@ -4,22 +4,22 @@ import {jumpScene,queryDashboard} from '../../application/panel';
 import {compareMarks,evidence} from '../../product/identity';
 import {nextTitle,type Book,type Op,type Plot} from '../../product/model';
 import {atRow,lastIndex,locate,nearby,nextCheckpoint,sameRow,type Proof,type Scene} from '../../product/scenes';
-import {Tree} from './Tree';
+import {Tree,type TreeCameraMemory} from './Tree';
 import {storyPath} from '../../product/path';
 
-type Props={book:Book;plot:Plot;view:Dashboard|null;current:string|null;displayCurrent?:string|null;selected:string;select:(id:string)=>void;find:(scene:Scene)=>void;save:(build:()=>Promise<Op>)=>Promise<boolean>;saving:boolean};
+type Props={book:Book;plot:Plot;view:Dashboard|null;current:string|null;displayCurrent?:string|null;displayTab?:number|null;cameraMemory?:TreeCameraMemory;selected:string;select:(id:string)=>void;find:(scene:Scene)=>void;save:(build:()=>Promise<Op>)=>Promise<boolean>;saving:boolean};
 type Action={kind:'add';node:string;doc:string;context:string|null;tab:number;proof:Proof}|{kind:'edit'|'drop';id:string}|
   {kind:'link';id:string;tab:number}|{kind:'confirm';id:string;tab:number;doc:string;context:string|null;marks:ReturnType<typeof evidence>;destination:string|null};
 const documentOf=(v:Dashboard|null)=>v?.frames.find(f=>f.frameId===v.selectedFrameId)?.documentId;
-export function Scenes({book,plot,view:v,current,displayCurrent=current,selected,select,find,save,saving}:Props){
+export function Scenes({book,plot,view:v,current,displayCurrent=current,displayTab,cameraMemory,selected,select,find,save,saving}:Props){
   const [applyTitle,wantTitle]=useState(false);
   const [action,setAction]=useState<Action|null>(null),[title,setTitle]=useState(''),[memo,setMemo]=useState(''),[notice,tell]=useState('');
   const node=plot.nodes.find(n=>n.id===current),sc=plot.scenes.find(s=>s.id===selected),doc=documentOf(v),tab=v?.tabId??null;
   const marks=evidence(v?.capture),observed=lastIndex(v?.capture),clicked=v?.sceneSelection?.proof;
   const point=/^(start|entry|fork):/.test(selected)?storyPath(plot).vertices.get(selected):undefined;
   const chosen=action&&'id' in action?plot.scenes.find(s=>s.id===action.id):undefined;
-  const prev=useRef(tab),latest=useRef({selected,tab,plot:plot.id});latest.current={selected,tab,plot:plot.id};
-  useEffect(()=>{if(prev.current!==tab){prev.current=tab;setAction(null);tell('');}},[tab]);
+  const prev=useRef({tab:displayTab??tab,current:displayCurrent}),latest=useRef({selected,tab,plot:plot.id});latest.current={selected,tab,plot:plot.id};
+  useEffect(()=>{const old=prev.current;const shown=displayTab??tab;prev.current={tab:shown,current:displayCurrent};if(old.tab!==shown||old.current!==displayCurrent&&action?.kind!=='link' ){setAction(null);tell('');}},[displayTab,displayCurrent]);
   function startAdd(proof:Proof|null){
     if(!proof||!node||!doc||tab===null||!v?.capture){tell('확인된 일반 메시지 ID와 활성 답변이 필요해요. 현재 보이는 행을 다시 확인하세요.');return;}
     setAction({kind:'add',node:node.id,doc,context:v.capture.contextHash,tab,proof});setTitle(nextCheckpoint(plot.scenes,node.id));setMemo('');tell('');
@@ -63,24 +63,24 @@ export function Scenes({book,plot,view:v,current,displayCurrent=current,selected
     }catch{tell('현재 탭과 대화를 확인할 수 없어 이동하지 않았어요.');}
   }
   return <>
-    <Tree plot={plot} current={plot.nodes.some(n=>n.id===displayCurrent)?displayCurrent:null} selected={selected} select={id=>{select(id);setAction(null);tell('');}}/>
+    <Tree plot={plot} cameraKey={(displayTab??tab)+':'+plot.id} cameraMemory={cameraMemory} current={plot.nodes.some(n=>n.id===displayCurrent)?displayCurrent:null} selected={selected} select={id=>{select(id);setAction(null);tell('');}}/>
     <div className="scene-tools"><button disabled={!node} onClick={()=>startAdd(observed===null?null:atRow(v?.capture,observed))}>책갈피 추가</button>
     </div>
     {node&&clicked&&<div className="mini">우클릭한 메시지 #{clicked.index} <button onClick={()=>startAdd(clicked)}>이 메시지를 책갈피로 저장</button></div>}
     {v?.sceneRejectedIndex!=null&&<p className="mini">우클릭한 #{v.sceneRejectedIndex} 행의 ID 또는 활성 답변을 확인할 수 없어 기록하지 않았어요.</p>}
-    {point&&<section className="surface scene-detail"><small>이야기 경로 · {plot.nodes.find(n=>n.id===point.lane)?.title}</small><h2>{point.label}</h2><p>{point.kind==='start'?'이 이야기 모음에 등록된 첫 분기예요.':point.kind==='entry'?'이 분기를 만든 출발 장면이에요. 같은 번호가 다른 대화에서 같은 장면임을 뜻하지 않아요.':'이 위치에서 다른 분기가 시작됐어요. 기록된 책갈피가 아니므로 장면 이동은 제공하지 않아요.'}</p></section>}
+    {point&&<section className="surface scene-detail"><small>이야기 경로 · {plot.nodes.find(n=>n.id===point.lane)?.title}</small><h2>{point.label}</h2><p>{point.kind==='start'?'이 이야기 모음에 등록된 첫 분기예요.':point.kind==='entry'?'이 분기를 만든 출발 장면이에요. 같은 번호가 다른 대화에서 같은 장면임을 뜻하지 않아요.':<>이 갈림길에서 이어지는 경로는 {point.alternatives}개예요. {point.projected?'연속 자동 분기의 같은 말단 위치를 함께 표시했어요. 실제 생성 관계는 각 이야기에서 확인할 수 있어요. ':''}책갈피가 아니므로 이 지점으로 직접 이동하지 않아요.</>}</p></section>}
     {sc&&<section className="surface scene-detail"><small>책갈피 · {plot.nodes.find(n=>n.id===sc.node)?.title} · #{sc.index}</small><h2>{sc.title}</h2>{sc.memo&&<p>{sc.memo}</p>}
       <div className="actions"><button disabled={tab===null} onClick={()=>void go(sc)}>이 책갈피로 이동</button><details><summary>연결 관리</summary><button disabled={tab===null} onClick={()=>link(sc)}>기존 이야기 연결</button></details>
       <button onClick={()=>{setTitle(sc.title);setMemo(sc.memo);setAction({kind:'edit',id:sc.id});}}>이름 및 메모 편집</button><button onClick={()=>setAction({kind:'drop',id:sc.id})}>책갈피 삭제</button></div></section>}
     {action&&<section className="surface scene-detail" aria-label="장면 작업">
-      {action.kind==='link'?<><h2>{chosen?.title}에서 연결</h2><p>제타 이어하기에서 연결할 저장 대화를 직접 여세요. 자동 감지가 없어도 목적 대화를 확인한 뒤 연결할 수 있어요.</p>{v?.productBinding&&chosen&&v.productBinding.anchor===chosen.index&&locate(book.plots,v.productBinding.source).id===chosen.node&&<p>자동 후보의 출발 분기와 번호가 일치해요. 실제 선택한 장면과 목적지도 직접 확인하세요.</p>}<button onClick={confirmLink}>열린 대화를 목적지로 확인</button></>:
+      {action.kind==='link'?<><h2>{chosen?.title}에서 연결</h2><p>제타 이어하기에서 연결할 저장 대화를 직접 여세요. 자동 감지가 없어도 목적 대화를 확인한 뒤 연결할 수 있어요.</p>{v?.productBinding&&chosen&&v.productBinding.anchor===chosen.index&&locate(book.plots,v.productBinding.source).id===chosen.node&&<p>자동 후보의 출발 분기와 번호가 일치해요. 실제 선택한 장면과 목적지도 직접 확인하세요.</p>}<button disabled={tab==null||!node} onClick={confirmLink}>열린 대화를 목적지로 확인</button></>:
        action.kind==='drop'?<><p>책갈피만 삭제합니다. 연결된 분기와 분기 번호, 실제 제타 대화는 남습니다.</p><button disabled={saving} onClick={()=>void submit()}>책갈피 삭제 확인</button></>:
        <><h2>{action.kind==='add'?'책갈피 기록':action.kind==='edit'?'책갈피 편집':'분기 연결 확인'}</h2>
        {action.kind==='add'&&<p>{action.proof.index===observed?'현재 관찰된 마지막 메시지':'선택한 메시지'} · #{action.proof.index}</p>}
        {action.kind==='confirm'&&<p>출발: {chosen?.title} (#{chosen?.index}) → {action.destination?plot.nodes.find(n=>n.id===action.destination)?.title:'새로 등록할 대화'}. {action.destination?'기존 부모 연결을 이 장면으로 재지정합니다.':'직접 확인한 관계로 저장합니다.'}</p>}
        {!(action.kind==='confirm'&&action.destination)&&<><label>{action.kind==='confirm'?'새 분기 이름':'책갈피 제목'}<input maxLength={80} value={title} onChange={e=>setTitle(e.target.value)}/></label><label>한 줄 메모 (선택)<input maxLength={240} value={memo} onChange={e=>setMemo(e.target.value)}/></label></>}
        {action.kind==='confirm'&&!action.destination&&<label><input type="checkbox" checked={applyTitle} onChange={e=>wantTitle(e.target.checked)}/>제타 저장 대화 제목에도 적용 (연결 확인을 누르면 이 분기의 실제 제타 제목을 입력한 이름으로 한 번 변경)</label>}
-       <button className="primary" disabled={saving} onClick={()=>void submit()}>{action.kind==='confirm'?'이 관계로 연결 확인':'책갈피 저장'}</button></>}
+       <button className="primary" disabled={saving||(action.kind==='confirm'||action.kind==='add')&&(!node||tab===null)} onClick={()=>void submit()}>{action.kind==='confirm'?'이 관계로 연결 확인':'책갈피 저장'}</button></>}
       <button disabled={saving} onClick={()=>setAction(null)}>취소</button></section>}
     {notice&&<p role="status">{notice}</p>}
   </>;

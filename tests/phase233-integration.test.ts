@@ -265,11 +265,11 @@ it.each([...labelModes,...containerModes,...dialogModes,...nestedModes,'success'
   try{
     const view=['edit-missing-top','edit-unbound-origin'].includes(mode)?{...v,frames:v.frames.filter(f=>f.frameId!==0)}:v;
     await act(async()=>root.render(createElement(Product,{view,busy:false,refresh:()=>{},toggle:()=>{},diagnostics:()=>{},warning:''})));
-    await click(editing?'이름 및 메모 편집':'기존 대화 연결');const form=host.querySelector('[aria-label="등록 및 편집"]')!;
-    if(editing){const field=form.querySelector('input')!;await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field,'분기 1');field.dispatchEvent(new Event('input',{bubbles:true}));});}else{const select=form.querySelector('select')!;await act(async()=>{select.value=book.plots[0].nodes[0].id;select.dispatchEvent(new Event('change',{bubbles:true}));});}
+    await click(editing?'이름 및 메모 편집':'현재 대화 등록');const form=host.querySelector('[aria-label="등록 및 편집"]')!;
+    {const field=form.querySelectorAll('input')[editing?0:1]!;await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field,'분기 1');field.dispatchEvent(new Event('input',{bubbles:true}));});}
     const check=form.querySelector<HTMLInputElement>('[type="checkbox"]')!;expect(check.checked).toBe(false);
     if(!unchecked)await act(async()=>check.click());
-    await click(editing?'저장':'분기 등록');if(mode==='stale-local'||mode==='edit-stale'){const b=parseBook(db[KEY]),p=b.plots[0],node=p.nodes.at(-1)!;db[KEY]=apply(b,{kind:'rename',plot:p.id,node:node.id,title:'다른 이름',titles:{pending:'다른 이름'}});}for(let i=0;i<19;i++){await act(async()=>{await vi.advanceTimersByTimeAsync(1200);});if(mode==='edit-cancel'&&states.includes('title-working')&&!requests.includes('saved-cancel'))await click('찾기 취소');if((p236||direct237)&&!exercised&&host.textContent?.includes('title-opener-manual')){
+    await click('저장');if(mode==='stale-local'||mode==='edit-stale'){const b=parseBook(db[KEY]),p=b.plots.at(-1)!,node=p.nodes.at(-1)!;db[KEY]=apply(b,{kind:'rename',plot:p.id,node:node.id,title:'다른 이름',titles:{pending:'다른 이름'}});}for(let i=0;i<19;i++){await act(async()=>{await vi.advanceTimersByTimeAsync(1200);});if(mode==='edit-cancel'&&states.includes('title-working')&&!requests.includes('saved-cancel'))await click('찾기 취소');if((p236||direct237)&&!exercised&&host.textContent?.includes('title-opener-manual')){
       exercised=true;let b=stage.querySelector<HTMLButtonElement>(p237?'header div:last-child button':'header button,nav button')!;
       const fire=(kind:'pointerdown'|'click',target:Element)=>{
         const isDown=kind==='pointerdown',physical=mode==='edit238-pen-false'?'pen':mode==='edit238-touch-false'?'touch':'mouse';
@@ -298,7 +298,8 @@ it.each([...labelModes,...containerModes,...dialogModes,...nestedModes,'success'
       if(p239||gestureOkay||['edit238-unsafe-menu','edit237-unsafe-actions','edit236-unsafe-menu','edit236-foreign-menu','edit236-unpaired-post'].includes(mode))b.click();
       if(mode==='edit236-foreign-menu'){const foreign=document.createElement('section');document.body.append(foreign);foreign.append(stage.querySelector('aside')!);}
     }else if(!p236&&manual&&!tally.open&&host.textContent?.includes('title-opener-manual')){const b=stage.querySelector<HTMLButtonElement>('button')!;for(const kind of ['pointerdown','click']){const listeners=listenerSpy.mock.calls.filter(([k])=>k===kind);for(const [,listener] of listeners.slice(-1))if(typeof listener==='function')listener.call(document,{type:kind,target:b,isTrusted:true} as unknown as Event);}b.click();}}
-    const node=parseBook(db[KEY]).plots[0].nodes.at(-1)!;
+    const finalBook=parseBook(db[KEY]),node=finalBook.plots.at(-1)!.nodes.at(-1)!;
+    if(!editing){expect(finalBook.plots).toHaveLength(2);expect(finalBook.plots[0]).toEqual(book.plots[0]);}
     expect(node.title).toBe((mode==='stale-local'||mode==='edit-stale')?'다른 이름':'분기 1');expect(requests.filter(s=>s==='saved-start')).toHaveLength(unchecked||mode==='edit-unbound-origin'?0:1);
     if(editing&&!unchecked&&mode!=='edit-unbound-origin')expect(starts).toEqual([expect.objectContaining({node:node.id,saveTitle:'분기 1',titleIntent:'checked-save'})]);
     expect(states).not.toContain('title-review');expect(host.textContent).not.toContain('이 대화의 제목 변경 승인');

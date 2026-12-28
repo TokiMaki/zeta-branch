@@ -4,15 +4,18 @@ import {branchCurve,currentRoute,storyPath,STORY_CARD_WIDTH,STORY_CARD_HEIGHT} f
 export {storyPath as arrange} from '../../product/path';
 
 type Camera={x:number;y:number;k:number};
+export type TreeCameraMemory=Map<string,{cam:Camera;touched:boolean}>;
 const clamp=(n:number,min:number,max:number)=>Math.min(max,Math.max(min,n));
 const tone=(n:number)=>({'--lane':['#a58fc7','#869cdb','#be89b5','#85adaa'][n]} as CSSProperties);
 function activate(e:KeyboardEvent,action:()=>void){if(e.key==='Enter'||e.key===' '){e.preventDefault();action();}}
 
-export function Tree({plot,current,selected,select}:{plot:Plot;current:string|null;selected:string|null;select:(s:string)=>void}){
+export function Tree({plot,current,selected,select,cameraMemory,cameraKey}:{plot:Plot;current:string|null;selected:string|null;select:(s:string)=>void;cameraMemory?:TreeCameraMemory;cameraKey?:string}){
   const svg=useRef<SVGSVGElement>(null),[{width,height},setSize]=useState({width:320,height:300});
   const layout=useMemo(()=>storyPath(plot),[plot]),route=useMemo(()=>currentRoute(plot,layout,current),[plot,layout,current]);
-  const [cam,setCam]=useState<Camera>({x:0,y:0,k:1}),drag=useRef<{id:number;x:number;y:number;cam:Camera}|null>(null);
-  const touched=useRef(false);
+  const cached=cameraKey?cameraMemory?.get(cameraKey):undefined;
+  const [cam,setCam]=useState<Camera>(()=>cached?.cam??{x:0,y:0,k:1}),drag=useRef<{id:number;x:number;y:number;cam:Camera}|null>(null);
+  const touched=useRef(cached?.touched??false);
+  useEffect(()=>{if(cameraKey)cameraMemory?.set(cameraKey,{cam,touched:touched.current});},[cameraKey,cameraMemory,cam]);
   useEffect(()=>{const el=svg.current;if(!el)return;
     const size=()=>{const r=el.getBoundingClientRect();if(r.width&&r.height)setSize({width:r.width,height:r.height});};
     size();if(typeof ResizeObserver==='undefined')return;const obs=new ResizeObserver(size);obs.observe(el);return ()=>obs.disconnect();},[]);

@@ -1,21 +1,23 @@
-import {useEffect,useRef} from 'react';
+import {useLayoutEffect,useRef} from 'react';
 import type {Dashboard} from '../../application/observation';
 import type {Node} from '../../product/model';
 
-export function useDisplayLocation(v:Dashboard|null,current:string|null,nodes:Node[],chat:boolean|undefined,match:{ambiguous:boolean;insufficient:boolean}){
-  // 마지막으로 확정된 위치는 표시 전용이다. 저장/이동/분기 권한에는 current(신선한 표본)만 사용한다.
-  const remembered=useRef<{id:string;tab:number;root:string;doc:string}|null>(null);
-  const root=v?.frames.find(f=>f.frameId===0)?.documentId,child=v?.frames.find(f=>f.frameId===v.selectedFrameId)?.documentId;
-  const old=remembered.current;
-  const sameAttempt=!!old&&v?.displayOrigin?.root===old.root&&v.displayOrigin.doc===old.doc;
-  const sameFrames=old&&v&&old.root===root&&v.frames.some(f=>f.documentId===old.doc)&&
-    (v.menuPending||v.screen==='unknown'||v.screen==='loading'||v.screen==='main'||chat&&(match.ambiguous||match.insufficient)&&child===old.doc);
-  const retained=!current&&old&&old.tab===v?.tabId&&(sameAttempt||sameFrames)&&nodes.some(n=>n.id===old.id)?old.id:null;
-  const locationPending=!!retained||(!current&&!!v?.displayOrigin)||!!v?.menuPending||!!v?.loadingGap||!v||v.screen==='unknown'||v.screen==='loading';
-  const displayCurrent=current??retained;
-  useEffect(()=>{
-    if(current&&v?.tabId!=null&&root&&child)remembered.current={id:current,tab:v.tabId,root,doc:child};
-    else if(v&&!retained&&v.tabId!==null)remembered.current=null;
-  },[current,v?.tabId,root,child,retained]);
-  return {displayCurrent,retained,locationPending};
+// 화면에만 쓰는 탭별 마지막 위치. capture, URL, 입력 리스, 저장/이동 권한은 보관하지 않는다.
+export function useDisplayLocation(v:Dashboard|null,current:string|null,nodes:Node[],tabHint:number|null|undefined,leave:boolean,independent:boolean,pending:boolean){
+  const memories=useRef(new Map<number,{id:string;key?:string}>()),lastTab=useRef<number|null>(null);
+  const tab=tabHint!==undefined?tabHint:v?.tabId??lastTab.current;
+  const old=tab==null?undefined:memories.current.get(tab);
+  // 확인된 다른 방은 교체한다. 유효한 현재 표본이 없다는 이유만으로 기존 표시를 폐기하지 않는다.
+  const other=!!v?.roomKey&&!!old&&v.roomKey!==old.key&&!pending&&!current&&v.tabId===tab;
+  const clear=leave||independent||other;
+  const source=v?.branchSource&&v.tabId===tab&&pending&&nodes.some(n=>n.id===v.branchSource)?v.branchSource:null;
+  const retained=!current&&!clear?(source??(old&&nodes.some(n=>n.id===old.id)?old.id:null)):null;
+  useLayoutEffect(()=>{
+    lastTab.current=tab;
+    if(tab==null)return;
+    if(clear){memories.current.delete(tab);return;}
+    if(current&&v?.tabId===tab)memories.current.set(tab,{id:current,key:v.roomKey});
+    else if(old&&!nodes.some(n=>n.id===old.id))memories.current.delete(tab);
+  },[tab,current,clear,v?.roomKey,nodes]);
+  return {displayCurrent:current??retained,retained,tab};
 }

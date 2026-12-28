@@ -77,6 +77,7 @@ export class BranchSignalReader {
   private timer=0;
   private pending:{el:Element;right:BranchSignal;proof:InputProof}|null=null;
   private fallbackRight:{token:string;seq:number}|null=null;
+  private described:Promise<void>=Promise.resolve();
   constructor(private doc:Document,private scope:BranchScope,private send:(s:BranchSignal)=>void,private fast?:FastInput){}
   arm(token:string,ms:number){
     if(this.token!==token){this.disarm();this.token=token;if(this.lastToken!==token){this.lastToken=token;this.seq=0;}}
@@ -88,7 +89,7 @@ export class BranchSignalReader {
   }
   active(token:unknown){return !!this.token && token===this.token && Date.now()<this.until;}
   disarmToken(token:unknown){if(token===this.token)this.disarm();}
-  disarm(){this.pending=null;this.fallbackRight=null;this.generation++;this.until=0;this.token=null;if(this.timer)clearTimeout(this.timer);this.timer=0;
+  disarm(){this.pending=null;this.fallbackRight=null;this.described=Promise.resolve();this.generation++;this.until=0;this.token=null;if(this.timer)clearTimeout(this.timer);this.timer=0;
     for(const kind of ['click','contextmenu'] as const)this.doc.removeEventListener(kind,this.input,true);
     this.doc.removeEventListener('keydown',this.cancel,true);}
   private cancel=(e:KeyboardEvent)=>{if(e.isTrusted&&e.key==='Escape'&&(this.pending||this.fallbackRight)&&this.token){this.pending=null;this.fallbackRight=null;this.fast?.failure?.(this.token,++this.seq,'메뉴 닫기 입력');}};
@@ -132,9 +133,14 @@ export class BranchSignalReader {
         if(prior&&e.type==='click')this.fast.failure?.(token,seq,'버튼 인식 실패 또는 다른 클릭');
       }else if(prior&&e.type==='click')this.fast.failure?.(token,seq,'버튼 인식 실패 또는 다른 클릭');
     }
-    void describeInteraction(path,this.scope,e.type).then(shape=>{
+    // 우클릭의 ID 지문 계산이 메뉴 클릭보다 늦게 끝나도 같은 리스의 실제 입력 순서는 유지한다.
+    // 이미 폐기된 세대·문서의 신호를 되살리지 않으며, 입력 자체를 생성하지 않는다.
+    const result=describeInteraction(path,this.scope,e.type);
+    const deliver=(shape:InteractionShape|null)=>{
       // 클릭 당시의 리스·문서에 속한 신호다. 전환 직전에 보낸 메시지의 최종 권한은 백그라운드가 재검증한다.
       if(shape && !this.doc.hidden && this.token===token && generation===this.generation && Date.now()<until)this.send({...shape,token,seq,at});
-    }).catch(()=>{});
+    };
+    if(this.fast&&this.scope==='chat'){const safe=result.catch(()=>null);this.described=this.described.then(()=>safe.then(deliver)).catch(()=>{});}
+    else void result.then(deliver).catch(()=>{});
   };
 }

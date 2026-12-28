@@ -4,12 +4,12 @@ import type {FrameCapture} from '../domain/message/model';
 export type Mark={i:number;h:string};
 export const MAX_MARKS=24;
 export const digest=(s:unknown):s is string=>typeof s==='string' && /^[a-f0-9]{64}$/.test(s);
-export function evidence(c:FrameCapture|null|undefined):Mark[]{
+export function evidence(c:FrameCapture|null|undefined,limit=MAX_MARKS):Mark[]{
   if(!c?.visible || (c.screen!=='chat' && c.screen!=='preview'))return [];
   const rows=c.rows.filter(r=>!r.special && r.normalized && digest(r.idHash) && Number.isSafeInteger(r.index) && r.index>=0);
   const hs=new Set<string>(),ix=new Set<number>();
   for(const r of rows){if(hs.has(r.idHash!) || ix.has(r.index))return [];hs.add(r.idHash!);ix.add(r.index);}
-  return rows.slice(-MAX_MARKS).map(r=>({i:r.index,h:r.idHash!})).sort((a,b)=>a.i-b.i);
+  return rows.slice(-limit).map(r=>({i:r.index,h:r.idHash!})).sort((a,b)=>a.i-b.i);
 }
 export type Match='same'|'different'|'uncertain';
 export function compareMarks(a:Mark[],b:Mark[],preview=false):Match{
@@ -40,4 +40,11 @@ export function enrich(old:Mark[],current:Mark[]){
   if(all.length<=MAX_MARKS)return all;
   // 최신 구간과 이전 구간 일부를 함께 남겨 짧은 가상 스크롤에 대비한다.
   const live=new Set(current.map(m=>m.i));return [...all.filter(m=>!live.has(m.i)).slice(0,6),...current.slice(-18)].sort((a,b)=>a.i-b.i);
+}
+
+
+// 짧은 방의 일반 동일성 판정이 아니다. 이미 방/문서가 검증된 분기의 두 동일한 행 표본만 대조한다.
+export function sameShortMarks(a:Mark[],b:Mark[]){
+  return a.length>=1&&a.length<=2&&a.length===b.length&&new Set(a.map(m=>m.i)).size===a.length&&new Set(a.map(m=>m.h)).size===a.length&&
+    a.every((m,i)=>Number.isSafeInteger(m.i)&&m.i>=0&&digest(m.h)&&m.i===b[i].i&&m.h===b[i].h);
 }

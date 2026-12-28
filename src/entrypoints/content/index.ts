@@ -1,11 +1,12 @@
-import {RestartPopupReader} from '../../zeta/restartPopup';
+import {roomFingerprint} from '../../product/room';
+import {RestartPopupReader,hasRestartSurface} from '../../zeta/restartPopup';
 import {FirstSave,observedFinal,siteTitle} from '../../zeta/firstSave';
-import {compareMarks,evidence,digest} from '../../product/identity';
+import {compareMarks,evidence,digest,sameShortMarks} from '../../product/identity';
 import {membershipSample,type Membership} from '../../zeta/titleMembership';
 import {titlePortal} from '../../zeta/titleOverlay';
 import {TitleApply,safeAutoMenu,manualPreviewControl} from '../../zeta/titleApply';
 import {afterInput,eventTrace,titleScreen,type TitleInputTrace} from '../../zeta/titleInput';
-import {titleFrames,type FrameNumbers,type OpenerCode} from '../../zeta/titleFrames';
+import {finalFrames,titleFrames,scopedTitleFrames,type FrameNumbers,type OpenerCode} from '../../zeta/titleFrames';
 import {exposedControl,visibleControl} from '../../zeta/chatMenuOpener';
 import {ChatMenuOpener} from '../../zeta/chatMenuOpener';
 import {PreviewReturn} from '../../zeta/previewReturn';
@@ -116,7 +117,7 @@ function frameHits(frame:HTMLIFrameElement):Array<Element|null>{
 function coveredBy(frame:HTMLIFrameElement,expected:(e:Element|null)=>boolean,allowFrameOnly=false){
   const hits=frameHits(frame);return hits.length===5&&(allowFrameOnly||hits.some(expected))&&hits.every(e=>e===frame||expected(e));
 }
-type FrameArm={until:number;tokens:Set<string>;bindings:Map<string,HTMLIFrameElement>;documents?:Map<string,string>};
+type FrameArm=NonNullable<Parameters<typeof finalFrames>[1]>;
 let arm:FrameArm|null=null,diagArm:FrameArm|null=null;
 if(topHere) window.addEventListener('message',e=>{
   const token=e.data?.zetaFrameProbe;if(e.origin===CHILD&&diagArm&&diagArm.until>Date.now()&&diagArm.tokens.has(token)){
@@ -124,8 +125,14 @@ if(topHere) window.addEventListener('message',e=>{
   }
   if(e.origin!==CHILD || !arm || arm.until<Date.now() || typeof e.data?.zetaFrameProbe!=='string' || !arm.tokens.has(e.data.zetaFrameProbe)) return;
   const frame=Array.from(document.querySelectorAll('iframe')).find(f=>f.contentWindow===e.source);
-  if(frame && !arm.bindings.has(e.data.zetaFrameProbe)) arm.bindings.set(e.data.zetaFrameProbe,frame);
+  if(frame&&!arm.bindings.has(token)){arm.bindings.set(token,frame);arm.snapshots?.set(token,{win:frame.contentWindow,src:frame.getAttribute('src'),srcdoc:frame.getAttribute('srcdoc')});}
+  else if(frame&&arm.bindings.get(token)===frame)arm.repeats?.add(token);
 });
+// 같은 DOM 요소가 다른 문서로 재로딩되면 기존 최종 버튼용 표본은 더 이상 유효하지 않다.
+if(topHere)document.addEventListener('load',e=>{if(!(e.target instanceof HTMLIFrameElement))return;
+  if(arm)for(const [t,f] of arm.bindings)if(f===e.target)arm.snapshots?.delete(t);
+  if(firstSave?.frame===e.target)firstSave=null;
+},true);
 // 입력 종류나 내용은 보관하지 않는다. 비활성일 때는 마지막 직접 입력 시각만 메모리에 남는다.
 const picker=new SavedPicker(document);let finalGate=new ContinueOnce();
 // 실서비스 컨트롤은 실측 전까지 공급하지 않는다. 진단은 실행 능력을 만들지 않는다.
@@ -135,6 +142,9 @@ const opener=new ChatMenuOpener(document);
 document.addEventListener('click',e=>{probe.capture(e);opener.capture(e);},{capture:true,passive:true});
 for(const k of ['pointerdown','touchstart','keydown','wheel','input','submit','contextmenu'])
   document.addEventListener(k,e=>{if(e.isTrusted)opener.intervened();},{capture:true,passive:true});
+function titleSkipClear(){const nav=probe.read(native());
+        return inspectTitleSurface(document).surfaces===0&&nav.notice==='clear'&&!nav.rightMenu&&!nav.menus&&!nav.dialogs&&
+          ![...document.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"],[role="alert"],[aria-modal="true"],[role="menu"],[aria-expanded="true"],input:not([type="hidden"]),textarea,[contenteditable="true"]')].some(visibleControl);}
 function boundOnly(){const fs=arm&&arm.until>Date.now()?[...arm.bindings.values()].filter(hit):[];
   return fs.length===1&&[...document.querySelectorAll('iframe')].filter(hit).length===1?fs[0]:null;}
 let titleGuard=false;let guard='',until=0,lastInput=0;let writer:{run:string;tool:TitleApply;reflection:(next:string,frame:HTMLIFrameElement)=>boolean;overlayCheck:()=>string|true;proof:(value:boolean)=>void;diagnosis:()=>FrameNumbers&{opener?:OpenerCode;input?:TitleInputTrace}}|null=null;
@@ -154,7 +164,7 @@ function keepMembership(failedAt:'top-membership'|'obstruction'|'manual-menu-sco
   lastTimer=window.setTimeout(()=>{lastMembership=null;},600000);
 }
 const trace=new ProtectionTrace(document);
-let firstSave:{run:string;frame:HTMLIFrameElement;src:string|null;win:Window;doc:string;tool:FirstSave}|null=null;
+let firstSave:{room:Element;run:string;frame:HTMLIFrameElement;src:string|null;win:Window;doc:string;tool:FirstSave}|null=null;
 let finalVerified='',finalStillVerified:(()=>boolean)|null=null;
 let manualHop:{run:string;at:number;kinds:Set<string>}|null=null;
 function reportHop(kind:string){if(!manualHop||manualHop.run!==guard||Date.now()-manualHop.at>6000||manualHop.kinds.has(kind))return false;
@@ -206,7 +216,7 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         const bad=(code:string)=>m.detail===true?code:false;
         if(!directChild||guard!==m.run||Date.now()>=until)return bad('child-request');
         if(document.hidden)return bad('child-hidden');
-        if(!Array.isArray(m.marks)||m.marks.length<3||m.marks.length>128||
+        if(!Array.isArray(m.marks)||m.marks.length<(m.shortTrip===true?1:3)||m.marks.length>128||
           !m.marks.every((v:Record<string,unknown>|null)=>v&&Number.isSafeInteger(v.i)&&typeof v.i==='number'&&v.i>=0&&digest(v.h))||
           new Set(m.marks.map((v:{i:number})=>v.i)).size!==m.marks.length||new Set(m.marks.map((v:{h:string})=>v.h)).size!==m.marks.length)return bad('child-marks');
         const clean=()=>probe.read(null).notice!=='clear'?'child-notice':inspectTitleSurface(document).surfaces?'child-surface':'';
@@ -214,7 +224,11 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         let cap:FrameCapture;try{cap=await reader.read(true);}catch{return bad('child-capture');}
         if(guard!==m.run||Date.now()>=until)return bad('child-request');if(document.hidden||!cap.visible)return bad('child-hidden');
         const again=clean();if(again)return bad(again);if(cap.screen!=='preview')return bad('child-screen');
-        const match=compareMarks(m.marks,evidence(cap),true);return match==='same'||bad(match==='different'?'child-id-different':'child-id-insufficient');
+        if(m.shortTrip===true&&m.marks.length<3)return cap.rows.filter(row=>!row.special).length===m.marks.length&&sameShortMarks(m.marks,evidence(cap))||bad('child-id-insufficient');
+        const current=evidence(cap);
+        if(m.exactSubset===true)return current.length>=3&&current.length===m.marks.length&&cap.rows.filter(row=>!row.special).length===current.length&&
+          current.every((q,i)=>q.i===m.marks[i].i&&q.h===m.marks[i].h)||bad('child-id-insufficient');
+        const match=compareMarks(m.marks,current,true);return match==='same'||bad(match==='different'?'child-id-different':'child-id-insufficient');
       }
       case 'saved-title-overlay':{
         if(!topHere||!writer||writer.run!==m.run||guard!==m.run||Date.now()>=until||document.hidden)return 'top-request';
@@ -229,15 +243,15 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
       }
       case 'saved-post-title-ready':{
         if(!topHere||guard!==m.run||Date.now()>=until||document.hidden||!picker.owned(m.run)||typeof m.doc!=='string')return false;
-        const frame=boundOnly(),pane=frame?.closest('[data-chat-room]'),button=observedFinal(document);
+        const button=observedFinal(document),attached=finalFrames(document,arm,m.doc,button?.closest('[data-chat-room]')??null,hit),frame=attached.bound?attached.frame:null,pane=frame?.closest('[data-chat-room]');
         // 읽기 전용 점검. 버튼이 잠시 사라져도 원클릭 권한이나 최초 저장 보호를 미리 소비하지 않는다.
-        if(!frame||!pane||!titleFrames(document,arm,m.doc,hit).bound||!button)return 'pending';
+        if(!frame||!pane||!button)return 'pending';
         return button.closest('[data-chat-room]')===pane;
       }
       case 'saved-title-reflected':{
         if(!topHere||guard!==m.run||Date.now()>=until||document.hidden||typeof m.next!=='string'||!picker.owned(m.run))return false;
         if(picker.reflected(m.run,m.next))return true;
-        const frame=boundOnly();return !!frame&&!!writer&&writer.run===m.run&&titleFrames(document,arm,m.doc,hit).bound&&writer.reflection(m.next,frame);
+        const attached=scopedTitleFrames(document,arm,m.doc,hit,observedFinal(document)?.closest('[data-chat-room]')??null);return !!attached.frame&&attached.bound&&!!writer&&writer.run===m.run&&writer.reflection(m.next,attached.frame);
       }
       case 'saved-title-release':if(!topHere||guard!==m.run||document.hidden)return false;if(writer?.run===m.run)writer=null;return true;
       case 'saved-title-closed':{
@@ -245,15 +259,22 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         const title=inspectTitleSurface(document);if(title.screen==='title-dialog'&&title.reason==='structure-observed')return 'dialog';
         const nav=probe.read(native());return title.surfaces===0&&nav.notice==='clear'&&!nav.rightMenu;
       }
+      case 'saved-title-context':{
+        if(!topHere||guard!==m.run||document.hidden||Date.now()>=until||typeof m.doc!=='string'||!picker.owned(m.run))return null;
+        const room=observedFinal(document)?.closest('[data-chat-room]')??null,f=finalFrames(document,arm,m.doc,room,hit);
+        const clear=titleSkipClear();
+        return {ready:f.bound&&clear,targetBound:f.bound,otherVisible:f.detail.otherBindingVisible,otherSameRoom:f.detail.otherBindingInRoom,competing:f.competing,clear};
+      }
       case 'saved-title-diagnostic':{
         if(!topHere||guard!==m.run||typeof m.doc!=='string')return null;
         return writer&&writer.run===m.run?writer.diagnosis():titleFrames(document,arm,m.doc,hit).numbers;
       }
       case 'saved-title-authorize':{
         if(!topHere||writer||document.hidden||Date.now()>=until||guard!==m.run||typeof m.doc!=='string'||!m.doc||typeof m.old!=='string'||typeof m.next!=='string'||!picker.owned(m.run)||inspectTitleSurface(document).surfaces!==0||picker.summary(m.run,true)?.title!==m.old)return false;
-        const first=titleFrames(document,arm,m.doc,hit),frame=first.frame;if(!first.bound||!frame?.contentWindow)return false;
+        const scope=observedFinal(document)?.closest('[data-chat-room]')??null;
+        const first=scopedTitleFrames(document,arm,m.doc,hit,scope),frame=first.frame;if(!first.bound||!frame?.contentWindow)return false;
         const pin={frame,win:frame.contentWindow,src:frame.getAttribute('src'),srcdoc:frame.getAttribute('srcdoc')};
-        const view=()=>titleFrames(document,arm,m.doc,hit,pin),bound=()=>view().bound;let coveredProof=false,opener:OpenerCode|undefined;
+        const view=()=>scopedTitleFrames(document,arm,m.doc,hit,scope,pin),bound=()=>view().bound;let coveredProof=false,opener:OpenerCode|undefined;
         let portal:ReturnType<typeof titlePortal>|null=null;
         const issue=()=>{
           if(guard!==m.run)return 'guard-lost';if(Date.now()>=until)return 'run-expired';if(document.hidden)return 'page-hidden';
@@ -308,6 +329,21 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         return {...v,layout:safeLayout(inspectDialog(document).detail.layout)};}
       case 'saved-protection-read':return topHere&&!document.hidden?trace.read():null;
       case 'saved-protection-landed':if(topHere)trace.landed(m.run);return true;
+      case 'room-chat-clear':{
+        if(!directChild||document.hidden||hasRestartSurface(document)||inspectTitleSurface(document).surfaces)return false;
+        const s=probe.read(null);return s.notice==='clear'&&!s.dialogs&&!s.menus&&!s.list;
+      }
+      case 'room-active-key':{
+        // 미리보기·저장 목록·제목/확인 창 뒤의 채팅은 현재 대화가 아니다.
+        const frame=boundOnly(),url=location.href;
+        const clear=()=>{if(!topHere||document.hidden||!frame||boundOnly()!==frame||!frame.closest('[data-chat-room]'))return false;
+          const surface=probe.read(native());
+          return surface.notice==='clear'&&!surface.dialogs&&!surface.menus&&!surface.list&&!surface.rightMenu&&
+            !inspectTitleSurface(document).surfaces&&!hasRestartSurface(document)&&!observedFinal(document);};
+        if(!clear())return null;
+        const key=await roomFingerprint(url);
+        return key&&location.href===url&&clear()?key:null;
+      }
       case 'saved-surface':{
         if(document.hidden||typeof m.run!=='string'||!Number.isSafeInteger(m.until)||m.until<=Date.now()||m.until>Date.now()+125000)return null;
         if(navRun!==m.run){navRun=m.run;nav=new NavGate();}
@@ -341,29 +377,48 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
       }
       case 'saved-first-probe':return firstSave&&firstSave.run===m.run&&topHere&&guard===m.run&&!document.hidden?firstSave.tool.probe():'blocked';
       case 'saved-first-step':{
-        const f=firstSave;const valid=()=>!!f&&topHere&&guard===m.run&&f.run===m.run&&!document.hidden&&Date.now()<until&&m.doc===f.doc&&
+        const f=firstSave;const binding=()=>f&&finalFrames(document,arm,f.doc,f.room,hit,f.frame);const valid=()=>!!f&&topHere&&guard===m.run&&f.run===m.run&&!document.hidden&&Date.now()<until&&m.doc===f.doc&&
           f.frame.isConnected&&f.frame.contentWindow===f.win&&f.frame.getAttribute('src')===f.src&&!f.frame.hasAttribute('srcdoc')&&
-          !titleFrames(document,arm,f.doc,hit,{frame:f.frame,win:f.win,src:f.src,srcdoc:null}).competing;
+          f.frame.closest('[data-chat-room]')===f.room&&(()=>{const b=binding();return !!b&&!b.competing&&(!m.requireBinding||b.detail.destinationBindings>0);})();
         if(!f||!valid())return 'blocked';
         if(f.tool.willSubmit())manualHop={run:guard,at:Date.now(),kinds:new Set()};
         return f.tool.step(valid);
       }
+      case 'saved-final-binding':{
+        if(!topHere||guard!==m.run||document.hidden||Date.now()>=until)return false;
+        const f=finalFrames(document,arm,m.doc,observedFinal(document)?.closest('[data-chat-room]')??null,hit);
+        return f.retry?f.detail.frameDecision:'ready';
+      }
       case 'saved-final':{
         if(!topHere||guard!==m.run||Date.now()>=until||!(picker.valid(m.run)||m.detached===true&&picker.owned(m.run)))return null;
         const detached=m.detached===true&&picker.owned(m.run)&&!probe.read(native()).list&&probe.read(native()).notice==='clear';
-        const frame=boundOnly(),live=()=>!!frame&&boundOnly()===frame&&guard===m.run&&Date.now()<until&&!document.hidden&&m.matched===true;
-        const nativeButton=observedFinal(document),auto=!!nativeButton&&typeof m.sourceTitle==='string'&&!!m.sourceTitle&&m.sourceTitle===siteTitle(m.sourceTitle)&&typeof m.doc==='string'&&!!frame?.contentWindow&&nativeButton.closest('[data-chat-room]')?.contains(frame)===true&&titleFrames(document,arm,m.doc,hit).bound;
-        const protection=auto?{preserved:()=>false,nativeSaveProtection:()=>live()&&observedFinal(document)===nativeButton}:undefined;
-        const candidate=verifiedFinal(document,detached,live,protection),shape=candidate.shape;
-        if(auto&&frame?.contentWindow&&candidate.proof?.identified()){
-          firstSave={run:m.run,frame,src:frame.getAttribute('src'),win:frame.contentWindow,doc:m.doc,tool:new FirstSave(document,m.sourceTitle)};
+        // 페이지 전체 iframe 수가 아니라 이번 목적지 문서의 probe 결속을 비교한다.
+        const nativeButton=observedFinal(document),room=nativeButton?.closest('[data-chat-room]')??null;
+        const strictTitleBound=titleFrames(document,arm,m.doc,hit).bound;
+        const bound=()=>finalFrames(document,arm,m.doc,room,hit),binding=bound(),frame=binding.frame,win=frame?.contentWindow,src=frame?.getAttribute('src');
+        const requestLive=()=>guard===m.run&&Date.now()<until&&!document.hidden&&m.matched===true&&(!m.requireClearTitle||titleSkipClear());
+        const live=()=>{const f=bound();return requestLive()&&!!frame&&f.bound&&f.frame===frame&&frame.contentWindow===win&&frame.getAttribute('src')===src&&!frame.hasAttribute('srcdoc');};
+        const sourceTitle=typeof m.sourceTitle==='string'&&!!m.sourceTitle&&m.sourceTitle===siteTitle(m.sourceTitle);
+        const roomContainsFrame=!!frame&&nativeButton?.closest('[data-chat-room]')?.contains(frame)===true;
+        const auto=!!nativeButton&&sourceTitle&&typeof m.doc==='string'&&!!frame?.contentWindow&&roomContainsFrame&&binding.bound;
+        const protection=auto?{preserved:()=>false,nativeSaveProtection:()=>live()&&observedFinal(document)===nativeButton&&nativeButton.closest('[data-chat-room]')?.contains(frame)===true}:undefined;
+        const candidate=verifiedFinal(document,detached,requestLive,protection),shape=candidate.shape;
+        const identified=candidate.proof?.identified()===true;
+        if(auto&&frame?.contentWindow&&identified&&live()){
+          firstSave={room:room!,run:m.run,frame,src:frame.getAttribute('src'),win:frame.contentWindow,doc:m.doc,tool:new FirstSave(document,m.sourceTitle)};
           manualHop={run:guard,at:Date.now(),kinds:new Set()};arrival=true;
         }
         // 실측된 제타 경로는 등록 출발·동일 방 미리보기·정확한 플랫폼 버튼이 일치할 때만 연다.
         const adapter=m.detached===true?null:native()?.finalProof?.()??null;
         const decision=finalGate.try(adapter??candidate.proof,()=>m.matched===true&&!shape.unexpectedNotice&&!native()?.savePrompt(),()=>guard===m.run&&Date.now()<until&&!document.hidden);
         if(decision==='manual'&&shape.control==='verified-structure'&&live()){trace.arm(m.run);finalVerified=m.run;finalStillVerified=()=>!!candidate.proof?.identified();}
-        if(decision!=='started'){firstSave=null;manualHop=null;}return {decision,shape,automatic:decision==='started'&&!!firstSave};
+        const preservationReady=auto&&identified&&!!firstSave,automatic=decision==='started'&&preservationReady;
+        const reason=automatic?'started':!m.sourceNode?'source-node':!sourceTitle?'source-title':!m.matched?'destination':!nativeButton?'native-button':
+          !binding.connected?'frame-disconnected':binding.competing?'competing-frame':!binding.bound?'frame-not-bound':!roomContainsFrame?'room-frame':
+          !identified?'button-proof':!preservationReady?'preservation':'one-shot-guard';
+        if(decision!=='started'){firstSave=null;manualHop=null;}
+        return {decision,shape,automatic,trace:{...binding.detail,sourceNode:m.sourceNode===true,sourceTitle,destinationVerified:m.matched===true,nativeButtonVerified:!!nativeButton,
+          frameBound:!!frame,frameConnected:binding.connected,competingFrame:binding.competing,roomContainsFrame,titleFramesBound:strictTitleBound,finalFramesBound:binding.bound,preservationReady,finalDecision:decision,automatic,reason}};
       }
       case 'saved-begin':if(finalRun!==m.run){finalRun=m.run;finalGate=new ContinueOnce();}return topHere&&guard===m.run&&Date.now()<until&&picker.begin(m.run,m.expanded===true,Array.isArray(m.hints)&&m.hints.length<=4&&m.hints.every((s:unknown)=>typeof s==='string'&&s.length<=120)?m.hints:typeof m.hint==='string'?m.hint:undefined,m.review===true,m.recheck===true);
       case 'saved-replan-verified':{
@@ -379,7 +434,7 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         if(!topHere || !Array.isArray(m.tokens)) return null;
         {const tokens:string[]=m.tokens.filter((s:unknown):s is string=>typeof s==='string');
         const docs:unknown[]=Array.isArray(m.documents)?m.documents:[];
-        arm={until:Date.now()+4500,tokens:new Set(tokens),bindings:new Map(),documents:new Map(tokens.flatMap((t,i)=>typeof docs[i]==='string'?[[t,docs[i] as string]]:[]))};}
+        arm={until:Date.now()+4500,tokens:new Set(tokens),bindings:new Map(),snapshots:new Map(),repeats:new Set(),documents:new Map(tokens.flatMap((t,i)=>typeof docs[i]==='string'?[[t,docs[i] as string]]:[]))};}
         return true;
       case 'probe':
         if(!directChild || typeof m.token!=='string') return null;

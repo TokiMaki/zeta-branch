@@ -2,7 +2,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
 import { captureFrame, scrollVerified, isRelevantMutation, activatedSlide } from '../src/zeta/capture';
+import {evidence} from '../src/product/identity';
 import { fingerprint } from '../src/domain/message/model';
+import {branchSample,compareBranch} from '../src/domain/branch/diagnostics';
+import {sameLiveAnswer} from '../src/domain/branch/answer';
 
 const topSite = new URL('https://zeta-ai.io/');
 const childSite = new URL('https://frame.pingpong.ai/synthetic#synthetic-fragment');
@@ -33,6 +36,9 @@ describe('프레임 판정', () => {
     expect((await captureFrame(doc, childSite)).screen).toBe('loading');
     vi.spyOn(doc, 'readyState', 'get').mockReturnValue('complete');
     expect((await captureFrame(doc, childSite)).screen).toBe('unknown');
+    // 관찰된 특수 행만 있는 채팅은 일반 메시지 0개이지만, 미확인 빈 iframe과는 다르다.
+    doc.body.innerHTML='<div data-index="0" data-key="abcde-fghij">synthetic</div>';
+    const ready=await captureFrame(doc,childSite);expect(ready.screen).toBe('chat');expect(ready.rows[0].special).toBe(true);expect(evidence(ready)).toHaveLength(0);
   });
   it('숨은 프레임과 동시에 보이는 이질적인 목록을 선택하지 않는다', async () => {
     const doc = origin('<div data-key="bad" data-index="0"></div><div data-message-id="also" data-index="1"></div>');
@@ -49,6 +55,32 @@ describe('프레임 판정', () => {
 });
 
 describe('화면에 있는 메시지 행', () => {
+  it('분기 복제는 좌표와 후보 수가 달라도 선택 본문으로 판단하고 재수집은 같은 상태를 요구한다',async()=>{
+    const sample=async(dest:boolean,count:number,change='')=>{
+      const shift=dest?2:0;
+      const html=Array.from({length:15},(_,j)=>{
+        const index=17+j,body='본문 '+(index-shift);
+        const text=change==='본문'&&index===31?'다른 답변':body;
+        const slides=Array.from({length:count},(_,n)=>{
+          const active=n===count-1||change==='복수'&&index===31;
+          return '<div class="swiper-slide'+(active?' swiper-slide-active':'')+'">'+(active?text:'다른 후보')+'</div>';
+        }).join('');
+        const key='message-example-'+(1700000000000+index+(dest?100:0))+'-Ab12';
+        return '<div data-key="'+key+'" data-index="'+index+'">'+(count?'<div class="swiper-wrapper">'+slides+'</div>':text)+'</div>';
+      }).join('');
+      const capture=await captureFrame(origin(html),childSite);
+      return branchSample(capture,{root:'top',documentId:dest?'C':'B',frameId:1,session:'session'},Date.now())!;
+    };
+    const sources=await Promise.all([0,1,3].map(n=>sample(false,n)));
+    const targets=await Promise.all([0,1,3].map(n=>sample(true,n)));
+    const compare=(a:typeof sources[number],b:typeof targets[number])=>compareBranch(a,b,29,'direct',false,true,true,false,true);
+    for(const a of sources)for(const b of targets){
+      expect(compare(a,b)).toMatchObject({candidate:true,mappedAnchor:31,commonPairs:13});
+      const l=a.capture.rows[12],r=b.capture.rows[14];
+      expect(sameLiveAnswer(l,r)).toBe(l.slideCount===r.slideCount);
+    }
+    for(const change of ['본문','복수'])expect(compare(sources[2],await sample(true,3,change)).candidate).toBe(false);
+  });
   it('활성 슬라이드의 지문만 반환하고 비표시 행과 원문은 제외한다', async () => {
     const doc = origin('<div data-key="' + chatKey + '" data-index="9"><div class="swiper-wrapper">' +
       '<div class="swiper-slide">discarded story</div>' +
