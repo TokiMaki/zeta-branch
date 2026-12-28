@@ -9,7 +9,7 @@ const root=()=>apply(parseBook(undefined),{kind:'root',name:'플롯',title:'시�
 const newScene=(b:Book,n:number,i:number,title='체크포인트')=>{const p=b.plots[0],node=p.nodes[n];return apply(b,{kind:'scene',plot:p.id,node:node.id,title,memo:'',proof:{index:i,idHash:h((n+1)*100+i),textHash:h(10000+i)},witness:nearby(node.marks,i)});};
 function child(b:Book,s:Scene,k:number){return apply(b,{kind:'branch',plot:b.plots[0].id,parent:s.node,checkpoint:s.id,marks:marks(k),title:'갈래 '+k,choice:''});}
 it('V1은 같은 키와 revision/식별자/사용자 메모를 보존하며 손상된 레코드는 초기화하지 않는다',()=>{
-  let b=root();b=apply(b,{kind:'branch',plot:b.plots[0].id,parent:b.plots[0].nodes[0].id,title:'둘',choice:'선택',marks:marks(2)});
+  let b=apply(root(),{kind:'sync-options',enabled:false});b=apply(b,{kind:'branch',plot:b.plots[0].id,parent:b.plots[0].nodes[0].id,title:'둘',choice:'선택',marks:marks(2)});
   const old={version:1,revision:b.revision,plots:b.plots.map(({scenes,...p})=>({...p,nodes:p.nodes.map(({high,...n})=>n),edges:p.edges.map(({checkpoint,origin,...e})=>e)}))},copy=JSON.stringify(old);
   expect(parseBook(old)).toEqual(b);expect(JSON.stringify(old)).toBe(copy);
   expect(()=>parseBook({...old,plots:[{...old.plots[0],unknown:'전체 원문'}]})).toThrow('보존');

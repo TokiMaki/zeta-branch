@@ -76,7 +76,7 @@ it('동시 편집 한 건만 반영하고 저장 실패·손상 복원에서 다
 });
 
 it('2.4 예약 범위와 원자성: 다른 슬롯은 건드리지 않고 실패·기존 목적지·중복 후보에서 소비하지 않는다',async()=>{
-  let b=root();const plot=b.plots[0].id,parent=b.plots[0].nodes[0].id,one=crypto.randomUUID(),two=crypto.randomUUID();
+  let b=apply(root(),{kind:'sync-options',enabled:false});const plot=b.plots[0].id,parent=b.plots[0].nodes[0].id,one=crypto.randomUUID(),two=crypto.randomUUID();
   const reserve=(slot:string,name:string,link:boolean)=>{b=apply(b,{kind:'reserve',plot,node:parent,plan:{slot,name,link}});};
   reserve(one,'첫 이름',true);reserve(two,'다른 탭',false);
   const x:Binding={id:crypto.randomUUID(),sourceAt:Date.now(),source:marks(1),dest:marks(2),anchor:5,shape:'middle',basis:'direct'};
@@ -105,9 +105,9 @@ it('확인한 저장 제목만 같은 대기를 정리하며, 원본 메모와 �
   expect(reopened.edges[0].choice).toBe('이전 선택');expect(reopened.nodes[1].memo).toBeUndefined();
 });
 
-it('2.6.1 단일 기본 해제 옵션은 켜면 날짜·개인 제목을 구별하지 않고 같은 이름이면 건너뛴다',()=>{
+it('제목 동기화는 기본으로 켜지고 날짜·개인 제목을 구별하지 않고 같은 이름이면 건너뛴다',()=>{
   const old=graph(),make=(on:boolean)=>parseBook(JSON.parse(JSON.stringify(apply(old,{kind:'sync-options',enabled:on}))));
-  expect(old.syncAllTitles).toBeUndefined();
+  expect(old.syncAllTitles).toBe(true);
   const a=make(true),d=make(false),n=a.plots[0].nodes[1];
   for(const title of ['2026. 12. 28.','2026. 2. 29.','일기 2026. 12. 28.','2026-12-28','내 제목','가'.repeat(50)]){
     expect(syncProposal(a,n,title)).toBe(n.title);expect(syncProposal(d,n,title)).toBeNull();
@@ -115,7 +115,7 @@ it('2.6.1 단일 기본 해제 옵션은 켜면 날짜·개인 제목을 구별�
   expect(syncProposal(a,n,n.title)).toBeNull();expect(syncProposal(a,n,'')).toBeNull();
 });
 it('2.6.1 이전의 제한된 저장 동의는 자동 확대하지 않고 이야기를 보존하며 새 설정으로 다시 켠다',()=>{
-  const old=graph(),p=old.plots[0],node=p.nodes[0],scope={plot:p.id,node:node.id};
+  const old=apply(graph(),{kind:'sync-options',enabled:false}),p=old.plots[0],node=p.nodes[0],scope={plot:p.id,node:node.id};
   const b=apply(old,{kind:'first-save-state',...scope,name:'개인 제목',verified:true});
   const imported=structuredClone(b) as typeof b&{syncNames:true;syncDatePattern:true};
   imported.syncNames=true;imported.syncDatePattern=true;

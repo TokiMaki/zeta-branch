@@ -409,7 +409,7 @@ it('실제 배경에서 직접 조작 알림·취소·탭 변경이 늦은 단�
 });
 
 it.each(['confirmed','unknown','cancel','wrong','no-adapter'])('단일 체크포인트 요청의 메뉴·보호창·실제 도착: %s',async mode=>{
-  const x=await setup(),v=(await x.panel()).value!,marks=evidence(v.capture),a=apply(parseBook(undefined),{kind:'root',name:'시험',title:'출발',marks}),p=a.plots[0];
+  const x=await setup(),v=(await x.panel()).value!,marks=evidence(v.capture),a=apply(parseBook({version:2,revision:0,plots:[]}),{kind:'root',name:'시험',title:'출발',marks}),p=a.plots[0];
   const b=apply(a,{kind:'scene',plot:p.id,node:p.nodes[0].id,title:'합성 장면',memo:'',proof:atRow(v.capture,4)!,witness:nearby(marks,4)});
   Object.assign(chrome.storage.local,{get:async()=>({[KEY]:b})});
   const base={protocol:'zeta-branch-panel-1',windowId:1,expectedTabId:1,expectedDoc:'top-doc',checkpoint:b.plots[0].scenes[0].id,run:crypto.randomUUID(),automatic:true};
@@ -429,7 +429,7 @@ it.each(['confirmed','unknown','cancel','wrong','no-adapter'])('단일 체크포
 });
 
 it.each(['room','checkpoint','swapped','unclassified','manual-hint'])('직접 ☰ → 우측 dialog가 출발 iframe을 덮은 실측 경로: %s',async mode=>{
-  const x=await setup(),v=(await x.panel()).value!,marks=evidence(v.capture),a=apply(parseBook(undefined),{kind:'root',name:'시험',title:'목적지',marks}),p=a.plots[0];
+  const x=await setup(),v=(await x.panel()).value!,marks=evidence(v.capture),a=apply(parseBook({version:2,revision:0,plots:[]}),{kind:'root',name:'시험',title:'목적지',marks}),p=a.plots[0];
   const b=apply(a,{kind:'scene',plot:p.id,node:p.nodes[0].id,title:'장면',memo:'',proof:atRow(v.capture,4)!,witness:nearby(marks,4)});
   Object.assign(chrome.storage.local,{get:async()=>({[KEY]:b})});
   const base={protocol:'zeta-branch-panel-1',windowId:1,expectedTabId:1,expectedDoc:'top-doc',run:crypto.randomUUID(),automatic:true,
@@ -448,7 +448,7 @@ it.each(['room','checkpoint','swapped','unclassified','manual-hint'])('직접 �
 });
 it.each(['manual','auto','cancel','changed-preview','long-pause','away-wrong'])('실제 배경 단일 요청: 두 번 복귀 후 세 번째 방 찾기, %s',async mode=>{
   const x=await setup(),v=(await x.panel()).value!,m=evidence(v.capture);
-  const b=apply(parseBook(undefined),{kind:'root',title:'목표',name:'시험',marks:m}),node=b.plots[0].nodes[0];
+  const b=apply(parseBook({version:2,revision:0,plots:[]}),{kind:'root',title:'목표',name:'시험',marks:m}),node=b.plots[0].nodes[0];
   Object.assign(chrome.storage.local,{get:async()=>({[KEY]:b})});
   const req={protocol:'zeta-branch-panel-1',windowId:1,expectedTabId:1,expectedDoc:'top-doc',run:crypto.randomUUID(),node:node.id,automatic:true};
   const sender={id:'ext',url:'chrome-extension://ext/sidepanel.html'},call=async(kind='saved-step')=>(await x.send({...req,kind},sender)).value as unknown as {stage:string;count:number;returnTrace?:{result:string;mode:string;click?:unknown}};
@@ -509,7 +509,7 @@ it('제목 진단은 관찰이 꺼져도 상위 및 유일한 가시 자식 문�
 it('가려진 자식을 진단하지 않는다',async()=>{const x=await setup();x.hide();const v=await x.panel('saved-title-probe');expect(v.value).toMatchObject({frame:null,frameReason:'no-visible-frame'});expect(x.sent.mock.calls.filter(c=>c[1].kind==='saved-title-probe')).toHaveLength(1);});
 
 it.each(['room','checkpoint','cancel-before-rebind','wrong-destination','reload','old-frame','late'])('2.3.2 단일 직접 전환 → 문서 교체 → 확정 결과/개수: %s',async mode=>{
- const x=await setup(),v=(await x.panel()).value!,marks=evidence(v.capture),a=apply(parseBook(undefined),{kind:'root',name:'시험',title:'대상',marks}),p=a.plots[0];
+ const x=await setup(),v=(await x.panel()).value!,marks=evidence(v.capture),a=apply(parseBook({version:2,revision:0,plots:[]}),{kind:'root',name:'시험',title:'대상',marks}),p=a.plots[0];
  const b=apply(a,{kind:'scene',plot:p.id,node:p.nodes[0].id,title:'장면',memo:'',proof:atRow(v.capture,4)!,witness:nearby(marks,4)});
  Object.assign(chrome.storage.local,{get:async()=>({[KEY]:b})});
  const run=crypto.randomUUID(),req={protocol:'zeta-branch-panel-1',run,automatic:true,windowId:1,expectedDoc:'top-doc',expectedTabId:1,...(mode==='checkpoint'?{checkpoint:b.plots[0].scenes[0].id}:{node:p.nodes[0].id})};

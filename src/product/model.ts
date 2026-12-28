@@ -46,7 +46,8 @@ function plot(v:unknown):v is Plot{
   return true;
 }
 export function parseBook(v:unknown):Book{
-  if(v===undefined)return {version:2,revision:0,plots:[]};
+  // 기존 기록에는 동기화를 끈 경우에도 옵션이 없으므로 새 저장소에만 기본값을 적용한다.
+  if(v===undefined)return {version:2,revision:0,plots:[],syncAllTitles:true};
   // 기존 키를 삭제하거나 초기화하지 않는다. 구버전 필드가 정확할 때만 복사본을 확장한다.
   if(keys(v,'version revision plots')&&v.version===1&&Array.isArray(v.plots)){
     const migrated=v.plots.map((p:unknown)=>{

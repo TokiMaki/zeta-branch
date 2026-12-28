@@ -470,8 +470,10 @@ it('최근 복귀 결과와 확인 수는 후속 중단 메시지에서도 유�
   expect(host.textContent).toContain('탭 변경');expect(host.textContent).toContain('2개 항목 확인');expect(host.textContent).toContain('최근 목록 복귀 · rebuilt-list');
 });
 
-it.each([false,true])('실제 등록 패널의 제타 제목 적용은 기본 해제이고 체크한 경우만 대기로 저장한다: %s',async enabled=>{
-  const data=productStorage();view=productScene(1);await productMount();await click('현재 대화 등록');
+it.each([false,true])('자동 동기화를 끄면 등록 패널의 제타 제목 적용은 기본 해제이고 체크한 경우만 대기로 저장한다: %s',async enabled=>{
+  const data=productStorage();view=productScene(1);await productMount();
+  const sync=host.querySelector<HTMLInputElement>('.product-settings label input[type=checkbox]')!;
+  expect(sync.checked).toBe(true);await act(async()=>sync.click());await click('현재 대화 등록');
   const form=host.querySelector('[aria-label="등록 및 편집"]')!,option=form.querySelector('input[type="checkbox"]') as HTMLInputElement;
   expect(option.checked).toBe(false);if(enabled)await act(async()=>option.click());
   await click('저장');const n=parseBook(data[KEY]).plots[0].nodes[0];
@@ -492,7 +494,7 @@ it('관찰을 켜지 않고 로그의 현재 구조 버튼으로 읽고 선택�
 });
 
 it('2.3.2 제품 패널의 구·신 제목 승인 버튼만 쓰기 단계를 요청하고 단발 완료를 유지한다',async()=>{
- const b=apply(parseBook(undefined),{kind:'root',name:'시험',title:'노드',marks:evidence(productScene(1).capture),titles:{pending:'변경'}});
+ const b=apply(parseBook({version:2,revision:0,plots:[]}),{kind:'root',name:'시험',title:'노드',marks:evidence(productScene(1).capture),titles:{pending:'변경'}});
  productStorage(b);view=productScene(1);view.frames.unshift({frameId:0,visible:true,screen:'main',documentId:'top-proof'});await productMount();
  vi.mocked(panel.savedTravel).mockResolvedValueOnce({stage:'title-review',count:2,oldTitle:'기존',newTitle:'변경'}).mockResolvedValueOnce({stage:'title-working',count:2}).mockResolvedValueOnce({stage:'title-confirmed',count:3}).mockResolvedValue(null);
  await click('대상 확인 및 제목 적용 안내');await act(async()=>{await vi.advanceTimersByTimeAsync(1)});expect(host.textContent).toContain('현재 제목: 기존');
@@ -528,7 +530,7 @@ it('2.4 실제 제품 패널: 네이티브 명령 뒤 예약 중간 A→B, 같�
   const {Product}=await import('../src/ui/product/Product');
   const {BranchObservation,branchSample}=await import('../src/domain/branch/diagnostics');
   const {toReview}=await import('../src/domain/branch/review');
-  const slot=crypto.randomUUID(),start=Date.now(),data=productStorage(apply(parseBook(undefined),{kind:'root',name:'모음',title:'원본',marks:evidence(productScene(1).capture)},start-2000));
+  const slot=crypto.randomUUID(),start=Date.now(),data=productStorage(apply(parseBook({version:2,revision:0,plots:[]}),{kind:'root',name:'모음',title:'원본',marks:evidence(productScene(1).capture)},start-2000));
   let at=start;
   function sample(seed:number,end:number,time:number){
     const v=productScene(seed);v.autoSlot=slot;v.observationIntent=true;
@@ -576,7 +578,7 @@ it('2.4 실제 제품 패널: 네이티브 명령 뒤 예약 중간 A→B, 같�
 
 it('2.6.1 현재 동기화 범위는 단일 체크박스로 고르고 이전 좁은 동의는 다시 켜야 한다',async()=>{
   view=productScene(1);let book=apply(parseBook(undefined),{kind:'root',title:'원본',name:'그룹',marks:evidence(view.capture)});
-  const data=productStorage({...book,syncNames:true,syncDatePattern:true} as Book);await productMount();
+  const data=productStorage({...book,syncAllTitles:undefined,syncNames:true,syncDatePattern:true} as Book);await productMount();
   const settings=()=>host.querySelector('.product-settings')!;
   const toggle=()=>settings().querySelector('label input[type=checkbox]') as HTMLInputElement;
   expect(toggle().checked).toBe(false);

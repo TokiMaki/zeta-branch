@@ -27,14 +27,14 @@ async function journey(mode:string){
  const titleSync=large==='title'||large==='race';
  const departure=mode.startsWith('product-departure-'),departureMode=departure?mode.slice('product-departure-'.length):'';
  const product=large==='ui'||mode==='product'||mode==='product-progress'||departure||mode==='short-product',short=mode.startsWith('short-')||departureMode==='short', end=short?(mode==='short-two'?1:0):12; const x=await setup();if(product)delete x.session['zeta.observe.1'];const v=(await x.panel()).value!,base=evidence(v.capture),rootTitle='긴 출발 '+'가'.repeat(24)+'😀마지막';
- let book=apply(parseBook(undefined),{kind:'root',marks:base,title:rootTitle,name:'시험'});
+ let book=apply(mode==='sync-auto-name'?parseBook(undefined):parseBook({version:2,revision:0,plots:[]}),{kind:'root',marks:base,title:rootTitle,name:'시험'});
  const roomAddress='https://zeta-ai.io/ko/rooms/00000000-0000-4000-8000-00000000000a',roomKey=await roomFingerprint(roomAddress);
  if((mode==='uuid-first'||mode==='menu-competition')){x.address(roomAddress);book=apply(book,{kind:'bind-room',plot:book.plots[0].id,node:book.plots[0].nodes[0].id,marks:base,roomKey:roomKey!});}
  const plot=book.plots[0],source=plot.nodes[0];
  const dst=evolved?registration(evolved).map(r=>({i:arrival?10+r.index+(r.index>=11?1:0):r.index,h:hash(r.token)})):subset?Array.from({length:15},(_,i)=>({i,h:hash(i+100)})):base.map(m=>({...m,h:(m.i+100).toString(16).padStart(64,'0')}));
  if(mode==='sync-auto-name'){
    const slot=crypto.randomUUID();book=apply(book,{kind:'reserve',plot:plot.id,node:source.id,plan:{slot,name:'',link:true}});
-   book=apply(book,{kind:'sync-options',enabled:true});
+   expect(book.syncAllTitles).toBe(true);
    book=apply(book,{kind:'branch',parent:source.id,plot:plot.id,title:'',marks:dst,choice:'',autoSlot:slot,binding:{id:crypto.randomUUID(),sourceAt:Date.now(),source:base,dest:dst,anchor:4,shape:'middle',basis:'direct'}});
    expect(book.plots[0].nodes[1].title).toBe('분기 1');expect(book.plots[0].nodes[1].titles?.pending).toBeUndefined();
  }else book=apply(book,{kind:'branch',parent:source.id,plot:plot.id,title:mode==='sync-long'?'가'.repeat(29)+'😀마지막':'목적지',marks:dst,choice:'',titles:mode.startsWith('sync-priority')||mode==='sync-fallback'?{}:{hint:mode==='sync-wrong'?'2026. 12. 28.':'동명'}});

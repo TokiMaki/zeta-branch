@@ -27,7 +27,7 @@ it.each([...labelModes,...containerModes,...dialogModes,...nestedModes,'success'
   const x=await setup(),v=(await x.panel()).value!,sender={id:'ext',url:'chrome-extension://ext/sidepanel.html'};
   const states:string[]=[],requests:string[]=[];vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
   const editing=mode.startsWith('edit'),unchecked=mode==='unchecked'||mode==='edit-old-pending';
-  let book=apply(parseBook(undefined),{kind:'root',name:'플롯',title:'출발',marks:evidence(v.capture).map((m,i)=>({...m,h:(500+i).toString(16).padStart(64,'0')}))});
+  let book=apply(parseBook({version:2,revision:0,plots:[]}),{kind:'root',name:'플롯',title:'출발',marks:evidence(v.capture).map((m,i)=>({...m,h:(500+i).toString(16).padStart(64,'0')}))});
   if(editing)book=apply(book,{kind:'branch',plot:book.plots[0].id,parent:book.plots[0].nodes[0].id,title:'편집 전',choice:'',marks:evidence(v.capture),titles:{pending:'지난 요청'}});
   const db:Record<string,unknown>={[KEY]:book},get=async()=>db,events={addListener:vi.fn(),removeListener:vi.fn()};
   Object.assign(chrome.storage.local,{get,set:async(a:Record<string,unknown>)=>{Object.assign(db,a);}});
