@@ -17,13 +17,14 @@ import {BranchSignalReader} from '../src/zeta/branchSignals';
 
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();vi.resetModules();});
 const popupHTML='<div data-sentry-component="Popup"><div><h5>여기서부터 새로 할까요?</h5><p>기존 대화는 \'이어하기\'에서 언제든 다시 할 수 있어요</p><div><button type="button">취소</button><button type="button">새로하기</button></div></div></div>';
-it.each(['확인창 UUID 과거 대응 복수29','확인창 UUID 확정 복수지연','확인창 UUID 확정 복수공백','확인창 UUID 복수 경쟁','확인창 UUID 복수 취소','확인창 UUID 복수 다른탭','확인창 UUID 복수 다른대화','확인창 UUID 확정 통지지연','확인창 UUID 확정 이전목록','확인창 UUID 확정 빈목록','확인창 UUID 확정 문서선행','확인창 UUID 과거 대응29','확인창 UUID 과거 대응27','확인창 UUID 과거 대응20','확인창 UUID 과거 대응과도','확인창 UUID 과거 대응복구','확인창 UUID 과거 대응불일치','확인창 UUID 과거 대응중복','확인창 UUID 과거 대응뒤섞임','확인창 UUID 과거 대응활성','확인창 UUID 과거 30','확인창 UUID 과거 연속','확인창 UUID 과거 진행','확인창 UUID 과거 스크롤','확인창 UUID 신규 긴','확인창 UUID 신규 긴 기다림','확인창 UUID 신규 긴 재수집 경합','확인창 UUID 신규 긴 지연 신호','확인창 UUID 신규 짧음1','확인창 UUID 신규 짧음2','확인창 UUID 신규 짧음1 기다림','확인창 UUID 신규 짧음1 시작1','확인창 UUID 신규 짧음2 특수','확인창 UUID 신규 짧음2 중간','확인창 UUID 신규 짧음1 재수집 경합','확인창 UUID 신규 짧음2 취소','확인창 UUID 신규 짧음2 일반 이동','확인창 UUID 신규 짧음2 UUID 중복','확인창 UUID 신규 짧음2 ID 충돌','확인창 UUID 신규 짧음2 미확정 이동','확인창 UUID 신규 짧음2 같은 UUID','확인창 UUID 신규 짧음2 본문 충돌','확인창 UUID 신규 짧음1 명령만','확인창 UUID 신규 0행','확인창 UUID 신규 0행 첫 메시지','확인창 UUID 실측 혼합','확인창 UUID 실측 목록 지연','확인창 UUID 실측 미리보기 지연','확인창 UUID 실측 후보 전 목록','확인창 UUID 실측 독립 재수집 미리보기','확인창 UUID 실측 바인딩 누락 목록','확인창 UUID 실측 목록 경쟁','확인창 UUID 실측 미리보기 경쟁','확인창 UUID 실측 UUID 중복','확인창 UUID 실측 ID 충돌','확인창 UUID 실측 단일 ID 충돌','확인창 UUID','확인창 UUID 출발 범위','확인창 UUID 주소 선행','확인창 UUID 프레임 선행','확인창 UUID 수집 누락','확인창 UUID 확정 지연','확인창 UUID 포커스','확인창 UUID 취소','확인창 UUID 경쟁 프레임','확인창 UUID 부족','확인창 희소 중간','확인창 희소 말단','확인창 희소 충돌','희소 미확정','확인창 즉시','확인창 경쟁','확인창 말단 대기','확인창 취소','확인창 닫기','확인창 미확정 이동','메뉴 중간','메뉴 말단','메뉴 닫기','메뉴 미관측','메뉴 외부 이동','도착 신호 즉시 연속','빠른 입력 프레임 이탈','말단 교집합','미확인 활성 말단','빠른 연속 말단','빈 수집','검증 재시도','저장 경합','정상','패널 자동 조회','ID 정상화','범위 변화','지연 중 문서 교체','느린 전환','전환 문서 연속 커밋','임시 채팅 표본','다른 대화 경유','부분 표본 변경','방문 기록 이동','겹친 프레임','긴 메뉴 대기','장시간 창 이탈','탭 이탈','중지 후 복귀','미리보기 경유','연속 저장 실패'] as const)('같은 패널·탭에서 연속 및 형제 분기: %s',async mode=>{
+it.each(['확인창 UUID 부분본문 출발','확인창 UUID 부분본문 목적지','확인창 UUID 부분본문 충돌','확인창 UUID 부분본문 기준','확인창 UUID 부분본문 활성','확인창 UUID 부분본문 양측','확인창 UUID 부분본문 재수집 충돌','확인창 UUID 과거 대응 복수29','확인창 UUID 확정 복수지연','확인창 UUID 확정 복수공백','확인창 UUID 복수 경쟁','확인창 UUID 복수 취소','확인창 UUID 복수 다른탭','확인창 UUID 복수 다른대화','확인창 UUID 확정 통지지연','확인창 UUID 확정 이전목록','확인창 UUID 확정 빈목록','확인창 UUID 확정 문서선행','확인창 UUID 과거 대응29','확인창 UUID 과거 대응27','확인창 UUID 과거 대응 부분이동','확인창 UUID 과거 대응 부분모순','확인창 UUID 과거 대응20','확인창 UUID 과거 대응과도','확인창 UUID 과거 대응복구','확인창 UUID 과거 대응불일치','확인창 UUID 과거 대응중복','확인창 UUID 과거 대응뒤섞임','확인창 UUID 과거 대응활성','확인창 UUID 과거 30','확인창 UUID 과거 연속','확인창 UUID 과거 진행','확인창 UUID 과거 스크롤','확인창 UUID 신규 긴','확인창 UUID 신규 긴 기다림','확인창 UUID 신규 긴 재수집 경합','확인창 UUID 신규 긴 지연 신호','확인창 UUID 신규 짧음1','확인창 UUID 신규 짧음2','확인창 UUID 신규 짧음1 기다림','확인창 UUID 신규 짧음1 시작1','확인창 UUID 신규 짧음2 특수','확인창 UUID 신규 짧음2 중간','확인창 UUID 신규 짧음1 재수집 경합','확인창 UUID 신규 짧음2 취소','확인창 UUID 신규 짧음2 일반 이동','확인창 UUID 신규 짧음2 UUID 중복','확인창 UUID 신규 짧음2 ID 충돌','확인창 UUID 신규 짧음2 미확정 이동','확인창 UUID 신규 짧음2 같은 UUID','확인창 UUID 신규 짧음2 본문 충돌','확인창 UUID 신규 짧음1 명령만','확인창 UUID 신규 0행','확인창 UUID 신규 0행 첫 메시지','확인창 UUID 실측 혼합','확인창 UUID 실측 목록 지연','확인창 UUID 실측 미리보기 지연','확인창 UUID 실측 후보 전 목록','확인창 UUID 실측 독립 재수집 미리보기','확인창 UUID 실측 바인딩 누락 목록','확인창 UUID 실측 목록 경쟁','확인창 UUID 실측 미리보기 경쟁','확인창 UUID 실측 UUID 중복','확인창 UUID 실측 ID 충돌','확인창 UUID 실측 단일 ID 충돌','확인창 UUID','확인창 UUID 출발 범위','확인창 UUID 주소 선행','확인창 UUID 프레임 선행','확인창 UUID 수집 누락','확인창 UUID 확정 지연','확인창 UUID 포커스','확인창 UUID 취소','확인창 UUID 경쟁 프레임','확인창 UUID 부족','확인창 희소 중간','확인창 희소 말단','확인창 희소 충돌','희소 미확정','확인창 즉시','확인창 경쟁','확인창 말단 대기','확인창 취소','확인창 닫기','확인창 미확정 이동','메뉴 중간','메뉴 말단','메뉴 닫기','메뉴 미관측','메뉴 외부 이동','도착 신호 즉시 연속','빠른 입력 프레임 이탈','말단 교집합','미확인 활성 말단','빠른 연속 말단','빈 수집','검증 재시도','저장 경합','정상','패널 자동 조회','ID 정상화','범위 변화','지연 중 문서 교체','느린 전환','전환 문서 연속 커밋','임시 채팅 표본','다른 대화 경유','부분 표본 변경','방문 기록 이동','겹친 프레임','긴 메뉴 대기','장시간 창 이탈','탭 이탈','중지 후 복귀','미리보기 경유','연속 저장 실패'] as const)('같은 패널·탭에서 연속 및 형제 분기: %s',async mode=>{
   const mixed=mode.startsWith('확인창 UUID 실측'),newRoot=mode.startsWith('확인창 UUID 신규'),short=newRoot&&mode.includes('짧음'),special=mixed||newRoot&&mode.includes('특수'),zero=newRoot&&mode.includes('0행');
   const multi=mode.includes('복수');const gapOnly=mode==='확인창 UUID 확정 복수공백';
-  const sourceStart=newRoot&&mode.includes('시작1')?1:0;
+  const incomplete=mode.includes('부분본문');
+  const sourceStart=incomplete?12:newRoot&&mode.includes('시작1')?1:0;
   const historic=mode.includes('UUID 과거'),mapped=mode.includes('과거 대응'),sequence=mapped?[31,mode.endsWith('20')?20:mode.endsWith('29')?29:27]:mode.endsWith('30')?[31,30]:mode.endsWith('진행')?[10,31,20]:[31,20,10];
-  let sourceEnd=historic?35:zero?-1:short?(mode.includes('짧음1')?0:1)+(special?1:0)+sourceStart:newRoot?14:mixed?14:12;
-  const x=await setup(sourceStart,sourceEnd);if(multi)x.mixedFrames();if(newRoot)delete x.session['zeta.observe.1'];if(special)x.mapRows(r=>({...r,special:r.index===0}));const initial=(await x.panel()).value!,sender={id:'ext',url:'chrome-extension://ext/sidepanel.html'};
+  let sourceEnd=incomplete?26:historic?35:zero?-1:short?(mode.includes('짧음1')?0:1)+(special?1:0)+sourceStart:newRoot?14:mixed?14:12;
+  const x=await setup(sourceStart,sourceEnd);if(multi)x.mixedFrames();if(incomplete){x.mixedFrames();x.dropFrame('auxiliary-88');if(mode.endsWith('출발')||mode.endsWith('양측'))x.mapRows(r=>r.index===16?{...r,textLength:0,textHash:null}:r);}if(newRoot)delete x.session['zeta.observe.1'];if(special)x.mapRows(r=>({...r,special:r.index===0}));const initial=(await x.panel()).value!,sender={id:'ext',url:'chrome-extension://ext/sidepanel.html'};
   const keyed=mode.startsWith('확인창 UUID'),delayConfirm=mode==='확인창 즉시'||mode.startsWith('확인창 UUID 확정 '),cancelPopup=mode==='확인창 UUID 복수 취소'||mode==='확인창 취소'||mode==='확인창 UUID 취소'||newRoot&&mode.includes('취소'),address=(seed:number)=>'https://zeta-ai.io/ko/rooms/00000000-0000-4000-8000-'+(seed+1).toString().padStart(12,'0');let roomAddress=address(0),delayAddress=false,missingBinding=false;
   if(keyed)x.address(roomAddress);
   let db=newRoot?parseBook(undefined):apply(parseBook(undefined),{kind:'root',name:'시험',title:'A',marks:mode==='확인창 UUID 출발 범위'?evidence(initial.capture).slice(0,3):evidence(initial.capture),...(keyed?{roomKey:(await roomFingerprint(roomAddress))!}:{})},9000);
@@ -62,6 +63,7 @@ it.each(['확인창 UUID 과거 대응 복수29','확인창 UUID 확정 복수�
     if(writeRace||mode==='연속 저장 실패'&&db.plots[rootIndex].edges.length===1){writeRace=false;db=apply(db,{kind:'rename',plot:db.plots[rootIndex].id,title:'다른 패널의 변경'});}return fn();}}});
   const orig=x.sent.getMockImplementation()!;
   let navSample=false,navReads=0,navCapture=false,navIssued=false,navReady=false,bindingLost=false;
+  let incompleteReady=false,lateConflictSeen=false;
   const navScreen=mode.includes('미리보기')?'preview':'saved-rooms';
   const navMode=['확인창 UUID 실측 목록 지연','확인창 UUID 실측 미리보기 지연','확인창 UUID 실측 목록 경쟁','확인창 UUID 실측 미리보기 경쟁','확인창 UUID 실측 바인딩 누락 목록'].includes(mode);
   x.sent.mockImplementation(async(id,m,target)=>{
@@ -79,6 +81,7 @@ it.each(['확인창 UUID 과거 대응 복수29','확인창 UUID 확정 복수�
     if(m.kind==='branch-menu-hold'){const value=menuReader?.menuHold(m.token)??null;if(value)menuReader!.arm(m.token!,8000);return {ok:true,value};}
     if(m.kind==='capture'&&m.force&&target.documentId!=='top-doc'){
       if(holdNext){holdNext=false;gate=x.holdCapture();}readCount++;tick();x.move(from,to);
+      if(incompleteReady&&mode.endsWith('재수집 충돌')){lateConflictSeen=true;x.mapRows(r=>({...r,idHash:hash(offset+r.index),...(r.index===16?{textHash:hash(98888)}:{})}));}
       if(badForce){badForce=false;return {ok:false};}
     }return orig(id,m,target);
   });
@@ -197,7 +200,7 @@ it.each(['확인창 UUID 과거 대응 복수29','확인창 UUID 확정 복수�
               const blocked=await poll();expect(blocked.branchTrace?.firstFailure).toContain('경쟁 확인창');expect(blocked.branchTrace?.terminal).toContain('경쟁 확인창');expect(blocked.branchTrace?.lastNormal).not.toBe('분기 판정');other.remove();room(700,anchor,true);await poll();expect(edges()).toHaveLength(0);return;}
             cover.remove();await Promise.resolve();
             expect(events).toEqual(['shown','confirm']);await Promise.all(replies);
-            if((mode==='확인창 UUID 주소 선행'||mixed)&&i===1||mapped&&i===2){roomAddress=address(i*100);x.address(roomAddress);const first=await poll();expect(first.branchTrace?.roomOrder).toBe('url-first');kept();expect(host.textContent).not.toContain('현재 대화 등록');}
+            if((mode==='확인창 UUID 주소 선행'||mixed||incomplete)&&i===1||mapped&&i===2){roomAddress=address(i*100);x.address(roomAddress);const first=await poll();expect(first.branchTrace?.roomOrder).toBe('url-first');kept();expect(host.textContent).not.toContain('현재 대화 등록');}
             if(mode==='확인창 UUID 포커스'&&i===1){await act(async()=>x.focus(-1));await poll();kept();await act(async()=>x.focus(1));}
             if((mode==='확인창 UUID 프레임 선행'||newRoot&&mode.includes('같은 UUID'))&&i===1)delayAddress=true;
             if((mode==='확인창 UUID 수집 누락'||mixed)&&i===1||mapped&&i===2)missingBinding=true;
@@ -303,10 +306,28 @@ it.each(['확인창 UUID 과거 대응 복수29','확인창 UUID 확정 복수�
       if(historic&&i===2&&mode.endsWith('진행')){room(offset,35,false);await poll();}
       if(historic&&i===2&&mode.endsWith('스크롤')){tick();from=12;to=23;x.move(from,to);const v=await poll();expect(v.branchInputReady,'저장된 도착의 옛 창에 새 출발 표본이 묶이면 안 됨').toBe(true);expect(v.capture?.rows.map(r=>r.index)).toContain(20);}
       if(i>=4){room(0,sourceEnd,true);await poll();}
-      const anchor=historic?sequence[i-1]:newRoot?short||zero?(mode.includes('중간')&&i===1?sourceEnd-1:to):i===1?14:i<=3?15-i:8:mixed?i===1?14:i<=3?15-i:8:tail?12:i<=3?11-i:8;
+      const anchor=incomplete?24:historic?sequence[i-1]:newRoot?short||zero?(mode.includes('중간')&&i===1?sourceEnd-1:to):i===1?14:i<=3?15-i:8:mixed?i===1?14:i<=3?15-i:8:tail?12:i<=3?11-i:8;
       if(pushed){await act(async()=>{await fork(anchor,i);});expect(edges(),'폴링 타이머·새 메시지 없이 도착 처리').toHaveLength(i);
         expect(edges()[i-1]).toMatchObject({parent:db.plots[rootIndex].nodes[i-1].id,shape:'observed-tail',anchor});if(i===3)return;continue;}
       await fork(anchor,i);if(multi&&['확인창 UUID 복수 경쟁','확인창 UUID 복수 다른탭','확인창 UUID 복수 다른대화'].includes(mode)||cancelPopup||newRoot&&mode.includes('미확정 이동')||['확인창 경쟁','확인창 취소','확인창 UUID 취소','확인창 UUID 경쟁 프레임','확인창 닫기','확인창 미확정 이동','메뉴 닫기','메뉴 미관측','메뉴 외부 이동'].includes(mode))return;
+      if(incomplete){
+        from=10;to=24;tick();x.move(from,to);
+        x.mapRows(r=>({...r,idHash:hash(offset+r.index),...(r.index===(mode.endsWith('양측')?19:16)&&!mode.endsWith('출발')||r.index===anchor&&mode.endsWith('기준')?{textHash:null,textLength:0}:{}),
+          ...(r.index===20&&mode.endsWith('충돌')&&!mode.endsWith('재수집 충돌')?{textHash:hash(9898)}:{}),...(r.index===anchor&&mode.endsWith('활성')?{slideCount:3,activeSlide:false}:{})}));
+        const sampled=await queryDashboard(),c=sampled.branch?.attempt?.comparison;
+        if(mode.endsWith('출발')||mode.endsWith('목적지')||mode.endsWith('재수집 충돌')||mode.endsWith('양측')){
+          expect(c?.gapStats).toMatchObject({before:[12,26],after:[10,24],anchor:24,pairs:13,matches:mode.endsWith('양측')?11:12,replaced:13,unknown:0,missing:0,special:0});
+          expect(sampled.branchTrace?.frameState).toMatchObject({total:2,visible:1,destinations:1,hidden:1,competing:0});
+        }
+        const reads=readCount;incompleteReady=true;for(let j=0;j<5;j++)await poll();
+        const trace=host.querySelector('details pre')?.textContent??'';
+        if(mode.endsWith('충돌')||mode.endsWith('기준')||mode.endsWith('활성')){if(mode.endsWith('재수집 충돌'))expect(lateConflictSeen,'독립 재수집 시 실제 본문 충돌').toBe(true);expect(edges(),trace).toHaveLength(0);return;}
+        expect(edges(),trace).toHaveLength(1);
+        expect(readCount,'동일 목적지 독립 강제 재수집').toBeGreaterThan(reads);
+        const [p]=db.plots;expect(p.nodes).toHaveLength(2);expect(edges()[0]).toMatchObject({method:'auto',parent:p.nodes[0].id,child:p.nodes[1].id,anchor});
+        expect(host.querySelector('.node.live')?.getAttribute('aria-label')).toBe(p.nodes[1].title+' · 현재');
+        expect((await poll()).branchInputReady).toBe(true);return;
+      }
       if(mapped&&i===2){
         const delta=31-anchor;
         const show=(stale=false)=>{tick();from=17;to=31;x.move(from,to);
@@ -316,7 +337,7 @@ it.each(['확인창 UUID 과거 대응 복수29','확인창 UUID 확정 복수�
             const invalid=mode.endsWith('활성')&&r.index===30;
             const shift=mode.endsWith('중복')&&r.index===30?1:mode.endsWith('뒤섞임')&&r.index===30?-1:mode.endsWith('뒤섞임')&&r.index===29?1:0;
             return {...r,idHash:hash((stale?900:offset)+r.index),activeSlide:single,slideCount:single?1:invalid?2:0,
-              textHash:hash(stale||mode.endsWith('불일치')?9000+r.index:1000+r.index-delta+shift)};
+              textHash:mode.includes('대응 부분')&&r.index===23?null:hash(stale||mode.endsWith('불일치')||mode.endsWith('부분모순')&&r.index===26?9000+r.index:1000+r.index-delta+shift),textLength:mode.includes('대응 부분')&&r.index===23?0:r.textLength};
           });
         };
         const transient=mode.endsWith('과도')||mode.endsWith('복구');
@@ -327,6 +348,16 @@ it.each(['확인창 UUID 과거 대응 복수29','확인창 UUID 확정 복수�
           if(mode.endsWith('복구')){tick();from=17;to=anchor;x.move(from,to);x.mapRows(r=>({...r,idHash:hash(offset+r.index)}));}else show();
         }else if(mode.endsWith('29')||mode.endsWith('27')||mode.endsWith('20')){
           expect(first.branch?.attempt?.comparison?.gapStats?.alignment).toMatchObject({hits:anchor-16,ordered:anchor-16,anchorHits:1,mapped:31,offset:delta,consistent:true,outcome:'matched'});
+        }
+        if(mode.endsWith('부분이동')){
+          expect(first.branch?.attempt?.comparison).toMatchObject({candidate:true,partialText:true,mappedAnchor:31,commonPairs:11,commonTextMatches:10,commonIdChanges:11});
+          expect(first.branch?.attempt?.comparison?.gapStats?.alignment).toMatchObject({hits:10,ordered:10,anchorHits:1,mapped:31,offset:4,consistent:true,outcome:'matched'});
+        }
+        if(mode.endsWith('부분모순')){
+          expect(first.branch?.attempt?.comparison?.gapStats?.alignment?.outcome).toBe('contradiction');
+          for(let k=0;k<5;k++)await poll();
+          expect(edges()).toHaveLength(1);expect(db.plots).toHaveLength(1);
+          const trace=host.querySelector('details pre')?.textContent??'';expect(trace).toContain('정렬 조건 contradiction');expect(trace).not.toMatch(/replacement-|https?:|[a-f0-9]{64}/);return;
         }
         if(mode.endsWith('불일치')||mode.endsWith('중복')||mode.endsWith('뒤섞임')||mode.endsWith('활성')){for(let k=0;k<5;k++)await poll();expect(edges()).toHaveLength(1);expect(db.plots).toHaveLength(1);expect(host.textContent).not.toContain('현재 대화 등록');
           const trace=host.querySelector('details pre')?.textContent??'';expect(trace).toContain('종료 원인: 분기 판정:');expect(trace).not.toMatch(/replacement-|https?:|[a-f0-9]{64}/);
@@ -429,6 +460,12 @@ it.each(['확인창 UUID 과거 대응 복수29','확인창 UUID 확정 복수�
       if(keyed){for(let n=0;n<(historic&&mode.endsWith('스크롤')&&i===1?0:3);n++){expect(host.textContent).not.toContain('현재 대화 등록');await poll();}expect(db.plots).toHaveLength(startingPlots);const dest=db.plots[rootIndex].nodes.find(n=>n.id===edges()[i-1].child)!;expect(dest.roomKey).toBe(await roomFingerprint(roomAddress));}
       if(pop&&!(historic&&mode.endsWith('스크롤')&&i===1)){const dest=db.plots[rootIndex].nodes.find(n=>n.id===edges()[i-1].child)!;expect(host.querySelector('.node.live')?.getAttribute('aria-label')).toBe(dest.title+' · 현재');}
       expect(x.session['zeta.observe.1']).toBe(true);
+      if(mapped&&i===2&&mode.endsWith('부분이동')){
+        expect(readCount,'같은 목적지에서 독립 강제 재수집').toBeGreaterThan(readsBefore);
+        expect(db.plots[rootIndex].nodes).toHaveLength(3);
+        expect((await poll()).branchInputReady,'재분기 후 입력 준비').toBe(true);
+        return;
+      }
       if(multi){
         const after=await poll(),trace=host.querySelector('details pre')?.textContent??'';
         expect(after.branchInputReady,'다음 분기 입력 준비').toBe(true);

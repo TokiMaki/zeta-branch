@@ -350,7 +350,7 @@ it('제품의 실제 SVG에 A–G 구조와 긴 이름을 렌더하고 선택·�
   for(const [parent,seed] of [[0,2],[0,3],[2,4],[3,5],[4,6],[5,7]]){
     const p=book.plots[0];book=apply(book,{kind:'branch',plot:p.id,parent:p.nodes[parent].id,title:seed===7?'아주 긴 이름의 일곱 번째 이야기':String.fromCharCode(64+seed),choice:'',marks:evidence(productScene(seed).capture)});
   }
-  productStorage(book);view=productScene(7);await productMount();const svg=host.querySelector('svg')!,camera=svg.firstElementChild!;
+  productStorage(book);view=productScene(7);await productMount();const svg=host.querySelector<SVGSVGElement>('.tree > svg')!,camera=svg.firstElementChild!;
   expect(svg.querySelectorAll('g.node')).toHaveLength(7);expect(svg.querySelectorAll('path.route')).toHaveLength(6);expect(svg.querySelectorAll('.route.live')).toHaveLength(5);
   const initial=camera.getAttribute('transform');await treeNode('B');expect(camera.getAttribute('transform')).toBe(initial);
   await click('＋');expect(camera.getAttribute('transform')).not.toBe(initial);const zoom=camera.getAttribute('transform');

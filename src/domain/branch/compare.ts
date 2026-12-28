@@ -1,3 +1,4 @@
+import {compareBody} from './answer';
 import type { Row, Screen, Snapshot } from '../message/model';
 
 type Alignment = 'same-index' | 'id-anchor' | 'text-anchor' | 'undetermined';
@@ -140,7 +141,7 @@ export function compareSnapshots(a: Snapshot, b: Snapshot): Comparison {
       continue;
     }
     const idMatch = equalObserved(value(ar, 'idHash'), value(br, 'idHash'));
-    const textMatch = equalObserved(value(ar, 'textHash'), value(br, 'textHash'));
+    const textMatch = compareBody(ar, br);
     const status = textMatch === null ? 'unknown' : textMatch ? 'matched' : 'different';
     result.details.push({ aIndex: ar.index, bIndex: br.index, idMatch, textMatch, status });
     if (idMatch) result.idMatches++;

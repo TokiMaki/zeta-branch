@@ -76,6 +76,12 @@ it('known same-position siblings share a junction; earlier anchors and original 
 it('product SVG: no ordinary-wheel cancellation; Ctrl zoom fixes cursor coordinates, selection does not navigate or pan',async()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
   const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+  let signalResize:(()=>void)|undefined;
+  vi.stubGlobal('ResizeObserver',class {
+    constructor(readonly update:()=>void){}
+    observe(){signalResize=this.update;}
+    disconnect(){}
+  });
   const select=vi.fn(),bbox={left:23,top:37,width:400,height:300,right:423,bottom:337,x:23,y:37,toJSON(){}};
   const spy=vi.spyOn(SVGElement.prototype,'getBoundingClientRect').mockReturnValue(bbox);
   try{
@@ -92,6 +98,12 @@ it('product SVG: no ordinary-wheel cancellation; Ctrl zoom fixes cursor coordina
     expect((80-xx)/kk).toBeCloseTo((80-x)/k,8);expect((100-yy)/kk).toBeCloseTo((100-y)/k,8);
     const chosen=svg.querySelector('.node.picked')!;await act(async()=>chosen.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})));
     expect(select).toHaveBeenCalledExactlyOnceWith('n2');expect(camera()).toEqual([xx,yy,kk]);
+    const positions=()=>Array.from(svg.querySelectorAll('.node'),n=>n.getAttribute('transform'));
+    const beforeResize=positions();bbox.height=610;bbox.width=470;
+    await act(async()=>signalResize!());
+    expect(svg.getAttribute('viewBox')).toBe('0 0 470 610');
+    expect(camera()).toEqual([xx,yy,kk]);expect(positions()).toEqual(beforeResize);
+    expect(svg.querySelector('.node.picked')?.getAttribute('aria-label')).toBe('모래의 문');
     const five=tailFixture();await act(async()=>root.render(<Tree plot={five} current="n4" selected="n2" select={select}/>));
     const beforeAppend=camera();await act(async()=>root.render(<Tree plot={tailFixture('ten')} current="n4" selected="n2" select={select}/>));
     expect(camera()).toEqual(beforeAppend);expect(svg.querySelector('.node.picked')?.getAttribute('aria-label')).toBe('분기 2');
@@ -109,22 +121,35 @@ it('small maps center at readable scale; complex maps center the current endpoin
     x:0,y:0,left:0,top:0,width:measuredWidth,height:490,right:measuredWidth,bottom:490,toJSON(){}
   }));
   const camera=()=>host.querySelector('svg>g')!.getAttribute('transform')!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+  const nodeY=(el:Element)=>Number(el.getAttribute('transform')!.match(/translate\([^ ]+ ([^)]+)\)/)![1]);
+  const renderedHeight=()=>Math.max(...Array.from(host.querySelectorAll('.node'),nodeY))+55;
   try{
     for(const width of [298,376,470]){
       measuredWidth=width;
-      const small=mapFixture(3);small.id='small'+width;small.scenes=[];
+      for(const count of [3,5]){
+      const small=mapFixture(count);small.id='small'+width+count;small.scenes=[];
       await act(async()=>root.render(<Tree key={small.id} plot={small} current="n1" selected="n0" select={()=>{}}/>));
       const g=storyPath(small),[x,y,k]=camera();
-      expect(k).toBeGreaterThanOrEqual(.70);expect(x).toBeCloseTo((width-k*g.width)/2);expect(y).toBeCloseTo((490-k*g.height)/2);
+      expect(k).toBeGreaterThanOrEqual(.70);const cards=Array.from(host.querySelectorAll('.node')).map(n=>{
+        const left=Number(n.getAttribute('transform')!.match(/translate\(([^ ]+)/)![1]);
+        const half=Number(n.querySelector('rect')!.getAttribute('width'))/2;return [x+k*(left-half),x+k*(left+half)];
+      });
+      const left=Math.min(...cards.map(c=>c[0])),right=Math.max(...cards.map(c=>c[1]));
+      expect(left).toBeGreaterThanOrEqual(0);expect(right).toBeLessThanOrEqual(width);
+      expect(left).toBeCloseTo(width-right);
+      // More gap between events in this tall viewport, with cards still their native size.
+      expect(renderedHeight()).toBeGreaterThan(g.height);expect(y).toBeCloseTo((490-k*renderedHeight())/2);
+      expect(host.querySelector('.node rect')?.getAttribute('height')).toBe(String(STORY_CARD_HEIGHT));
+      }
       const big=mapFixture(13);big.id='big'+width;
       await act(async()=>root.render(<Tree key={big.id} plot={big} current="n10" selected="n0" select={()=>{}}/>));
       const layout=storyPath(big),point=layout.points.get('n10')!,[bx,by,bk]=camera();
-      expect(bk).toBe(1);expect(bx+point.x).toBeCloseTo(width/2);
-      expect(by+point.y).toBeGreaterThan(0);expect(by+point.y).toBeLessThan(490);
+      expect(bk).toBe(1);expect(bx).toBeCloseTo(Math.max(width-layout.width,Math.min(0,width/2-point.x)));
+      const activeY=nodeY(host.querySelector('.node.live')!);expect(by+activeY).toBeGreaterThan(0);expect(by+activeY).toBeLessThan(490);
       await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='전체 맞춤')!.click());
       const [fx,fy,fk]=camera();expect(fk).toBeLessThan(.7);
       expect(fx).toBeGreaterThanOrEqual(-1e-6);expect(fy).toBeGreaterThanOrEqual(-1e-6);
-      expect(fx+fk*layout.width).toBeLessThanOrEqual(width+1e-6);expect(fy+fk*layout.height).toBeLessThanOrEqual(490+1e-6);
+      expect(fx+fk*layout.width).toBeLessThanOrEqual(width+1e-6);expect(fy+fk*renderedHeight()).toBeLessThanOrEqual(490+1e-6);
     }
   }finally{await act(async()=>root.unmount());host.remove();spy.mockRestore();vi.unstubAllGlobals();}
 });

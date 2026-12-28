@@ -1,4 +1,4 @@
-import {sameCopiedAnswer} from './answer';
+import {compareBody,partialBodyCounts,sameCopiedAnswer,sameLiveAnswer} from './answer';
 import {compareSnapshots} from './compare';
 import type {FrameCapture,Row,Screen} from '../message/model';
 
@@ -67,17 +67,19 @@ export const anchorKinds=['direct','indirect-contextmenu','none','conflict'] as 
 export type AnchorEvidence=typeof anchorKinds[number];
 export const branchShapes=['middle','observed-tail','diverged','unknown'] as const;
 export const decisions=['direct-candidate','indirect-candidate','indirect-tail-candidate','no-anchor','anchor-conflict','root-changed','navigation',
-  'no-replacement','limited','ambiguous-anchor','anchor-missing','anchor-text','gap','prefix-text','few-texts','id-evidence','shape'] as const;
+  'no-replacement','limited','ambiguous-anchor','anchor-missing','anchor-text','gap','prefix-text','few-texts','anchor-unobserved','partial-text-unverified','id-evidence','shape'] as const;
 export type Decision=typeof decisions[number];
 export const alignmentOutcomes=['no-anchor','duplicate','same-position','few','order','offset','not-tail','window','id','answer','contradiction','matched'] as const;
 type Alignment={outcome:typeof alignmentOutcomes[number];hits:number;ordered:number;anchorHits:number;mapped:number|null;offset:number|null;consistent:boolean};
+type TextStats={beforeUnknown:number;afterUnknown:number;comparable:number;unique:number;anchorVerified:boolean;partial:boolean;bodyConflicts:number;answerConflicts:number};
 export interface GapStats {
+  text?:TextStats;
   alignment?:Alignment; initial?:{range:Range;same:number;hits:number;ordered:number;changed:boolean};
   before:Range; after:Range; anchor:number|null; pairs:number; matches:number; conflicts:number; replaced:number; unknown:number;
   missing:number; missingIndices:number[]; special:number; rechecked:boolean;
 }
 export interface BranchComparison {
-  mappedAnchor?:number;confirmed?:boolean; short?:true; waitingEvidence?:boolean; gapStats?:GapStats;
+  mappedAnchor?:number;partialText?:true;confirmed?:boolean; short?:true; waitingEvidence?:boolean; gapStats?:GapStats;
   // v3 내보내기의 기존 전체 집계와 구분되는 기준점까지의 교집합 진단.
   commonRange:Range; commonPairs:number; commonTextMatches:number; commonIdChanges:number; decision:Decision;
   branchShape?:typeof branchShapes[number]; requiresConfirmation?:boolean;
@@ -117,15 +119,21 @@ function orderedPast(left:Row[],right:Row[],anchor:number){
   const mapped=anchors.length===1?anchors[0].index:null,offset=mapped===null?null:mapped-anchor;
   const consistent=offset!==null&&pairs.length>=3&&pairs.every(([i,j])=>j-i===offset);
   const stats:Alignment={outcome:'no-anchor',hits:pairs.length,ordered:tails.length,anchorHits:anchors.length,mapped,offset,consistent};
-  const complete=(rows:Row[],g:Map<string,Row[]>)=>rows.every((r,i)=>knownText(r)&&knownId(r)&&!r.special&&(!i||r.index===rows[i-1].index+1)&&g.get(sig(r))?.length===1);
-  stats.outcome=anchors.length>1||at&&a.get(sig(at))!.length>1?'duplicate':offset===null?'no-anchor':offset===0?'same-position':pairs.length<3?'few':tails.length!==pairs.length?'order':
+  // 이동된 좌표는 더 엄격하다. 양쪽 창은 연속되고 ID가 전부 달라야 하며, 관측된 본문은 유일해야 한다.
+  const complete=(rows:Row[],g:Map<string,Row[]>)=>rows.every((r,i)=>knownId(r)&&!r.special&&(!i||r.index===rows[i-1].index+1)&&(!knownText(r)||g.get(sig(r))?.length===1));
+  stats.outcome=anchors.length>1||at&&(a.get(sig(at))?.length??0)>1?'duplicate':offset===null?'no-anchor':offset===0?'same-position':pairs.length<3?'few':tails.length!==pairs.length?'order':
     !consistent?'offset':mapped!==right.at(-1)?.index?'not-tail':!complete(left,a)||!complete(right,b)?'window':
     new Set([...left,...right].map(r=>r.idHash)).size!==left.length+right.length?'id':'matched';
   if(stats.outcome!=='matched'||offset===null)return {stats};
   const start=Math.max(left[0].index,right[0].index-offset);
-  if(pairs.length!==anchor-start+1||pairs[0][0]!==start||right.some(r=>{const original=a.get(sig(r))?.[0];return original&&original.index!==r.index-offset;})){stats.outcome='contradiction';return {stats};}
-  if(pairs.some(([i,j])=>{const l=left.find(r=>r.index===i)!,r=right.find(r=>r.index===j)!;return !sameCopiedAnswer(l,r);})){stats.outcome='answer';return {stats};}
-  return {stats,start,mapped:mapped!};
+  if(right.some(r=>{const original=a.get(sig(r))?.[0];return original&&original.index!==r.index-offset;})){stats.outcome='contradiction';return {stats};}
+  const aligned=left.filter(r=>r.index>=start&&r.index<=anchor).map(l=>[l,right[l.index+offset-right[0].index]] as const);
+  if(aligned.length!==anchor-start+1||aligned.some(([l,r])=>!r||compareBody(l,r)===false)){stats.outcome='contradiction';return {stats};}
+  if(aligned.some(([l,r])=>compareBody(l,r)===true&&!sameCopiedAnswer(l,r))||!at||!sameCopiedAnswer(at,anchors[0])){stats.outcome='answer';return {stats};}
+  const count=aligned.length,matches=pairs.length;
+  return {stats,start,mapped:mapped!,count,matches,text:{beforeUnknown:aligned.filter(([l])=>!knownText(l)).length,
+    afterUnknown:aligned.filter(([,r])=>!knownText(r)).length,comparable:matches,unique:matches,anchorVerified:true,partial:matches<count,bodyConflicts:0,answerConflicts:0}};
+
 }
 export function compareBranch(source:BranchSample,after:BranchSample,anchor:number|null,evidence:AnchorEvidence=anchor===null?'none':'direct',blocked=false,pairedRightClick=false,confirmed=false,shortConfirmed=false,keyedAlignment=false):BranchComparison {
   const a=source.capture,b=after.capture,left=a.rows.filter(r=>!r.special),right=b.rows.filter(r=>!r.special);
@@ -136,7 +144,7 @@ export function compareBranch(source:BranchSample,after:BranchSample,anchor:numb
   const pairedUnknownIds=details.filter(d=>d.idMatch===null).length;
   const firstMismatchAfter=anchor===null?null:details.find(d=>d.aIndex!>anchor && d.textMatch===false)?.aIndex??null;
   const anchorIncluded=anchor===null?null:!!old && !!next;
-  const anchorTextMatch=old && next && knownText(old) && knownText(next)?old.textHash===next.textHash:null;
+  const anchorTextMatch=old && next?compareBody(old,next):null;
   const repeats=(rows:Row[])=>old?.textHash?rows.filter(r=>r.textHash===old.textHash).length:0;
   const repeatedAnchor=repeats(left)>1 || repeats(right)>1;
   const rootChanged=source.scope.root!==after.scope.root,documentChanged=source.scope.documentId!==after.scope.documentId,
@@ -172,7 +180,7 @@ export function compareBranch(source:BranchSample,after:BranchSample,anchor:numb
   const oldIds=new Set(left.filter(knownId).map(r=>r.idHash));
   const tailIds=distinctIds(left)===left.filter(knownId).length&&distinctIds(right)===right.filter(knownId).length&&
     right.filter(knownId).every(r=>!oldIds.has(r.idHash))&&commonIdChanges+(unknownTail?1:0)===commonPairs;
-  const distinctTexts=new Set(leftCommon.map(r=>r.textHash)).size;
+  const distinctTexts=new Set(common.filter(d=>d.textMatch===true).map(d=>leftCommon.find(r=>r.index===d.aIndex)!.textHash)).size;
   let decision:Decision=evidence==='conflict'?'anchor-conflict':anchor===null || evidence==='none'?'no-anchor':
     blocked?'navigation':rootChanged?'root-changed':limited?'limited':repeatedAnchor?'ambiguous-anchor':
     indirect && !documentChanged && !frameChanged?'no-replacement':!anchorIncluded?'anchor-missing':
@@ -191,22 +199,37 @@ export function compareBranch(source:BranchSample,after:BranchSample,anchor:numb
     let start=commonRange[0];
     for(const n of [...observed,commonRange[1]+1]){for(let k=start;k<n&&missingIndices.length<12;k++)missingIndices.push(k);if(missingIndices.length===12)break;start=n+1;}
   }
-  const conflicts=common.filter(d=>d.textMatch===false).length+leftCommon.filter(r=>rightCommon.some(n=>n.index===r.index&&knownText(n)&&knownText(r)&&n.textHash===r.textHash&&!sameCopiedAnswer(r,n))).length;
+  const pairs=leftCommon.map(l=>[l,rightCommon.find(r=>r.index===l.index)!] as const);
+  const bodyConflicts=pairs.filter(([l,r])=>compareBody(l,r)===false).length;
+  const answerConflicts=pairs.filter(([l,r])=>compareBody(l,r)===true&&!sameCopiedAnswer(l,r)||
+    compareBody(l,r)===false&&(l.slideCount>0||r.slideCount>0)).length;
+  const conflicts=pairs.filter(([l,r])=>compareBody(l,r)!==null&&!sameCopiedAnswer(l,r)).length;
   const unknown=common.filter(d=>d.idMatch===null).length;
-  const gapStats:GapStats={before:source.range,after:after.range,anchor,pairs:commonPairs,matches:commonTextMatches,conflicts,replaced:commonIdChanges,unknown,missing,missingIndices,special:special.size,rechecked:false};
-  let waitingEvidence=false;
-  const explicit=confirmed&&pairedRightClick&&documentChanged&&!blocked&&!rootChanged&&!limited&&(indirect||evidence==='direct')&&!!old&&knownText(old);
+  const alignment=anchor!==null&&confirmed&&!shortConfirmed?orderedPast(left,right,anchor):undefined;
+  const textStats:TextStats={beforeUnknown:leftCommon.filter(r=>!knownText(r)).length,afterUnknown:rightCommon.filter(r=>!knownText(r)).length,
+    comparable:common.filter(d=>d.textMatch!==null).length,unique:alignment?.stats.hits??0,anchorVerified:!!old&&!!next&&sameCopiedAnswer(old,next),partial:false,bodyConflicts,answerConflicts};
+  const gapStats:GapStats={text:textStats,before:source.range,after:after.range,anchor,pairs:commonPairs,matches:commonTextMatches,conflicts,replaced:commonIdChanges,unknown,missing,missingIndices,special:special.size,rechecked:false};
+  let waitingEvidence=false,partial=false;
+  const explicit=confirmed&&pairedRightClick&&documentChanged&&!blocked&&!rootChanged&&!limited&&(indirect||evidence==='direct')&&!!old;
   if(explicit){
     const duplicates=distinctIds(left)!==left.filter(knownId).length||distinctIds(right)!==right.filter(knownId).length;
     const sharedId=right.some(r=>knownId(r)&&oldIds.has(r.idHash));
     const shape=right.at(-1)?.index===anchor;
+    const incomplete=textStats.comparable<commonPairs;
+    const aligned=alignment?.stats;
     if(repeatedAnchor)decision='ambiguous-anchor';
-    else if(conflicts)decision=old&&next&&anchorTextMatch===false?'anchor-text':'prefix-text';
+    else if(conflicts)decision=next&&anchorTextMatch===false?'anchor-text':'prefix-text';
     else if(sharedId||duplicates)decision='id-evidence';
-    else if(!next||anchorTextMatch===null||commonPairs<3||distinctTexts<3||commonTextMatches!==commonPairs||commonIdChanges<3){
-      decision=!next?'anchor-missing':commonIdChanges<3?'id-evidence':'few-texts';waitingEvidence=true;
+    else if(!next||!textStats.anchorVerified||commonPairs<3||distinctTexts<3||commonIdChanges<3){
+      decision=!next?'anchor-missing':!textStats.anchorVerified?'anchor-unobserved':commonIdChanges<3?'id-evidence':'few-texts';waitingEvidence=true;
     }else if(!shape)decision='shape';
-    else decision=indirect?(left.at(-1)?.index===anchor?'indirect-tail-candidate':'indirect-candidate'):'direct-candidate';
+    else if(incomplete&&(!keyedAlignment||aligned?.outcome!=='same-position'||!aligned.consistent||aligned.ordered!==aligned.hits||aligned.hits<3||
+      !prefixComplete||!partialBodyCounts(commonPairs,commonTextMatches,commonIdChanges,unknown)||left.some(r=>!knownId(r))||right.some(r=>!knownId(r)))){
+      decision='partial-text-unverified';waitingEvidence=true;
+    }else{
+      partial=incomplete;textStats.partial=partial;
+      decision=indirect?(left.at(-1)?.index===anchor?'indirect-tail-candidate':'indirect-candidate'):'direct-candidate';
+    }
   }
   // 이 경로는 등록 UUID로 검증한 출발의 실제 사용자 확정에만 호출된다.
   // 비교 후보는 아직 저장 권한이 아니며, 새 목적지 UUID/문서와 독립 표본을 나중에 결속해야 한다.
@@ -221,11 +244,12 @@ export function compareBranch(source:BranchSample,after:BranchSample,anchor:numb
       commonIdChanges!==commonPairs||commonTextMatches!==commonPairs||unknown!==0||missing!==0){decision='id-evidence';waitingEvidence=false;}
     else{decision=indirect?(left.at(-1)?.index===anchor?'indirect-tail-candidate':'indirect-candidate'):'direct-candidate';waitingEvidence=false;}
   }
-  if(explicit&&!shortConfirmed&&anchor!==null){
-    const alignment=orderedPast(left,right,anchor);gapStats.alignment=alignment.stats;
+  if(explicit&&alignment&&anchor!==null){
+    gapStats.alignment=alignment.stats;
     if(keyedAlignment&&alignment.start!==undefined&&alignment.mapped!==undefined&&source.capture.rows.length===left.length&&after.capture.rows.length===right.length){
-      const count=alignment.stats.hits,tail=left.at(-1)?.index===anchor;
-      return {confirmed:true,mappedAnchor:alignment.mapped,waitingEvidence:false,gapStats,commonRange:[alignment.start,anchor],commonPairs:count,commonTextMatches:count,commonIdChanges:count,
+      const count=alignment.count!,matches=alignment.matches!,tail=left.at(-1)?.index===anchor;
+      gapStats.text=alignment.text;
+      return {confirmed:true,...(matches<count?{partialText:true as const}:{}),mappedAnchor:alignment.mapped,waitingEvidence:false,gapStats,commonRange:[alignment.start,anchor],commonPairs:count,commonTextMatches:matches,commonIdChanges:count,
         decision:indirect?(tail?'indirect-tail-candidate':'indirect-candidate'):'direct-candidate',branchShape:tail?'observed-tail':'middle',requiresConfirmation:true,anchorIncluded:true,anchorTextMatch:true,textMatches:comparison.textMatches,idMatches:comparison.idMatches,idMismatches,pairedUnknownIds:0,sourceUnknownIds:0,afterUnknownIds:0,
         unobservedBefore:comparison.onlyA.length,unobservedAfter:comparison.onlyB.length,rangeBefore:source.range,rangeAfter:after.range,firstMismatchAfter,documentChanged,frameChanged,rootChanged,contextChanged,limited,repeatedAnchor:false,candidate:true,changed:true};
     }
@@ -236,7 +260,7 @@ export function compareBranch(source:BranchSample,after:BranchSample,anchor:numb
     comparison.details.some(d=>d.textMatch===false) || comparison.onlyA.length>0 || comparison.onlyB.length>0 ||
     (comparison.alignment==='undetermined' && (source.range?.[0]!==after.range?.[0] || source.range?.[1]!==after.range?.[1]));
   // 정렬 불가일 때 상대편의 삭제·누락이라고 세지 않고 각 표본의 미대응 행만 표시한다.
-  return {confirmed:explicit,...(short&&candidate?{short:true as const}:{}),waitingEvidence,gapStats,commonRange,commonPairs,commonTextMatches,commonIdChanges,decision,branchShape,requiresConfirmation:candidate,anchorIncluded,anchorTextMatch,textMatches:comparison.textMatches,idMatches:comparison.idMatches,idMismatches,pairedUnknownIds,
+  return {confirmed:explicit,...(partial&&candidate?{partialText:true as const}:{}),...(short&&candidate?{short:true as const}:{}),waitingEvidence,gapStats,commonRange,commonPairs,commonTextMatches,commonIdChanges,decision,branchShape,requiresConfirmation:candidate,anchorIncluded,anchorTextMatch,textMatches:comparison.textMatches,idMatches:comparison.idMatches,idMismatches,pairedUnknownIds,
     sourceUnknownIds:left.filter(r=>!knownId(r)).length,afterUnknownIds:right.filter(r=>!knownId(r)).length,
     unobservedBefore:comparison.alignment==='undetermined'?left.length:comparison.onlyA.length,
     unobservedAfter:comparison.alignment==='undetermined'?right.length:comparison.onlyB.length,
@@ -249,7 +273,7 @@ function continuous(p:RecentRightClick,s:BranchSample|null){
     s.scope.session!==p.scope.session || s.capture.contextHash!==p.contextHash)return false;
   return s.capture.rows.some(r=>r.index===p.rowIndex && !r.special && (knownId(r)||p.idHash===null&&r.activeSlide&&s.range?.[1]===r.index) && r.idHash===p.idHash && r.textHash===p.textHash);
 }
-type Attempt={alignedSample?:BranchSample;alignmentKey?:string;firstMismatch?:{sample:BranchSample;stats:GapStats};pendingAt?:number;rechecked?:boolean;view:BranchAttemptView;source:BranchSample|null;sealed:boolean;retry?:{first:BranchSample;checks:number;at:number}};
+type Attempt={incompleteTextSample?:BranchSample;alignedSample?:BranchSample;alignmentKey?:string;firstMismatch?:{sample:BranchSample;stats:GapStats};pendingAt?:number;rechecked?:boolean;view:BranchAttemptView;source:BranchSample|null;sealed:boolean;retry?:{first:BranchSample;checks:number;at:number}};
 function sameIncompleteWindow(first:BranchSample,next:BranchSample){
   const x=first.scope,y=next.scope,a=first.capture,b=next.capture;
   return x.root===y.root&&x.documentId===y.documentId&&x.frameId===y.frameId&&!!a.contextHash&&a.contextHash===b.contextHash&&
@@ -348,7 +372,7 @@ export class BranchObservation {
       if(after.capture.collectedAt<=f.capture.collectedAt){v.recoveryStop='window-changed';a.sealed=true;this.phase='insufficient';return;}
     }
     const c=compareBranch(a.source,after,v.effectiveAnchorIndex??null,v.anchorEvidence??'none',v.blockedByNavigation,v.rightClickVerified,v.userConfirmed,v.shortConfirmed===true,!!room);
-    if(room&&c.candidate&&c.mappedAnchor!==undefined){a.alignmentKey=room;a.alignedSample=after;}
+    if(room&&c.candidate&&(c.mappedAnchor!==undefined||c.partialText)){a.alignmentKey=room;a.alignedSample=after;}
     const g=c.gapStats;
     if(pending&&g){
       const rows=pending.sample.capture.rows;
@@ -367,6 +391,17 @@ export class BranchObservation {
     if(a.pendingAt!==undefined&&after.capture.collectedAt>a.pendingAt)a.rechecked=true;
     if(c.gapStats)c.gapStats.rechecked=!!a.rechecked;
     v.comparison=c;
+    // 같은 목적지의 완전한 위치·ID 창을 독립 재수집한 뒤에도 본문 근거가 부족하면
+    // 대기 타이머를 늘리지 않는다. 기존 복구/다시 시작 경로를 사용한다.
+    if(c.confirmed&&!v.shortConfirmed&&c.waitingEvidence&&g&&
+        (c.decision==='few-texts'||c.decision==='anchor-unobserved'||c.decision==='partial-text-unverified')&&
+        c.anchorIncluded&&g.pairs>=3&&g.after?.[1]===g.anchor&&g.replaced===g.pairs&&!g.missing&&!g.special){
+      const first=a.incompleteTextSample;
+      if(forced&&first&&after.capture.collectedAt>first.capture.collectedAt&&first.scope.session===after.scope.session&&sameIncompleteWindow(first,after)){
+        c.waitingEvidence=false;g.rechecked=true;a.sealed=true;this.phase='insufficient';return;
+      }
+      a.incompleteTextSample??=after;
+    }
     if(c.waitingEvidence){a.pendingAt??=after.capture.collectedAt;this.phase='waiting-after';return;}
     if(c.candidate){this.phase='comparable';a.sealed=true;a.retry=undefined;}
     else if(!c.changed){this.phase='waiting-after';}
@@ -387,9 +422,24 @@ export class BranchObservation {
     const a=this.attempt,v=a?.view;if(!s||!a?.source||!v?.comparison?.candidate||v.blockedByNavigation)return false;
     const c=compareBranch(a.source,s,v.effectiveAnchorIndex??null,v.anchorEvidence??'none',v.blockedByNavigation,v.rightClickVerified,v.userConfirmed,v.shortConfirmed===true,!!a.alignmentKey);
     const g=v.comparison.gapStats,first=a.alignedSample;
+    if(v.comparison.partialText||c.partialText){
+      if(!first||!a.alignmentKey||first.scope.root!==s.scope.root||first.scope.session!==s.scope.session||
+        first.scope.frameId!==s.scope.frameId||first.scope.documentId!==s.scope.documentId||!first.capture.contextHash||first.capture.contextHash!==s.capture.contextHash)return false;
+      const anchor=v.effectiveAnchorIndex;if(anchor==null||!v.comparison.commonRange||!c.commonRange)return false;
+      const offset=(c.mappedAnchor??anchor)-anchor,firstByIndex=new Map(first.capture.rows.map(r=>[r.index,r])),nowByIndex=new Map(s.capture.rows.map(r=>[r.index,r]));
+      const unique=(rows:Row[])=>{const counts=new Map<string,number>();for(const r of rows)if(!r.special&&knownText(r))counts.set(r.textHash!,(counts.get(r.textHash!)??0)+1);return counts;};
+      const counts=[a.source.capture.rows,first.capture.rows,s.capture.rows].map(unique);
+      const stable=new Set<string>();let stableAnchor=false;
+      for(const l of a.source.capture.rows){if(l.special||l.index<Math.max(v.comparison.commonRange[0],c.commonRange[0])||l.index>anchor)continue;
+        const orig=firstByIndex.get(l.index+offset),next=nowByIndex.get(l.index+offset);
+        if(!orig||!next||!knownId(orig)||orig.idHash!==next.idHash||!sameLiveAnswer(orig,next)||!sameCopiedAnswer(l,next))continue;
+        if(counts.every(m=>m.get(l.textHash!)===1))stable.add(l.textHash!);if(l.index===anchor)stableAnchor=true;
+      }
+      if(!stableAnchor||stable.size<3)return false;
+    }
     if(forced&&first&&s.capture.collectedAt>first.capture.collectedAt&&g&&!g.initial&&c.gapStats){
       const fresh=c.gapStats;g.initial={range:g.after,same:g.matches,hits:g.alignment?.hits??0,ordered:g.alignment?.ordered??0,changed:!sameIncompleteWindow(first,s)};
-      g.after=fresh.after;g.matches=fresh.matches;g.pairs=fresh.pairs;g.replaced=fresh.replaced;g.conflicts=fresh.conflicts;g.alignment=fresh.alignment;g.rechecked=true;
+      g.after=fresh.after;g.matches=fresh.matches;g.pairs=fresh.pairs;g.replaced=fresh.replaced;g.conflicts=fresh.conflicts;g.alignment=fresh.alignment;g.text=fresh.text;g.rechecked=true;
     }
     return c.mappedAnchor===v.comparison.mappedAnchor&&c.candidate&&c.decision===v.comparison.decision&&c.branchShape===v.comparison.branchShape;
   }

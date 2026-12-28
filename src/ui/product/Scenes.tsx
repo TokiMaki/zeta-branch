@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import type {Dashboard} from '../../application/observation';
 import {jumpScene,queryDashboard} from '../../application/panel';
 import {compareMarks,evidence} from '../../product/identity';
@@ -7,11 +7,11 @@ import {atRow,lastIndex,locate,nearby,nextCheckpoint,sameRow,type Proof,type Sce
 import {Tree,type TreeCameraMemory} from './Tree';
 import {storyPath} from '../../product/path';
 
-type Props={book:Book;plot:Plot;view:Dashboard|null;current:string|null;displayCurrent?:string|null;displayTab?:number|null;cameraMemory?:TreeCameraMemory;selected:string;select:(id:string)=>void;find:(scene:Scene)=>void;save:(build:()=>Promise<Op>)=>Promise<boolean>;saving:boolean};
+type Props={nextBranch?:ReactNode;book:Book;plot:Plot;view:Dashboard|null;current:string|null;displayCurrent?:string|null;displayTab?:number|null;cameraMemory?:TreeCameraMemory;selected:string;select:(id:string)=>void;find:(scene:Scene)=>void;save:(build:()=>Promise<Op>)=>Promise<boolean>;saving:boolean};
 type Action={kind:'add';node:string;doc:string;context:string|null;tab:number;proof:Proof}|{kind:'edit'|'drop';id:string}|
   {kind:'link';id:string;tab:number}|{kind:'confirm';id:string;tab:number;doc:string;context:string|null;marks:ReturnType<typeof evidence>;destination:string|null};
 const documentOf=(v:Dashboard|null)=>v?.frames.find(f=>f.frameId===v.selectedFrameId)?.documentId;
-export function Scenes({book,plot,view:v,current,displayCurrent=current,displayTab,cameraMemory,selected,select,find,save,saving}:Props){
+export function Scenes({nextBranch,book,plot,view:v,current,displayCurrent=current,displayTab,cameraMemory,selected,select,find,save,saving}:Props){
   const [applyTitle,wantTitle]=useState(false);
   const [action,setAction]=useState<Action|null>(null),[title,setTitle]=useState(''),[memo,setMemo]=useState(''),[notice,tell]=useState('');
   const node=plot.nodes.find(n=>n.id===current),sc=plot.scenes.find(s=>s.id===selected),doc=documentOf(v),tab=v?.tabId??null;
@@ -64,7 +64,7 @@ export function Scenes({book,plot,view:v,current,displayCurrent=current,displayT
   }
   return <>
     <Tree plot={plot} cameraKey={(displayTab??tab)+':'+plot.id} cameraMemory={cameraMemory} current={plot.nodes.some(n=>n.id===displayCurrent)?displayCurrent:null} selected={selected} select={id=>{select(id);setAction(null);tell('');}}/>
-    <div className="scene-tools"><button disabled={!node} onClick={()=>startAdd(observed===null?null:atRow(v?.capture,observed))}>책갈피 추가</button>
+    <div className="scene-tools"><button disabled={!node} onClick={()=>startAdd(observed===null?null:atRow(v?.capture,observed))}>책갈피 추가</button>{nextBranch}
     </div>
     {node&&clicked&&<div className="mini">우클릭한 메시지 #{clicked.index} <button onClick={()=>startAdd(clicked)}>이 메시지를 책갈피로 저장</button></div>}
     {v?.sceneRejectedIndex!=null&&<p className="mini">우클릭한 #{v.sceneRejectedIndex} 메시지와 표시된 답변을 확인할 수 없어 기록하지 않았어요.</p>}

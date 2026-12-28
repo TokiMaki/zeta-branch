@@ -76,12 +76,14 @@ function BranchDetails({value:v,reset,busy}:{value:BranchView;reset:()=>void;bus
     limited:'표본 상한으로 잘려 판정을 보류합니다.', 'ambiguous-anchor':'같은 기준 내용이 반복되어 위치가 모호합니다.',
     'anchor-missing':'양쪽에서 일반 기준 행이 모두 관찰되지 않았습니다.', 'anchor-text':'기준 행 내용이 다르거나 미확인입니다.',
     gap:'공통 구간 안에 빠진 인덱스나 특수 행이 있습니다.', 'prefix-text':'공통 구간에 내용 불일치 또는 미확인 행이 있습니다.',
+    'anchor-unobserved':'기준 행의 선택된 본문을 확인하지 못했습니다.', 'partial-text-unverified':'일부 본문이 미확인이고 고유한 대응 순서·방·ID 근거가 충분하지 않습니다.',
     'few-texts':'서로 다른 공통 내용이 충분하지 않습니다.', 'id-evidence':'복수의 정상 ID 변경을 연속 공통 구간에서 확인하지 못했습니다.',
     shape:'기준점 전후의 관찰 구조가 후보 정책과 맞지 않습니다.'
   };
   const why=!a?'우클릭만으로는 분기 시도를 만들지 않습니다.':
     a.sourceStatus!=='fresh'?'출발 자료가 없거나 오래되었습니다. 수동 재수집 후 다시 확인하세요.':
     a.anchorEvidence==='conflict'?reasons['anchor-conflict']:a.blockedByNavigation?reasons.navigation:
+    c?.candidate&&c.partialText?'비기준 행의 미확인 본문은 제외하고, 기준점과 고유 본문의 순서 및 ID 교체로 분기 후보를 확인했습니다.':
     c?.decision?reasons[c.decision]:a.indirectRowIndex!=null?'직전 우클릭은 명령 자체의 직접 연결이 아닌 간접 근거일 뿐입니다. 이후 채팅 표본을 기다립니다.':
     a.anchorIndex===null?reasons['no-anchor']:'이후 채팅 표본을 기다립니다.';
   const kind=a?.anchorEvidence??(a?.link==='captured-id' && a.anchorIndex!=null?'direct':'none');

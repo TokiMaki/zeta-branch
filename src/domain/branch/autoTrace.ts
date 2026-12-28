@@ -44,10 +44,12 @@ const safeFailure=(f:string|undefined)=>{if(!f)return '없음';const part=stageN
 function formatGap(g:GapStats|undefined){
   if(!g)return [];const num=(v:unknown)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0?String(v):'-';
   const range=(v:unknown)=>Array.isArray(v)&&v.length===2?v.map(num).join('~'):'-';
-  const a=g.alignment,f=g.initial;
+  const a=g.alignment,f=g.initial,t=g.text;
   return ['출발/목적지 범위: '+range(g.before)+' / '+range(g.after)+' · 기준 #'+num(g.anchor),
     '공통 '+num(g.pairs)+' · 내용 일치 '+num(g.matches)+' / 불일치 '+num(g.conflicts)+' · ID 교체 '+num(g.replaced)+' / 미확인 '+num(g.unknown),
     '누락 '+num(g.missing)+' (최대 12개: '+(Array.isArray(g.missingIndices)?g.missingIndices.slice(0,12).map(num).join(','):'')+') · 특수 '+num(g.special)+' · 불완전 표본 재검증 '+(g.rechecked===true?'예':'아니요'),
+    ...(t?['일반 대응 행 본문 미확인 출발/목적지 '+num(t.beforeUnknown)+'/'+num(t.afterUnknown)+' · 비교 가능 '+num(t.comparable)+' · 고유 대응 '+num(t.unique)+' · 기준점 본문·활성 답변 '+(t.anchorVerified===true?'확인':'미확인'),
+      '본문 충돌 '+num(t.bodyConflicts)+' · 선택 답변 충돌 '+num(t.answerConflicts)+' · 충분한 부분 일치 '+(t.partial===true?'승인':'아니요')]:[]),
     ...(a?['동일 위치 '+num(g.matches)+' · 위치 무관 고유 일치 '+num(a.hits)+' · 순서 일치 '+num(a.ordered),
       '목적지 기준 후보 '+num(a.anchorHits)+' · 대응 #'+num(a.mapped)+' · 이동량 '+(Number.isSafeInteger(a.offset)?String(a.offset):'-')+' · 일관 '+(a.consistent?'예':'아니요')+' · 정렬 조건 '+(alignmentOutcomes.includes(a.outcome)?a.outcome:'-')]:[]),
     ...(f?['독립 재수집 범위 '+range(f.range)+' → '+range(g.after)+' · 동일/고유/순서 '+[f.same,f.hits,f.ordered].map(num).join('/')+' → '+[g.matches,a?.hits,a?.ordered].map(num).join('/')+' · 표본 변화 '+(f.changed?'예':'아니요')]:[])];}

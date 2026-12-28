@@ -324,3 +324,14 @@ it('기존 v3에는 관찰 말단이나 확인 상태를 소급 부여하지 않
   Object.assign(c,{branchShape:'PRIVATE_RAW',requiresConfirmation:'PRIVATE_FLAG'});
   expect(JSON.stringify(safeBranchExport(v))).not.toContain('PRIVATE');
 });
+
+it('이동된 과거 기준의 부분 본문: 증거를 수치대로 보존하고 실제 충돌·기준 미확인·방 미검증은 차단한다',()=>{
+  const src=cap(18,0,1000,4),dst=cap(16,100,8000,8);
+  dst.rows.forEach(r=>{r.index+=3;});dst.rows[1].textHash=null;dst.rows[1].textLength=0;
+  const evaluate=(key=true)=>compareBranch(sample(src,'A'),sample(dst,'B'),16,'indirect-contextmenu',false,true,true,false,key);
+  expect(evaluate()).toMatchObject({candidate:true,partialText:true,mappedAnchor:19,commonPairs:9,commonTextMatches:8,commonIdChanges:9,
+    gapStats:{text:{comparable:8,afterUnknown:1,anchorVerified:true,partial:true}}});
+  expect(evaluate(false).candidate).toBe(false);
+  const saved=dst.rows[4].textHash;dst.rows[4].textHash=hash(9999);expect(evaluate().candidate).toBe(false);dst.rows[4].textHash=saved;
+  dst.rows.at(-1)!.textHash=null;expect(evaluate().candidate).toBe(false);
+});

@@ -179,7 +179,10 @@ async function renewBranch(id:number,windowId:number,top:Nav,choice:FrameInfo|nu
   const intent=branchIntents.get(id),attempt=b.tracker.view(now).attempt;
   const anchor=attempt?.effectiveAnchorIndex,sourceAnchor=before?.capture.rows.find(r=>r.index===anchor),destAnchor=source?.capture.rows.find(r=>r.index===anchor);
   const firstWindow=!b.landing.confirmedWindow&&!b.landing.draft;
-  const needKey=!!b.tracker.alignmentRetry()||sourceAnchor&&sourceAnchor.textHash!==destAnchor?.textHash;
+  // 본문이 빠진 정상 행은 식별 근거로 세지 않는다. 부분 일치를 평가할 때도
+  // 인덱스 이동 경로와 같은 실제 방 변경·고유 활성 목적지 검증을 먼저 거친다.
+  const partialWindow=(s:BranchSample|null)=>s?.capture.rows.some(r=>!r.special&&(!r.textHash||r.textLength===0))===true;
+  const needKey=!!b.tracker.alignmentRetry()||sourceAnchor&&sourceAnchor.textHash!==destAnchor?.textHash||partialWindow(before)||partialWindow(source);
   let alignmentKey:string|undefined;
   if(needKey&&!b.saved&&source&&before&&valid&&attempt?.userConfirmed&&!attempt.shortConfirmed&&intent?.confirmed&&intent.state==='pending'&&intent.sourceKey&&intent.root===top.documentId&&intent.doc===before.scope.documentId&&source.scope.documentId!==intent.doc&&roomUuid(top.url)){
     const key=await roomFingerprint(top.url);

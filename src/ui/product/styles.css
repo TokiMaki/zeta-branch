@@ -3,8 +3,11 @@
 .story{box-sizing:border-box;width:100%;min-width:0}.story header{margin-bottom:6px}.story .actions{display:flex;flex-wrap:wrap;align-items:center}.story .plotbar{grid-template-columns:minmax(0,1fr) auto}.story .scene-tools{display:flex;flex-wrap:wrap;gap:6px}.story .scene-tools button{flex:1;min-width:105px}.story .scene-detail{overflow-wrap:anywhere}.story .mini{font-size:.78rem;color:#cbbbd5}.story button,.story input{max-width:100%;box-sizing:border-box}
 
 /* Decision canvas, not a list. All marks and cards are centered on their path. */
-.story .tree{min-width:0;margin:8px 0;border:1px solid #44384f;border-radius:13px;overflow:hidden;background:#17141e}
-.tree>svg{display:block;width:100%;height:min(var(--tree-height),clamp(270px,55vh,490px));background:radial-gradient(circle at 1px 1px,#9e86be1c .8px,transparent 1px) 0 0/16px 16px,radial-gradient(ellipse at 50% 0,#211a2d,#16131e 80%);touch-action:none;cursor:grab;user-select:none}
+.story .tree{min-width:0;box-sizing:border-box;display:grid;grid-template-rows:minmax(0,1fr) auto;height:max(235px,69vh);height:max(235px,69dvh);margin:8px 0;border:1px solid #44384f;border-radius:13px;overflow:hidden;background:#17141e}
+.story .tree[data-density="dense"]{height:max(250px,72vh);height:max(250px,72dvh)}
+.story .tree[data-density="single"]{height:clamp(195px,32vh,300px);height:clamp(195px,32dvh,300px)}
+@media (max-height:740px){.story:has(.selected-story>.travel-button) .tree:not([data-density="single"]){height:max(235px,65vh);height:max(235px,65dvh)}}
+.tree>svg{display:block;width:100%;height:100%;min-height:0;background:radial-gradient(circle at 1px 1px,#9e86be1c .8px,transparent 1px) 0 0/16px 16px,radial-gradient(ellipse at 50% 0,#211a2d,#16131e 80%);touch-action:none;cursor:grab;user-select:none}
 .tree>svg:active{cursor:grabbing}
 .tree .segment,.tree .route{fill:none;stroke:var(--lane);stroke-width:1.65;opacity:.70;stroke-linecap:round;stroke-linejoin:round}
 .tree .historic{stroke-dasharray:3 3}.tree .segment.live,.tree .route.live{stroke:#d9baff;stroke-width:2.7;opacity:1}
@@ -34,3 +37,34 @@
 /* 전역 입력창의 크기가 체크박스에 적용되지 않게 한다. */
 .story label:has(>input[type="checkbox"]){display:flex;align-items:center;gap:8px}
 .story input[type="checkbox"]{flex:none;width:1.1rem;height:1.1rem;min-height:0;margin:0;padding:0;accent-color:#d5b2ff}
+
+/* 헤더와 보조 작업은 작게 유지하고 선택한 내용만 지도 아래 펼친다. */
+.story{padding:8px clamp(10px,2.8vw,14px) 12px}
+.story .story-heading{display:block;position:relative;margin:0 0 6px;min-width:0}
+.story .story-heading .plot-name,.story .story-heading>.chip{display:block;margin:0;padding:0 42px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.story .story-heading .plot-name{font-size:1.22rem;line-height:1.4;letter-spacing:-.02em}
+.story .story-heading>.chip{font-size:.81rem;font-weight:500;line-height:1.65;color:#c4b5d1}
+.story .story-heading>.chip::before{content:'';display:inline-block;width:6px;height:6px;margin:0 6px 2px 1px;border-radius:50%;background:#c8a3ed}
+.story .product-settings{padding:0;margin:0;border:0;border-radius:0;background:none}
+.story .product-settings>summary{position:absolute;top:0;right:0;width:34px;height:34px;display:grid;place-items:center;list-style:none;color:#cbbbd9;border:1px solid transparent;border-radius:8px}
+.story .product-settings>summary:hover,.story .product-settings[open]>summary{color:#eedbff;border-color:var(--line);background:#30263c}
+.story .product-settings>summary::-webkit-details-marker{display:none}
+.story .settings-body{padding:12px;margin-top:8px;border-radius:10px;background:#211b2a}
+.story .settings-body details{background:none;border:0;border-top:1px solid var(--line);border-radius:0;padding:8px 0 2px;margin:7px 0}
+.story .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.story .scene-tools{display:flex;align-items:flex-start;gap:6px;margin:6px 0}
+.story .scene-tools>button,.story .scene-tools>.next-branch>summary{flex:0 1 auto;min-width:0;min-height:32px;font-size:.84rem;line-height:1.45;padding:6px 9px}
+.story .next-branch{margin:0;border:0;padding:0;background:none;min-width:0;border-radius:7px}
+.story .next-branch>summary{box-sizing:border-box;border:1px solid var(--border);background:#30263c;border-radius:6px;color:inherit}
+.story .next-branch[open]{flex:1 0 100%;border:1px solid var(--line);background:var(--paper);padding:8px 10px}
+.story .next-branch[open]>summary{border:0;padding:0;min-height:0;background:none}
+.story .selected-story{border-top:1px solid var(--line);padding:8px 1px 0;margin:7px 0 0;min-width:0}
+.story .selected-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px}
+.story .selected-heading .eyebrow{letter-spacing:.04em;font-size:.74rem;color:#bdaccb}
+.story .selected-heading h2{margin:1px 0 0;font-size:1.06rem;color:#f3e9fe;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.story .small-edit{font-size:.82rem;padding:4px 8px;min-height:30px;color:#d9c7e8;background:transparent}
+.story .selected-story .parent-story,.story .selected-story .memo,.story .story-memo{margin:4px 0;color:#cbbbd6;font-size:.84rem}
+.story .story-memo{padding:0;background:none;border:0;overflow-wrap:anywhere}
+.story .story-memo>summary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.story .travel-button{width:100%;margin-top:6px;min-height:34px}
+@media(max-height:740px){.story{padding-bottom:8px}.story .selected-story{padding-top:6px;margin-top:4px}.story .travel-button{margin-top:4px}}
