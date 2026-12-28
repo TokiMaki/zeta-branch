@@ -7,11 +7,12 @@ import '../../src/ui/diagnostics/styles.css';
 const q=new URLSearchParams(location.search),scenario=q.get('screen')??'first',width=Number(q.get('width')??320);
 const key=(n:number)=>n.toString(16).padStart(64,'0'),marks=(n:number)=>[1,2,3,4].map(i=>({i,h:key(n*100+i)}));
 let book=parseBook(undefined);
-if(scenario!=='first'){
+if(!['first','empty','home','outside'].includes(scenario)){
   book=apply(book,{kind:'root',title:'마지막 기차',name:'별빛 정거장',marks:marks(1),roomKey:key(101)},1000);
   if(!['origin','new','waiting','outside'].includes(scenario)){
     const names=['보내지 않은 편지','아침에 남은 약속','다른 플랫폼','마지막으로 만난 정거장에서 우리가 나누었던 아주 긴 이야기'];
-    names.forEach((title,i)=>{const p=book.plots[0];book=apply(book,{kind:'branch',plot:p.id,parent:p.nodes[i===3?2:i===2?1:0].id,title,choice:'그날의 선택을 기억하기',marks:marks(i+2)},2000+i);});
+    if(scenario==='complex')names.push('겨울 정원','등대의 불빛','마지막 객차','비밀 서고','닫힌 문','돌아오는 길','남은 약속','별이 지는 밤');
+    names.forEach((title,i)=>{const p=book.plots[0];book=apply(book,{kind:'branch',plot:p.id,parent:p.nodes[i>=4?Math.floor(i/2):i===3?2:i===2?1:0].id,title,choice:'그날의 선택을 기억하기',marks:marks(i+2)},2000+i);});
   }
 }
 if(scenario==='new')book=apply(book,{kind:'root',title:'이전 원본',name:'기존 미연결 기록',marks:marks(8)},1001);
@@ -19,16 +20,19 @@ const p=book.plots[0],n=p?.nodes[0];
 const view:Dashboard={roomKey:key(scenario==='new'?102:101),tabId:1,screen:'chat',frames:[{frameId:0,documentId:'top',visible:true,screen:'main'},{frameId:2,documentId:'chat',screen:'chat',visible:true}],selectedFrameId:2,
   capture:{screen:'chat',visible:true,collectedAt:1000,contextHash:key(50),rows:(scenario==='new'?marks(9).slice(0,2):marks(1)).map(m=>({index:m.i,idHash:m.h,textHash:key(40+m.i),textLength:5,normalized:true,special:false,activeSlide:false,slideCount:0})),rooms:[],warnings:[]},autoSlot:'00000000-0000-4000-8000-000000000001',observing:!!n,observationIntent:!!n,stats:emptyCounts(),events:[],warnings:[]};
 if(scenario==='waiting'||scenario==='outside'){delete view.roomKey;view.capture=null;view.frames=[];view.selectedFrameId=null;view.observing=false;view.screen=scenario==='waiting'?'unknown':'not-connected';if(scenario==='waiting')view.roomBlocked=true;}
-Object.defineProperty(globalThis,'chrome',{configurable:true,value:{storage:{local:{get:async()=>({[KEY]:book})},onChanged:{addListener(){},removeListener(){}}},windows:{getCurrent:async()=>({id:1})},runtime:{sendMessage:async()=>({ok:true,value:{stage:'finding',count:2}})}}});
+if(scenario==='home'){delete view.roomKey;view.screen='main';view.frames=view.frames.slice(0,1);view.selectedFrameId=null;view.capture=null;}
+if(scenario==='recovery')view.branchPending='recovery';
+Object.defineProperty(globalThis,'chrome',{configurable:true,value:{storage:{local:{get:async()=>({[KEY]:book})},onChanged:{addListener(){},removeListener(){}}},windows:{getCurrent:async()=>({id:1})},runtime:{sendMessage:async(msg:{kind:string})=>({ok:true,value:msg.kind==='query'?view:{stage:scenario==='arrived'?'arrived':scenario==='error'?'stopped':'finding',count:2,reason:scenario==='error'?'다른 대화가 열려 탐색을 중단했어요.':undefined}})}}});
 const host=document.getElementById('root')!;host.style.width=width+'px';host.style.maxWidth='100%';
 createRoot(host).render(<Product view={view} busy={false} warning="" toggle={()=>{}} refresh={()=>{}} diagnostics={()=>{}}/>);
 const go=(s:string)=>[...host.querySelectorAll('button')].find(x=>x.textContent===s)?.click();
 setTimeout(()=>{
-  if(scenario==='map')go('전체 맞춤');
-  if(scenario==='detail'||scenario==='moving')host.querySelector<SVGGElement>('.node[aria-label="보내지 않은 편지"]')?.dispatchEvent(new MouseEvent('click',{bubbles:true}));
-  if(scenario==='settings'){for(const d of host.querySelectorAll<HTMLDetailsElement>('.product-settings,.product-settings .observe-tools'))d.open=true;}
+  if(scenario==='map'||scenario==='complex')go('전체 맞춤');
+  if(['detail','moving','arrived','error','edit'].includes(scenario))host.querySelector<SVGGElement>('.node[aria-label="보내지 않은 편지"]')?.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+  if(scenario==='settings')host.querySelector<HTMLDetailsElement>('.product-settings')!.open=true;
   if(scenario==='first')go('현재 대화 등록');
-  if(scenario==='moving')setTimeout(()=>go('이 대화로 이동'),80);
+  if(['moving','arrived','error'].includes(scenario))setTimeout(()=>go('이 대화로 이동'),80);
+  if(scenario==='edit')setTimeout(()=>go('이름 및 메모 편집'),80);
 },160);
 setTimeout(()=>{const visible=[...host.querySelectorAll<HTMLElement>('button,input,select')].map(b=>b.getBoundingClientRect()).filter(r=>r.width>0&&r.height>0);
   const right=host.getBoundingClientRect().right;

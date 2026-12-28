@@ -363,7 +363,7 @@ it('미리보기가 겹치지 않거나 정보가 부족하면 일치로 표시�
   let b=apply(parseBook(undefined),{kind:'root',name:'플롯',title:'A',marks:evidence(productScene(1).capture)});const p=b.plots[0];
   b=apply(b,{kind:'branch',plot:p.id,parent:p.nodes[0].id,title:'B',choice:'',marks:evidence(productScene(2).capture)});
   const data=productStorage(b);view=productScene(2);await productMount();await treeNode('A');await click('이 대화로 이동');if(host.querySelector('[aria-label="책갈피 저장 대화 찾기"]'))await click('수동 찾기');
-  view=productScene(1,'preview');view.capture!.rows=view.capture!.rows.slice(0,2);await click('다시 확인');expect(host.textContent).toContain('등록한 메시지 ID와 이 미리보기가 일치하는지 확인할 수 없어요.');
+  view=productScene(1,'preview');view.capture!.rows=view.capture!.rows.slice(0,2);await click('다시 확인');expect(host.textContent).toContain('등록한 이야기와 같은 대화인지 아직 확인할 수 없어요.');
   view=productScene(1,'preview');await click('다시 확인');expect(host.textContent).toContain('일치합니다');
   view={...productScene(1),tabId:9};await act(async()=>activations.emit({tabId:9,windowId:1}));
   expect(host.textContent).not.toContain('목적지 대화를 다시 확인했어요');expect(host.textContent).not.toContain('찾는 중');expect(parseBook(data[KEY])).toEqual(b);
@@ -397,8 +397,8 @@ it('320px 실제 제품 패널에서 마지막·과거 우클릭 장면을 기�
 });
 it('책갈피 저장 직전 행 재생성, 미확인 마지막 ID, 타 대화에서 같은 인덱스 재사용을 거부한다',async()=>{
   const data=productStorage();view=productScene(1);await productMount();await click('현재 대화 등록');await click('저장');await click('책갈피 추가');
-  view.capture!.rows[7].textHash=hash(9888);await click('책갈피 저장');expect(host.textContent).toContain('답변 또는 ID');expect(parseBook(data[KEY]).plots[0].scenes).toHaveLength(0);
-  await click('취소');view.capture!.rows[7].normalized=false;await click('다시 확인');await click('책갈피 추가');expect(host.textContent).toContain('확인된 일반 메시지');
+  view.capture!.rows[7].textHash=hash(9888);await click('책갈피 저장');expect(host.textContent).toContain('선택한 메시지나 답변이 바뀌었어요. 다시 선택해 주세요.');expect(parseBook(data[KEY]).plots[0].scenes).toHaveLength(0);
+  await click('취소');view.capture!.rows[7].normalized=false;await click('다시 확인');await click('책갈피 추가');expect(host.textContent).toContain('책갈피로 남길 메시지를 확인할 수 없어요. 원하는 메시지가 보이도록 스크롤한 뒤 다시 시도해 주세요.');
   view=productScene(1);await click('다시 확인');await click('책갈피 추가');view=productScene(2);await click('책갈피 저장');
   expect(parseBook(data[KEY]).plots[0].scenes).toHaveLength(0);
 });

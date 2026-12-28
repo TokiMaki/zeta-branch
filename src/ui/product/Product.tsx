@@ -16,6 +16,7 @@ import {Scenes} from './Scenes';
 import {lastIndex,locate} from '../../product/scenes';
 import './styles.css';
 
+const unverifiedTitleNotice='이름은 이 기기에 저장했어요. 열린 대화를 확인할 수 없어 제타 제목은 바꾸지 않았어요.';
 type Form='root'|'candidate'|'rename'|'plot'|'drop-node'|'drop-plot'|null;
 type Journey={tab:number;target:string;preview:boolean;checkpoint?:string;origin?:string};
 type Props={view:Dashboard|null;panelTab?:number|null;leftRoom?:boolean;busy:boolean;refresh:()=>void;toggle:()=>void;diagnostics:()=>void;warning:string};
@@ -169,7 +170,7 @@ export function Product({view:incoming,panelTab,leftRoom,busy,refresh,toggle,dia
             snapshot=fresh?.tabId===tab&&doc(fresh)===source&&fresh.screen===origin?.screen&&compareMarks(evidence(origin?.capture),evidence(fresh.capture),fresh.screen==='preview')==='same'?fresh:null;
           }
           if(!alive.current)return false;
-          if(tab==null||!snapshot||latest.current?.tabId!==tab||saved.kind==='rename'&&!sameChat(snapshot,latest.current)&&!sameChat(origin??null,latest.current)){setNote('로컬 저장 완료 · 저장한 탭과 문서를 다시 확인할 수 없어요 [title-root-unverified]. 제타 제목은 변경하지 않았어요.');}
+          if(tab==null||!snapshot||latest.current?.tabId!==tab||saved.kind==='rename'&&!sameChat(snapshot,latest.current)&&!sameChat(origin??null,latest.current)){setNote(unverifiedTitleNotice);}
           else startSearch(node.id,undefined,true,node.title,false,snapshot);
         }
       }
@@ -232,15 +233,15 @@ export function Product({view:incoming,panelTab,leftRoom,busy,refresh,toggle,dia
     if(locationPending&&!reviewTitle){setNote('현재 대화를 다시 확인한 뒤 이동해 주세요.');return;}
     const root=view?.frames.find(f=>f.frameId===0&&f.visible)?.documentId;
     if(view?.tabId==null){setNote('현재 탭을 확인한 뒤 다시 시도해 주세요.');return;}
-    if(!root&&reviewTitle){setNote('로컬 저장 완료 · 상위 문서 미확인 [title-root-unverified]. 실제 제타 제목은 변경하지 않았어요.');return;}
-    if(!root){setCross(null);travel({tab:view.tabId,target:node,preview:false,checkpoint,origin:current??undefined});setNote('상위 문서를 검증하지 못해 자동 탐색 대신 수동 찾기로 전환했어요.');return;}
+    if(!root&&reviewTitle){setNote(unverifiedTitleNotice);return;}
+    if(!root){setCross(null);travel({tab:view.tabId,target:node,preview:false,checkpoint,origin:current??undefined});setNote('열린 대화를 확인할 수 없어요. 제타의 저장 목록에서 직접 찾아 주세요.');return;}
     travel(null);setNote('');crossOrigin.current=current;setCross({run:crypto.randomUUID(),expectedTabId:view.tabId,expectedDoc:root,checkpoint,node,reviewTitle,saveTitle,verifyOnly});
   }
   const crossVisible=!!cross&&displayTab===cross.expectedTabId&&!external&&(displayCurrent===crossOrigin.current||displayCurrent===cross.node||!displayCurrent&&topDoc(v)===cross.expectedDoc);
   const liveActions=!!current&&!branchPending&&!away&&!external;
   const sameContext=!contextStamp||!previousContext.current||contextStamp===previousContext.current.stamp;
   const message=currentTitle?'현재 · '+currentTitle:retained?'현재 · '+nodes.find(n=>n.id===retained)?.title+' (확인 중)':
-    away?'대화방으로 돌아오면 자동으로 이어져요.':branchPending?'새 분기를 확인하고 있어요.':allow?'새로운 이야기를 시작해 보세요.':
+    away?'대화방으로 돌아오면 자동으로 이어져요.':branchPending?'새 분기를 확인하고 있어요.':allow?'아직 등록하지 않은 대화예요.':
     external?'제타에서 대화방에 들어가 주세요.':'대화를 확인하고 있어요.';
   return <main className="story"><header><h1>이야기 트리</h1></header>
     <p className="chip" role="status">{message}</p>
@@ -262,7 +263,7 @@ export function Product({view:incoming,panelTab,leftRoom,busy,refresh,toggle,dia
 
     {cross&&<div hidden={!crossVisible}><CheckpointSearch key={cross.run} request={cross} paused={!!away||!v||v.tabId!==cross.expectedTabId||external} settled={()=>setFinishedRun(cross.run)}
       retry={cross.saveTitle?(verifyOnly)=>startSearch(cross.node,undefined,true,cross.saveTitle,verifyOnly):undefined} close={()=>setCross(null)} manual={()=>{setCross(null);travel({tab:cross.expectedTabId,target:cross.node,preview:false,checkpoint:cross.checkpoint,origin:crossOrigin.current??undefined});}}/></div>}
-    {journey&&target&&!away&&v?.screen!=='not-connected'&&(!current||current===journey.target||current===journey.origin)&&<section className="surface"><small className="eyebrow">저장 대화 찾기</small><h2>{target.title} 찾는 중</h2><p>{v?.screen==='saved-rooms'?'저장 항목을 선택해 미리보기를 확인해 주세요.':v?.screen==='preview'?preview==='same'&&match.id===target.id?'선택한 대화가 일치합니다. 제타에서 대화 이어하기를 눌러 주세요.':preview==='different'?'다른 이야기입니다. 다른 저장 항목을 확인해 주세요.':'등록한 메시지 ID와 이 미리보기가 일치하는지 확인할 수 없어요. 제목만으로는 자동 이동하지 않아요.':journey.preview?'도착 대화를 확인 중입니다. 일치하지 않으면 다른 저장 항목을 확인해 주세요.':'현재 대화의 보존 상태를 먼저 확인하고 제타의 이어하기 목록을 열어 주세요.'}</p>{!v?.observing&&<p>관찰을 중지한 상태라면 화면을 바꾼 뒤 ‘다시 확인’을 눌러 주세요.</p>}{journey.checkpoint&&<p>목적지 도착 후 ‘이 책갈피로 이동’을 누르면 검증된 행으로 이동해요.</p>}<button onClick={()=>travel(null)}>찾기 취소</button></section>}
+    {journey&&target&&!away&&v?.screen!=='not-connected'&&(!current||current===journey.target||current===journey.origin)&&<section className="surface"><small className="eyebrow">저장 대화 찾기</small><h2>{target.title} 찾는 중</h2><p>{v?.screen==='saved-rooms'?'저장 항목을 선택해 미리보기를 확인해 주세요.':v?.screen==='preview'?preview==='same'&&match.id===target.id?'선택한 대화가 일치합니다. 제타에서 대화 이어하기를 눌러 주세요.':preview==='different'?'다른 이야기입니다. 다른 저장 항목을 확인해 주세요.':'등록한 이야기와 같은 대화인지 아직 확인할 수 없어요. 제목만으로는 자동 이동하지 않아요.':journey.preview?'도착 대화를 확인 중입니다. 일치하지 않으면 다른 저장 항목을 확인해 주세요.':'현재 대화의 보존 상태를 먼저 확인하고 제타의 이어하기 목록을 열어 주세요.'}</p>{!v?.observing&&<p>관찰을 중지한 상태라면 화면을 바꾼 뒤 ‘다시 확인’을 눌러 주세요.</p>}{journey.checkpoint&&<p>목적지 도착 후 ‘이 책갈피로 이동’을 누르면 검증된 행으로 이동해요.</p>}<button onClick={()=>travel(null)}>찾기 취소</button></section>}
     {visibleForm&&form&&<section className="surface" aria-label="등록 및 편집"><h2>{{root:'현재 대화 등록',candidate:'감지한 분기 등록',rename:'이야기 편집',plot:'이야기 모음 이름 편집','drop-node':'이 이야기 기록을 지울까요?','drop-plot':'이 이야기 모음 전체를 지울까요?'}[form]}</h2>
       {form.startsWith('drop')?<p>확장에 저장된 {form==='drop-plot'?'이 이야기 모음의 모든 분기와 연결':'선택한 분기'}만 삭제해요. 되돌릴 수 없으며 제타 대화와 진단 스냅샷은 그대로예요.</p>:<>
         {form==='root'&&registration.legacyUncertain&&<p>등록한 적 있는 대화라면 이전 메시지가 보이도록 스크롤해 주세요. 새 대화가 맞으면 그대로 저장하세요.</p>}
@@ -292,7 +293,7 @@ export function Product({view:incoming,panelTab,leftRoom,busy,refresh,toggle,dia
         <AutoBranchTrace view={v} displayTab={displayTab} location={external?'outside':v?.branchPending==='recovery'?'recovery':branchPending?'pending':current?'registered':allow?'new':'waiting'} local={localTrace} savedChild={!!undo&&current===undo.node}/>
       </details>
       <p>메시지 원문은 저장하지 않아요. 입력한 이름·메모와 식별 지문은 이 기기에만 남아요. 확장을 제거하면 기록도 사라질 수 있어요.</p>
-      <details><summary>고급 진단</summary><button onClick={diagnostics}>개발자 진단 열기</button></details>
+      <details><summary>고급 진단</summary>{sameContext&&!away&&note===unverifiedTitleNotice&&<p>제타 제목 변경 중단: <code>title-root-unverified</code></p>}<button onClick={diagnostics}>개발자 진단 열기</button></details>
     </details>
   </main>;
 }

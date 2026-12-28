@@ -21,7 +21,7 @@ export function Scenes({book,plot,view:v,current,displayCurrent=current,displayT
   const prev=useRef({tab:displayTab??tab,current:displayCurrent}),latest=useRef({selected,tab,plot:plot.id});latest.current={selected,tab,plot:plot.id};
   useEffect(()=>{const old=prev.current;const shown=displayTab??tab;prev.current={tab:shown,current:displayCurrent};if(old.tab!==shown||old.current!==displayCurrent&&action?.kind!=='link' ){setAction(null);tell('');}},[displayTab,displayCurrent]);
   function startAdd(proof:Proof|null){
-    if(!proof||!node||!doc||tab===null||!v?.capture){tell('확인된 일반 메시지 ID와 활성 답변이 필요해요. 현재 보이는 행을 다시 확인하세요.');return;}
+    if(!proof||!node||!doc||tab===null||!v?.capture){tell('책갈피로 남길 메시지를 확인할 수 없어요. 원하는 메시지가 보이도록 스크롤한 뒤 다시 시도해 주세요.');return;}
     setAction({kind:'add',node:node.id,doc,context:v.capture.contextHash,tab,proof});setTitle(nextCheckpoint(plot.scenes,node.id));setMemo('');tell('');
   }
   function link(s:Scene){
@@ -44,7 +44,7 @@ export function Scenes({book,plot,view:v,current,displayCurrent=current,displayT
       if(fresh.tabId!==a.tab||documentOf(fresh)!==a.doc||fresh.screen!=='chat'||!fresh.capture||fresh.capture.contextHash!==a.context)throw Error('대화 또는 문서가 바뀌었습니다. 다시 선택해 주세요.');
       const who=locate(book.plots,m);
       if(a.kind==='add'){
-        if(who.id!==a.node||!sameRow(atRow(fresh.capture,a.proof.index),a.proof))throw Error('선택한 행이 사라졌거나 답변 또는 ID가 바뀌었습니다. 다시 선택해 주세요.');
+        if(who.id!==a.node||!sameRow(atRow(fresh.capture,a.proof.index),a.proof))throw Error('선택한 메시지나 답변이 바뀌었어요. 다시 선택해 주세요.');
         return {kind:'scene',plot:plot.id,node:a.node,title,memo,proof:a.proof,witness:nearby(m,a.proof.index)};
       }
       if(!chosen||chosen.id!==a.id||compareMarks(a.marks,m)!=='same'||who.ambiguous||who.insufficient||who.id!==a.destination)throw Error('목적 대화를 다시 확인해 주세요.');
@@ -59,7 +59,7 @@ export function Scenes({book,plot,view:v,current,displayCurrent=current,displayT
     const range=v.capture.rows.map(r=>r.index),hint=range.length?Math.min(...range)+'–'+Math.max(...range):'없음';
     try{const result=await jumpScene(s.id,tab,doc);
       if(latest.current.selected!==s.id||latest.current.tab!==tab||latest.current.plot!==plot.id)return;
-      tell(result==='moved'?'검증한 메시지로 스크롤했어요. 대화 내용은 바뀌지 않았어요.':result==='offscreen'?'목표 #'+s.index+' · 최근 관찰 범위 '+hint+'. 가상 목록에 목표가 없어 자동 탐색하지 않았어요. 직접 스크롤한 뒤 다시 시도하세요.':result==='changed'?'행의 ID 또는 활성 답변이 바뀌어 이동하지 않았어요.':'같은 대화와 행을 확인할 수 없어 이동하지 않았어요.');
+      tell(result==='moved'?'검증한 메시지로 스크롤했어요. 대화 내용은 바뀌지 않았어요.':result==='offscreen'?'목표 #'+s.index+' · 최근 관찰 범위 '+hint+'. 메시지가 화면에 없어 이동하지 않았어요. 직접 스크롤한 뒤 다시 시도해 주세요.':result==='changed'?'행의 ID 또는 활성 답변이 바뀌어 이동하지 않았어요.':'같은 대화와 행을 확인할 수 없어 이동하지 않았어요.');
     }catch{tell('현재 탭과 대화를 확인할 수 없어 이동하지 않았어요.');}
   }
   return <>
@@ -67,7 +67,7 @@ export function Scenes({book,plot,view:v,current,displayCurrent=current,displayT
     <div className="scene-tools"><button disabled={!node} onClick={()=>startAdd(observed===null?null:atRow(v?.capture,observed))}>책갈피 추가</button>
     </div>
     {node&&clicked&&<div className="mini">우클릭한 메시지 #{clicked.index} <button onClick={()=>startAdd(clicked)}>이 메시지를 책갈피로 저장</button></div>}
-    {v?.sceneRejectedIndex!=null&&<p className="mini">우클릭한 #{v.sceneRejectedIndex} 행의 ID 또는 활성 답변을 확인할 수 없어 기록하지 않았어요.</p>}
+    {v?.sceneRejectedIndex!=null&&<p className="mini">우클릭한 #{v.sceneRejectedIndex} 메시지와 표시된 답변을 확인할 수 없어 기록하지 않았어요.</p>}
     {point&&<section className="surface scene-detail"><small>이야기 경로 · {plot.nodes.find(n=>n.id===point.lane)?.title}</small><h2>{point.label}</h2><p>{point.kind==='start'?'이 이야기 모음에 등록된 첫 분기예요.':point.kind==='entry'?'이 분기를 만든 출발 장면이에요. 같은 번호가 다른 대화에서 같은 장면임을 뜻하지 않아요.':<>이 갈림길에서 이어지는 경로는 {point.alternatives}개예요. {point.projected?'연속 자동 분기의 같은 말단 위치를 함께 표시했어요. 실제 생성 관계는 각 이야기에서 확인할 수 있어요. ':''}책갈피가 아니므로 이 지점으로 직접 이동하지 않아요.</>}</p></section>}
     {sc&&<section className="surface scene-detail"><small>책갈피 · {plot.nodes.find(n=>n.id===sc.node)?.title} · #{sc.index}</small><h2>{sc.title}</h2>{sc.memo&&<p>{sc.memo}</p>}
       <div className="actions"><button disabled={tab===null} onClick={()=>void go(sc)}>이 책갈피로 이동</button><details><summary>연결 관리</summary><button disabled={tab===null} onClick={()=>link(sc)}>기존 이야기 연결</button></details>

@@ -5,7 +5,7 @@ import type {Status} from '../../product/savedJourney';
 
 const labels={'title-working':'목적지 제목 변경 중','title-submitted':'제목 제출 · 재확인 대기','title-review':'제목 변경 전 확인','title-confirmed':'제타 제목 재확인 및 연결 완료',opening:'메뉴 여는 중', 'manual-menu':'제타의 이어하기 목록을 직접 열어 주세요', 'manual-return':'저장 목록으로 직접 돌아가 주세요',
   'save-check':'제타 확인창 · 사용자 선택 대기',transition:'대화 전환 중',finding:'저장 대화 찾는 중',preview:'미리보기 확인 중',found:'일치하는 대화를 찾았습니다. 제타에서 대화 이어하기를 직접 눌러 주세요.',
-  waiting:'대화 전환 확인 중',arrived:'목적지 대화 도착 확인',moved:'책갈피 이동 완료',offscreen:'목적지는 확인했지만 목표 행이 가상 목록에 없어요. 직접 스크롤해 주세요.',
+  waiting:'대화 전환 확인 중',arrived:'목적지 대화 도착 확인',moved:'책갈피 이동 완료',offscreen:'대화를 찾았어요. 책갈피 메시지는 화면에 없으니 직접 스크롤해 주세요.',
   changed:'목표 메시지나 활성 답변이 바뀌어 스크롤하지 않았어요.',stopped:'대상 미확인 · 수동 찾기를 이용할 수 있어요.'};
 const done=(s:Status)=>['title-review','title-submitted','title-confirmed','moved','arrived','stopped','offscreen','changed'].includes(s.stage);
 export function CheckpointSearch({request,close,manual,retry,settled:onSettled,paused=false}:{request:SavedRequest;paused?:boolean;settled?:()=>void;close:()=>void;manual:()=>void;retry?:(verifyOnly:boolean)=>void}){
