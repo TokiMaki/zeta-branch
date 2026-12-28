@@ -20,7 +20,7 @@ export function CheckpointSearch({request,close,manual,retry,settled:onSettled,p
   useEffect(()=>{if(!status||!['arrived','moved','title-confirmed'].includes(status.stage))return;
     const t=setTimeout(()=>closeRef.current(),1800);return ()=>clearTimeout(t);},[status?.stage]);
   function cancel(){alive.current=false;clearTimeout(timer.current);if(started.current)void savedTravel('saved-cancel',request).catch(()=>{});}
-  useEffect(()=>{alive.current=true;const boot=setTimeout(()=>void tick(true),0);const leave=()=>{if(!started.current||settled.current)return;cancel();show(old=>({stage:'stopped',count:old?.count??0,diagnostic:old?.diagnostic,returnTrace:old?.returnTrace,reason:'패널이 숨겨져 탐색을 취소했어요.'}));};
+  useEffect(()=>{alive.current=true;const boot=setTimeout(()=>void tick(true),0);const leave=()=>{if(!started.current||settled.current)return;cancel();show(old=>({stage:'stopped',count:old?.count??0,listTrace:old?.listTrace,diagnostic:old?.diagnostic,returnTrace:old?.returnTrace,reason:'패널이 숨겨져 탐색을 취소했어요.'}));};
     window.addEventListener('pagehide',leave);
     return ()=>{clearTimeout(boot);window.removeEventListener('pagehide',leave);cancel();};},[request.run]);
   async function tick(first=false,titles?:{approvedOld:string;approvedNew:string}){
@@ -38,16 +38,16 @@ export function CheckpointSearch({request,close,manual,retry,settled:onSettled,p
       if(out.verifyOnly||out.stage==='title-working'&&out.reason?.includes('[title-populated]'))verifyRetry.current=true;
        if(out.stage==='stopped'){const ended=await savedTravel('saved-result',request).catch(()=>null);if(!alive.current)return;if(ended&&ended.stage!=='stopped')out=ended;}
       if(out.diagnostic?.structure&&['dialog','menu','multiple','alert'].includes(out.diagnostic.structure.surface))keepMenu(out.diagnostic);
-      settled.current=done(out)&&out.stage!=='title-review';show(old=>({...out,titleTrace:out.titleTrace??old?.titleTrace,finalTrace:out.finalTrace??old?.finalTrace,candidateTrace:out.candidateTrace??old?.candidateTrace,count:Math.max(old?.count??0,out.count),diagnostic:out.diagnostic??old?.diagnostic,returnTrace:out.returnTrace??old?.returnTrace}));if(!done(out))timer.current=setTimeout(()=>void tick(),out.nextPollMs===800?800:out.stage==='finding'&&['rebuilt-list','same-list'].includes(out.returnTrace?.result??'')?480:1200);
+      settled.current=done(out)&&out.stage!=='title-review';show(old=>({...out,listTrace:out.listTrace??old?.listTrace,titleTrace:out.titleTrace??old?.titleTrace,finalTrace:out.finalTrace??old?.finalTrace,candidateTrace:out.candidateTrace??old?.candidateTrace,count:Math.max(old?.count??0,out.count),diagnostic:out.diagnostic??old?.diagnostic,returnTrace:out.returnTrace??old?.returnTrace}));if(!done(out))timer.current=setTimeout(()=>void tick(),out.nextPollMs===800?800:out.stage==='finding'&&['rebuilt-list','same-list'].includes(out.returnTrace?.result??'')?480:1200);
     }catch{if(alive.current){
       let wait:ReturnType<typeof setTimeout>|undefined;
       const terminal=await Promise.race([savedTravel('saved-result',request).catch(()=>null),new Promise<null>(ok=>{wait=setTimeout(()=>ok(null),1500);})]);clearTimeout(wait);
       if(!alive.current)return;if(terminal&&done(terminal)&&terminal.stage!=='title-review'&&terminal.stage!=='stopped'){settled.current=true;show(terminal);return;}
-      cancel();show(old=>({stage:'stopped',count:old?.count??0,diagnostic:old?.diagnostic,returnTrace:old?.returnTrace,reason:'탭 연결이 끊겼거나 응답 제한 시간을 넘겼어요.'}));}}
+      cancel();show(old=>({stage:'stopped',count:old?.count??0,listTrace:old?.listTrace,diagnostic:old?.diagnostic,returnTrace:old?.returnTrace,reason:'탭 연결이 끊겼거나 응답 제한 시간을 넘겼어요.'}));}}
 
   }
   return <section className="surface" aria-label="책갈피 저장 대화 찾기"><h2>{request.reviewTitle&&status?.stage==='stopped'?'제타 제목 연동 중단':status?labels[status.stage]:'메뉴 여는 중'}</h2>
-    {status&&<p role="status">{request.reviewTitle&&status.stage==='stopped'?'제타 제목을 확인하지 못했어요. 로컬 기록은 그대로예요.':['opening','finding','preview','transition','arrived','moved','title-working','title-confirmed'].includes(status.stage)?'':status.reason?.replace(/\[[^\]]+\]/g,'').trim()}</p>}
+    {status&&<p role="status">{request.reviewTitle&&status.stage==='stopped'?'제타 제목을 확인하지 못했어요. 로컬 기록은 그대로예요.':status.stage==='finding'&&status.reason?status.reason:['finding','preview'].includes(status.stage)?(status.count?'대화 '+status.count+'개를 열어봤어요.':'저장된 대화를 찾고 있어요.'):['opening','transition','arrived','moved','title-working','title-confirmed'].includes(status.stage)?'':status.reason?.replace(/\[[^\]]+\]/g,'').trim()}</p>}
     {status?.titleTrace?.skip&&['arrived','moved'].includes(status.stage)&&<p>대화로 이동했어요. 제목은 변경하지 못했어요.</p>}
     {status?.stage==='title-review'&&<div><p>현재 제목: {status.oldTitle}<br/>승인한 새 제목: {status.newTitle}</p><p>두 제목과 대상을 확인한 경우에만 승인하세요. ⋮는 직접 열고, 확장은 검증된 수정창에서만 입력과 완료를 한 번 수행해요.</p><button disabled={paused} onClick={()=>{if(!status.oldTitle||!status.newTitle)return;const titles={approvedOld:status.oldTitle,approvedNew:status.newTitle};show({...status,stage:'title-working'});void tick(false,titles);}}>이 대화의 제목 변경 승인</button><p>제출 후 목록에 다시 들어가 같은 대화의 새 제목을 확인해야 연결돼요. 저장이 확인되지 않으면 자동으로 다시 제출하지 않아요.</p></div>}
     {retry&&status?.stage==='stopped'&&<button disabled={paused} onClick={()=>{cancel();retry(verifyRetry.current);}}>{verifyRetry.current?'제출 결과만 다시 확인':'제목 연동 다시 시도'}</button>}
@@ -59,6 +59,7 @@ export function CheckpointSearch({request,close,manual,retry,settled:onSettled,p
       {status.shape&&<CopyDiag label="이어하기 버튼 진단" text={JSON.stringify(status.shape,null,2)}/>}
       {status.shape&&<p>표시 이름 일치: {status.shape.labels===2?'2개 이상':status.shape.labels+'개'} · 기본 버튼: {status.shape.nativeButton?'예':'아니요'} · 목록 내부: {status.shape.insideList?'예':'아니요'} · 목록 대화상자 내부: {status.shape.insideDialog?'예':'아니요'} · 비활성: {status.shape.disabled?'예':'아니요'} · 폼: {status.shape.form?'예':'아니요'} · 추가 알림: {status.shape.unexpectedNotice?'있음':'미감지'}</p>}</details>}
     {status&&<details><summary>고급 진단</summary><p>{status.count}개 항목 확인</p>
+    {status.listTrace&&<details><summary>저장 목록 탐색 상태</summary><pre>{JSON.stringify(status.listTrace,null,2)}</pre><CopyDiag label="저장 목록 탐색 진단" text={JSON.stringify(status.listTrace,null,2)}/><p>현재 불러온 대화 수와 화면에 보이는 수를 구분해요. 저장된 전체 대화 수는 추정하지 않아요.</p></details>}
     {status.titleTrace&&<details><summary>제목 처리 및 이동 재검증</summary><pre>{JSON.stringify(status.titleTrace,null,2)}</pre><CopyDiag label="제목 처리 진단" text={JSON.stringify(status.titleTrace,null,2)}/></details>}
     {status.candidateTrace&&<details><summary>미리보기 목적지 비교</summary><pre>{JSON.stringify(status.candidateTrace,null,2)}</pre><CopyDiag label="후보 비교 진단" text={JSON.stringify(status.candidateTrace,null,2)}/></details>}
     {status.finalTrace&&<details><summary>최종 자동 이어하기 판정</summary><pre>{JSON.stringify(status.finalTrace,null,2)}</pre><CopyDiag label="최종 이어하기 진단" text={JSON.stringify(status.finalTrace,null,2)}/></details>}

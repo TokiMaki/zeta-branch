@@ -147,6 +147,7 @@ function titleSkipClear(){const nav=probe.read(native());
           ![...document.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"],[role="alert"],[aria-modal="true"],[role="menu"],[aria-expanded="true"],input:not([type="hidden"]),textarea,[contenteditable="true"]')].some(visibleControl);}
 function boundOnly(){const fs=arm&&arm.until>Date.now()?[...arm.bindings.values()].filter(hit):[];
   return fs.length===1&&[...document.querySelectorAll('iframe')].filter(hit).length===1?fs[0]:null;}
+let pickerGeneration=0;
 let titleGuard=false;let guard='',until=0,lastInput=0;let writer:{run:string;tool:TitleApply;reflection:(next:string,frame:HTMLIFrameElement)=>boolean;overlayCheck:()=>string|true;proof:(value:boolean)=>void;diagnosis:()=>FrameNumbers&{opener?:OpenerCode;input?:TitleInputTrace}}|null=null;
 // 한 상위 문서에만 보존. 실행 토큰·제목·DOM은 실패 결과에 담지 않는다.
 let membershipReader:((box:Element,screen:string)=>Membership|null)|null=null,readerTimer=0;
@@ -173,7 +174,7 @@ document.addEventListener('click',e=>{if(topHere&&arrival&&guard&&guard===finalV
   manualHop={run:guard,at:Date.now(),kinds:new Set()};reportHop('click');
 }},{capture:true,passive:true});
 let arrival=false;const returning=new PreviewReturn(document,topHere?'top':'frame');let backAttempt=0;let backFrame:HTMLIFrameElement|null=null;
-function clearGuard(keepPicker=false){firstSave=null;if(!keepPicker){picker.cancel();returning.clear();}backAttempt=0;backFrame=null;manualHop=null;writer=null;titleGuard=false;guard='';until=0;arrival=false;}
+function clearGuard(keepPicker=false){pickerGeneration++;firstSave=null;if(!keepPicker){picker.cancel();returning.clear();}backAttempt=0;backFrame=null;manualHop=null;writer=null;titleGuard=false;guard='';until=0;arrival=false;}
 function interrupted(e?:Event){lastInput=Date.now();if(guard&&lastInput<until){const run=guard;
   // writer와 프레임 증거를 지우기 전에만 분류한다. 종료 후 재실행·권한으로 사용할 수 없다.
   const w=writer?.run===guard?writer:null;
@@ -196,16 +197,19 @@ for(const name of ['pointerdown','keydown','wheel','touchstart','click','context
     interrupted(e);},{capture:true,passive:true});
 window.addEventListener('pagehide',()=>{if(topHere){if(!reportHop('pagehide'))interrupted();clearGuard();}});
 for(const kind of ['hashchange','popstate'])window.addEventListener(kind,()=>{if(topHere&&!reportHop(kind)&&!returning.historyReturn(guard,backAttempt,kind)){interrupted();clearGuard();}});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){if(topHere)reportHop('hidden');until=0;}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){pickerGeneration++;if(topHere)reportHop('hidden');until=0;}});
 chrome.runtime.onMessage.addListener((m,sender,respond)=>{
   if(sender.id!==chrome.runtime.id || m?.protocol!==protocol || (!topHere && !directChild)) return false;
   async function run() {
+    const epoch=pickerGeneration;
+    const pickerLive=()=>epoch===pickerGeneration&&topHere&&guard===m.run&&Date.now()<until&&!document.hidden;
+    const resultWithTrace=(decision:string)=>m.details===true?{decision,trace:picker.diagnostics(m.run),priority:picker.summary(m.run)?.sourcePriority}:decision;
     switch(m.kind) {
-      case 'saved-pause':if(guard===m.run)until=0;return true;
+      case 'saved-pause':if(guard===m.run){pickerGeneration++;until=0;}return true;
       case 'saved-guard':{
         if(document.hidden||typeof m.run!=='string'||!Number.isSafeInteger(m.since)||!Number.isSafeInteger(m.until)||m.until<=Date.now()||
           m.until>Date.now()+125000||lastInput>=m.since)return false;
-        guard=m.run;until=m.until;titleGuard=m.titleInput===true;return true;
+        if(guard!==m.run)pickerGeneration++;guard=m.run;until=m.until;titleGuard=m.titleInput===true;return true;
       }
       case 'saved-clear':opener.reset(m.run);if(guard===m.run)clearGuard();probe.clear(m.run);if(navRun===m.run)navRun='';return true;
       case 'saved-release':if(guard===m.run)clearGuard(m.keepPicker===true);return true;
@@ -351,17 +355,17 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
       }
       case 'saved-back-arm':{
         if(writer?.run===m.run)writer=null;
-        if(guard!==m.run||Date.now()>=until||!Number.isInteger(m.attempt)||m.attempt<1||m.attempt>24)return false;
+        if(guard!==m.run||Date.now()>=until||!Number.isSafeInteger(m.attempt)||m.attempt<1)return false;
         const bound=topHere&&arm&&arm.until>Date.now()?[...arm.bindings.values()].filter(hit):[];
         backFrame=bound.length===1?bound[0]:null;backAttempt=m.attempt;returning.arm(m.run,m.attempt);return true;
       }
       case 'saved-back-auto':return topHere&&guard===m.run&&backAttempt===m.attempt&&returning.auto(m.run,m.attempt,()=>Date.now()<until&&!document.hidden&&!!backFrame&&!!arm&&arm.until>Date.now()&&hit(backFrame)&&
         [...document.querySelectorAll('iframe')].filter(hit).length===1&&probe.read(native()).notice==='clear',el=>picker.wasList(m.run,el));
-      case 'saved-rebind':return topHere&&guard===m.run&&backAttempt===m.attempt&&Date.now()<until?await picker.returned(m.run):'return-expired';
+      case 'saved-rebind':return resultWithTrace(pickerLive()&&backAttempt===m.attempt?await picker.returned(m.run,pickerLive):'return-expired');
       case 'saved-back-done':if(guard!==m.run||backAttempt!==m.attempt)return false;returning.finished(m.run,m.attempt,m.ok===true);backAttempt=0;backFrame=null;return true;
       case 'saved-open':{
         const live=()=>topHere&&!document.hidden&&navRun===m.run&&guard===m.run&&Date.now()<until;
-        if(!live()||!(m.back===null||Number.isInteger(m.back)&&m.back>=1&&m.back<=24))return 'manual';
+        if(!live()||!(m.back===null||Number.isSafeInteger(m.back)&&m.back>=1))return 'manual';
         const verified=native();if(verified?.where()==='menu'&&m.originChecked===true)opener.confirm(m.run,true);
         const source=m.sourceChat===true&&m.back===null?boundOnly():null;
         const chat=()=>!!source&&boundOnly()===source&&!document.hidden;
@@ -425,9 +429,14 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
         if(!topHere||guard!==m.run||Date.now()>=until||!Array.isArray(m.hints)||m.hints.length>4||!m.hints.every((s:unknown)=>typeof s==='string'&&s.length<=120))return false;
         return picker.afterTitle(m.run,m.hints,()=>guard===m.run&&!document.hidden&&Date.now()<until);
       }
-      case 'saved-plan':return topHere&&guard===m.run&&Date.now()<until?picker.summary(m.run,m.review===true):null;
-      case 'saved-valid':return topHere&&guard===m.run&&Date.now()<until&&picker.valid(m.run);
-      case 'saved-next':return topHere&&guard===m.run&&Date.now()<until?picker.next(m.run,m.ordinal):'unsafe';
+      case 'saved-plan':
+        if(!pickerLive())return null;
+        // 포커스 복귀 후 이전 비동기 후보 선택이 뒤늦게 실행되지 못하도록 먼저 무효화한다.
+        if(m.reconcile===true)pickerGeneration++;
+        return picker.summary(m.run,m.review===true);
+      case 'saved-valid':return pickerLive()&&await picker.ready(m.run,pickerLive);
+      case 'saved-list-trace':return pickerLive()?picker.diagnostics(m.run):null;
+      case 'saved-next':return resultWithTrace(pickerLive()?await picker.nextReady(m.run,m.ordinal,pickerLive):'unsafe');
       case 'hello': return {top:topHere};
       case 'diag-arm':if(!topHere||!Array.isArray(m.tokens)||m.tokens.length>32)return null;diagArm={until:Date.now()+4500,tokens:new Set(m.tokens),bindings:new Map()};return true;
       case 'arm':

@@ -48,20 +48,38 @@ it.each(['no-adapter','no-preservation','unverified-control','unclear-surface','
   expect(attempt()).toBe(mode==='ok'?'started':'manual');expect(attempt()).toBe('manual');expect(invoke).toHaveBeenCalledTimes(mode==='ok'?1:0);
 });
 
-it('확장 탐색은 제목이 같은 24개 본문을 각 한 번만 방문하고 25번째를 거절한다',()=>{
+it('확장 탐색은 제목이 같은 25개 본문을 각 한 번만 방문한다',()=>{
   const x=fixture(25);expect(x.picker.begin('r',true)).toBe(true);
   for(let i=0;i<24;i++){x.time(2000+i*2000);x.hit(x.bodies[i]);expect(x.picker.next('r',i)).toBe('picked');}
-  x.time(52000);x.hit(x.bodies[24]);expect(x.picker.next('r',24)).toBe('unsafe');expect(x.calls.reduce((n,f)=>n+f.mock.calls.length,0)).toBe(24);
+  x.time(52000);x.hit(x.bodies[24]);expect(x.picker.next('r',24)).toBe('picked');expect(x.calls.reduce((n,f)=>n+f.mock.calls.length,0)).toBe(25);
 });
 it('확인된 스크롤 컨테이너만 먼저 움직이고 다음 틱에 재검증할 때만 한 번 누른다',()=>{
   const x=fixture(1),el=x.bodies[0],list=el.parentElement!.parentElement!;list.style.overflowY='auto';
   Object.defineProperties(list,{clientHeight:{value:100},scrollHeight:{value:400}});
   vi.spyOn(list,'getBoundingClientRect').mockReturnValue({top:0,bottom:100,left:0,right:100,height:100} as DOMRect);
   vi.spyOn(el,'getBoundingClientRect').mockImplementation(()=>({left:3,right:65,top:142-list.scrollTop,bottom:150-list.scrollTop}) as DOMRect);
-  expect(x.picker.begin('r',true)).toBe(true);x.hit(el);expect(x.picker.next('r',0)).toBe('scrolling');expect(list.scrollTop).toBe(80);
-  expect(x.calls[0]).not.toHaveBeenCalled();expect(x.picker.next('r',0)).toBe('unsafe');x.time(2500);expect(x.picker.next('r',0)).toBe('picked');expect(x.calls[0]).toHaveBeenCalledTimes(1);
+  expect(x.picker.begin('r',true)).toBe(true);x.hit(el);expect(x.picker.next('r',0)).toBe('scrolling');expect(list.scrollTop).toBeGreaterThan(50);expect(list.scrollTop).toBeLessThan(145);
+  expect(x.calls[0]).not.toHaveBeenCalled();expect(x.picker.next('r',0)).toBe('waiting-gap');x.time(2500);expect(x.picker.next('r',0)).toBe('picked');expect(x.calls[0]).toHaveBeenCalledTimes(1);
 });
 it('원본 보존이 아직 안 됐어도 독립 검증된 제타 자체 저장 보호가 있으면 단발 게이트만 허용한다',()=>{
   const gate=new ContinueOnce(),invoke=vi.fn(),proof={preserved:()=>false,nativeSaveProtection:()=>true,identified:()=>true,clearSurface:()=>true,invoke};
   expect(gate.try(proof,()=>true,()=>true)).toBe('started');expect(gate.try(proof,()=>true,()=>true)).toBe('manual');expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+it('128개 초과 직계 자식에서도 마지막 유효 제목을 처음에 찾고 보조 행은 세지 않는다',async()=>{
+  const x=fixture(140),last=x.bodies[139],host=last.parentElement!.parentElement!;
+  host.append(document.createElement('div'));last.children[0].textContent='고유 끝';
+  expect(x.picker.begin('long',true,'고유 끝')).toBe(true);x.hit(last);
+  expect(await x.picker.nextReady('long',0)).toBe('picked');
+  expect(x.picker.summary('long')).toMatchObject({source:139,picked:1,matches:1});
+  expect(x.picker.diagnostics('long')).toMatchObject({loaded:140,visited:1});
+});
+it('실제 위치 진행이 이어지면 한 후보당 4회 및 총 24회 이후에도 작업을 이어간다',async()=>{
+  const x=fixture(1),body=x.bodies[0],host=body.parentElement!.parentElement!;host.style.overflowY='auto';let top=0;
+  Object.defineProperties(host,{clientHeight:{value:100},scrollHeight:{value:1200},scrollTop:{get:()=>top,set:(to:number)=>{top+=Math.min(25,to-top);}}});
+  vi.spyOn(host,'getBoundingClientRect').mockReturnValue({left:0,right:100,top:0,bottom:100,height:100} as DOMRect);
+  vi.spyOn(body,'getBoundingClientRect').mockImplementation(()=>({left:3,right:65,top:800-top,bottom:850-top}) as DOMRect);
+  expect(x.picker.begin('long',true)).toBe(true);x.hit(body);
+  for(let i=0;i<40&&!x.calls[0].mock.calls.length;i++){x.time(2000+i*2100);expect(['scrolling','picked']).toContain(await x.picker.nextReady('long',0));}
+  expect(x.calls[0]).toHaveBeenCalledTimes(1);expect(x.picker.diagnostics('long')!.scrolls).toBeGreaterThan(24);
 });

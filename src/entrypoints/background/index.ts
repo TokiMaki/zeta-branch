@@ -12,7 +12,7 @@ import {safeProtection} from '../../ui/diagnostics/safeProbe';
 import {safeInputNote,safePost} from '../../zeta/titleInput';
 import {safeFrameNote} from '../../zeta/titleFrames';
 import type {SafeSurface} from '../../zeta/nativeNavigation';
-import {advance,journeyMatch,sameSample,docOf,rootOf,SAMPLE_GAP,SCAN_TIME,type Run,type Status} from '../../product/savedJourney';
+import {advance,journeyMatch,sameSample,docOf,rootOf,SAMPLE_GAP,GUARD_LEASE,loadingStalled,safePickerTrace,type Run,type Status} from '../../product/savedJourney';
 import {atRow,sameRow,locate,type Proof} from '../../product/scenes';
 import {readBook,commit} from '../../product/repository';
 import {digest,evidence,compareMarks,sameShortMarks} from '../../product/identity';
@@ -724,7 +724,7 @@ function expireSaved(id:number,r:Run){if(r.preflight)return;const old=deadlines.
 const suspended=Symbol('paused');
 const pauseStatus=(r?:Run):Status=>({stage:'waiting',count:r?.count??0,reason:'원래 창으로 돌아오면 계속 진행해요.'});
 function suspendRun(id:number,r:Run){
-  if(r.paused)return;r.paused=true;r.generation=(r.generation??0)+1;
+  if(r.paused)return;r.loadingIdle=undefined;r.paused=true;r.generation=(r.generation??0)+1;
   for(const doc of new Set([r.root,r.witness?.doc,r.originDoc,r.found?.doc].filter((x):x is string=>!!x)))void transport(id,{documentId:doc},'saved-pause',{run:r.token});
 }
 const cleared=new Set<string>();
@@ -732,7 +732,7 @@ const returnStops=new Map<string,{id:number;window:number;until:number;out:Statu
 function rememberStop(id:number,r:Run,reason:string,result?:Status){
   const now=Date.now();for(const [k,v] of returnStops)if(v.until<=now)returnStops.delete(k);
   if(returnStops.size>=16)returnStops.delete(returnStops.keys().next().value!);
-  returnStops.set(r.token,{id,window:r.window,until:now+120000,out:result??{stage:'stopped',count:r.count,reason,returnTrace:r.returnTrace}});
+  returnStops.set(r.token,{id,window:r.window,until:now+120000,out:result??{stage:'stopped',count:r.count,reason,listTrace:r.listTrace,returnTrace:r.returnTrace}});
 }
 function clearSaved(id:number,token?:string){
   const r=runs.get(id);if(!r||token&&r.token!==token)return;
@@ -748,7 +748,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
   const token=m.run;
   const previous=runs.get(id);const fail=(reason:string):Status=>{
     if(token&&previous?.token===token&&previous.syncNote)reason+=' '+previous.syncNote;
-    const out:Status={stage:'stopped',count:previous?.count??0,titleTrace:previous?.titleTrace,verifyOnly:previous?.verifyTitleOnly||previous?.titleStep==='populated',reason,...(previous?.returnTrace?{returnTrace:previous.returnTrace}:{})};
+    const out:Status={stage:'stopped',count:previous?.count??0,listTrace:previous?.listTrace,titleTrace:previous?.titleTrace,verifyOnly:previous?.verifyTitleOnly||previous?.titleStep==='populated',reason,...(previous?.returnTrace?{returnTrace:previous.returnTrace}:{})};
     const ended=token?returnStops.get(token):null;if(previous?.token===token&&ended?.out.reason==='요청이 만료되었거나 취소됐어요.')ended.out=out;
     return out;
   };
@@ -786,7 +786,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     if(v.roomKey&&originId&&originId!==node.id&&journeyMatch(book,originId,v.capture,!sc&&!m.reviewTitle).id!==originId)
       return fail('출발 대화에 등록한 메시지 ID가 충분히 보이지 않거나 다른 기록과 겹쳐요. 등록 당시 메시지가 보이는지 확인해 주세요.');
     const source=originId&&originId!==node.id?book.plots.flatMap(p=>p.nodes).find(n=>n.id===originId):undefined;
-    runs.set(id,{originNode:source?.id,originName:source?.title,originRoomKey:v.roomKey,verifyTitleOnly:m.verifyOnly===true,saveTitle:m.saveTitle,began:now,titleHints:m.reviewTitle&&node.titles?.pending?[node.titles.pending]:searchTitles(node),reviewTitle:m.reviewTitle?node.titles?.pending:undefined,token,window:m.windowId,root,checkpoint:sc?.id??null,target:node.id,since:now,until:now+SCAN_TIME,
+    runs.set(id,{originNode:source?.id,originName:source?.title,originRoomKey:v.roomKey,verifyTitleOnly:m.verifyOnly===true,saveTitle:m.saveTitle,began:now,titleHints:m.reviewTitle&&node.titles?.pending?[node.titles.pending]:searchTitles(node),reviewTitle:m.reviewTitle?node.titles?.pending:undefined,token,window:m.windowId,root,checkpoint:sc?.id??null,target:node.id,since:now,until:now+GUARD_LEASE,
       originFrame:v.screen==='chat'?v.selectedFrameId??undefined:undefined,preflight:m.automatic===true,originDoc:v.screen==='chat'?docOf(v):undefined,phase:'pick',base:null,sample:null,found:null,pickedAt:0,count:0});expireSaved(id,runs.get(id)!);
   }
   const r=runs.get(id);
@@ -802,7 +802,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     return match.id===r.target&&(!preview||!r.found||!needsExact||sameSample(r.found.marks,evidence(view.capture)));
   };
   const resuming=!!r.paused,old=r.witness;r.paused=false;
-  if(r.preflight)r.until=Date.now()+(r.phase==='arrive'?60000:SCAN_TIME); // 사용자 기한이 아닌 이번 단계의 짧은 콘텐츠 권한.
+  if(r.preflight)r.until=Date.now()+(r.phase==='arrive'?60000:GUARD_LEASE); // 사용자 기한이 아닌 이번 단계의 짧은 콘텐츠 권한.
   const live=()=>{if((r.generation??0)!==generation||r.paused)throw suspended;return runs.get(id)===r&&!cleared.has(token)&&Date.now()<r.until;};
   const actionKinds=new Set(['saved-next','saved-open','saved-back-auto','saved-final','saved-first-step','saved-title-apply','scene-jump']);
   async function send<T>(tab:number,to:{documentId:string}|{frameId:number},kind:string,extra:Record<string,unknown>={}):Promise<T|null>{
@@ -821,6 +821,14 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     return ok.length>0&&ok.every(x=>x===true)&&live()&&!(await gateReason(m.windowId,id))&&live();
   }
   const top=(kind:string,extra={})=>send(id,{documentId:root},kind,{run:token,...extra});
+  // 비식별 목록 경과는 요청 메모리에만 보관한다. 제목·방 식별자는 진단으로 복사하지 않는다.
+  const stepCode=(packet:unknown)=>{
+    if(typeof packet==='string')return packet;
+    if(!packet||typeof packet!=='object'||!('decision' in packet)||typeof packet.decision!=='string')return null;
+    if('trace' in packet){const trace=safePickerTrace(packet.trace);if(trace)r.listTrace=trace;}
+    if(packet.decision==='picked'&&'priority' in packet&&typeof packet.priority==='boolean')r.searchMode=packet.priority?'priority':'sequential';
+    return packet.decision;
+  };
   try{
     if(!live())return fail('요청 시간이 지났어요.');
     if(resuming){
@@ -828,14 +836,17 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
       if(loading){r.paused=true;return {stage:'waiting',count:r.count,reason:'대화를 다시 확인하고 있어요.'};}
       const mismatch=old?.screen==='preview'&&v.screen==='preview'&&(old.doc!==doc||old.marks.length>=3&&!sameSample(old.marks,marks)&&compareMarks(old.marks,marks,true)!=='same')||
         old?.screen==='chat'&&v.screen==='chat'&&(old.doc!==doc||old.marks.length>=3&&compareMarks(old.marks,marks)!=='same');
-      const unexpected=old?.screen==='saved-rooms'&&v.screen==='preview'&&r.phase==='pick'&&!r.pendingReturn||
+      const unexpected=old?.screen==='saved-rooms'&&v.screen==='preview'&&r.phase==='pick'&&r.uncertain!=='saved-next'&&!r.pendingReturn||
         old?.screen==='preview'&&v.screen==='saved-rooms'&&!r.pendingReturn&&!r.titleReturning&&r.sync?.phase!=='submitted'&&r.phase!=='preview'||
         old?.screen==='chat'&&v.screen==='preview'&&!r.armed;
       if(mismatch||unexpected){revoke(id,token);return fail('복귀한 대화가 달라 요청을 종료했어요.');}
       if(r.uncertain){
         // 응답이 끊긴 외부 쓰기·이동은 재생하지 않는다. 후보 선택만 같은 picker의 단조 증가 번호로 확인 가능하다.
-        if(r.uncertain==='saved-next'&&await guard(r.since)){const p=await top('saved-plan') as {picked?:number}|null;
-          if(p?.picked===r.count-(r.ordinalBase??0)+1){r.count++;r.phase='preview';r.sample=null;r.pickedAt=Date.now();r.uncertain=undefined;}}
+        if(r.uncertain==='saved-next'&&await guard(r.since)){const p=await top('saved-plan',{reconcile:true}) as {picked?:number}|null;
+          const expected=r.count-(r.ordinalBase??0);
+          if(p?.picked===expected+1){r.count++;r.phase='preview';r.sample=null;r.pickedAt=Date.now();r.uncertain=undefined;}
+          else if(p?.picked===expected&&v.screen==='saved-rooms'&&await top('saved-valid')===true)r.uncertain=undefined;
+        }
         if((r.uncertain==='saved-first-step'||r.uncertain==='saved-final')&&r.autoAttempt){r.firstVerifyOnly=true;r.uncertain=undefined;}
         if(r.uncertain){if(r.uncertain==='saved-title-apply')r.verifyTitleOnly=true;
           revoke(id,token);return fail('전환 직전 동작의 결과를 확인할 수 없어 다시 실행하지 않았어요. 먼저 결과를 확인해 주세요.');}
@@ -1071,15 +1082,18 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
       r.armed=true;
       if(r.titleHints?.length){const plan=await top('saved-plan') as {matches:number}|null;r.searchMode=plan&&plan.matches>0?'priority':'sequential';}
     }
-    const backStatus=(stage:Status['stage'],reason?:string):Status=>({stage,count:r.count,reason,diagnostic,returnTrace:r.returnTrace,candidateTrace:r.candidateTrace});
+    const backStatus=(stage:Status['stage'],reason?:string):Status=>({stage,count:r.count,reason,listTrace:r.listTrace,diagnostic,returnTrace:r.returnTrace,candidateTrace:r.candidateTrace});
     const stopBack=(code:string)=>{if(r.returnTrace)r.returnTrace={...r.returnTrace,result:code};
-      const out=backStatus('stopped','복귀를 확인할 수 없어 중단했어요: '+code);revoke(id,token);return out;};
+      const message=code==='return-loading-stalled'?'복귀한 목록 로딩에 변화가 없어 멈췄어요. 추가 대화 유무는 확인하지 못했어요.':'복귀를 확인할 수 없어 중단했어요: '+code;
+      const out=backStatus('stopped',message);rememberStop(id,r,message,out);revoke(id,token);return out;};
     async function returnStep():Promise<Status|null>{
       const trace=r!.returnTrace,attempt=r!.count,doc=docOf(v);
       if(!trace||!live())return stopBack('return-expired');
       if(!await guard(r!.since))return stopBack('return-guard-rejected');
       if(openList&&v.screen==='saved-rooms'&&!doc){
-        const result=await top('saved-rebind',{attempt});
+        const result=stepCode(await top('saved-rebind',{attempt,details:true}));
+        if(result==='loading'&&live())return loadingStalled(r!,Date.now())?stopBack('return-loading-stalled'):backStatus('finding','다음 대화를 불러오고 있어요.');
+        r!.loadingIdle=undefined;
         if(!live()||result!=='same-list'&&result!=='rebuilt-list'){
           const known=['return-expired','unsafe-list','ambiguous-rows','changed-rows','reordered-rows'];
           return stopBack(known.includes(String(result))?String(result):'return-rebind-rejected');}
@@ -1106,8 +1120,15 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
     if(r.pendingReturn&&r.preflight){const back=await returnStep();if(back)return back;}
     else if(r.pendingReturn&&openList){r.pendingReturn=false;}
     const result=await advance(r,v,book,{
-      live,now:Date.now,valid:async()=>await guard(r.since)&&await top(r.phase==='preview'&&(!openList||r.preflight)?'saved-owned':'saved-valid')===true,
-      pick:async ordinal=>live()&&!(await gateReason(m.windowId,id))&&live()?await send<string>(id,{documentId:root},'saved-next',{run:token,ordinal:ordinal-(r.ordinalBase??0)}):null,
+      live,now:Date.now,valid:async()=>{
+        if(!await guard(r.since))return false;
+        const ok=await top(r.phase==='preview'&&(!openList||r.preflight)?'saved-owned':'saved-valid')===true;
+        if(!ok&&r.phase==='pick'&&live()){
+          const trace=await top('saved-list-trace');stepCode({decision:'unsafe',trace});
+        }
+        return ok;
+      },
+      pick:async ordinal=>live()&&!(await gateReason(m.windowId,id))&&live()?stepCode(await send(id,{documentId:root},'saved-next',{run:token,ordinal:ordinal-(r.ordinalBase??0),details:true})):null,
       release:async()=>{expireSaved(id,r);
         const fresh=await query(id,m.windowId,true);if(!live()||fresh.screen!=='preview'||rootOf(fresh)!==root||docOf(fresh)!==r.found?.doc||!atTarget(fresh)||!await guard(r.since))return false;
         if(!r.count&&r.preflight&&!r.reviewTitle&&book.syncAllTitles)r.syncNote='목록에서 이 미리보기의 기존 제목을 확인하지 못해 변경을 건너뛰었어요.';
@@ -1124,7 +1145,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
             else r.syncNote=meta.title===r.sync.old?'같은 대화에서 이전 제목이 확인되어 변경을 재제출하지 않았어요.':'같은 대화에서 다른 제목이 확인되어 변경을 재제출하지 않았어요.';r.sync=undefined;
           }else if(!r.reviewTitle&&r.originNode&&plot&&node&&meta?.title&&meta.title.trim()===meta.title&&!/[\u0000-\u001f\u007f]/.test(meta.title)&&meta.title.length<=120&&
             (node.firstSave?.status!=='verified'||node.firstSave.name!==meta.title||node.titles?.pending===meta.title)&&live())await commit(book.revision,async()=>({kind:'first-save-state',plot:plot.id,node:r.target,name:meta.title!,verified:true}));
-          if(!live())return false;if(Number.isInteger(meta?.source)&&meta!.source!>=0&&meta!.source!<128)r.sourcePosition=meta!.source!+1;}
+          if(!live())return false;if(Number.isSafeInteger(meta?.source)&&meta!.source!>=0)r.sourcePosition=meta!.source!+1;}
         r.matchedMs=Date.now()-(r.began??checkStarted);
         if(r.reviewTitle)return true; // 제목 안내 중에는 이어하기를 호출하지 않는다.
         return finishPreview();},
@@ -1181,7 +1202,7 @@ async function savedStep(id:number,m:SavedMsg):Promise<Status>{
       if(data&&live()){finishedTraces.set(id,{run:token,root,until:Date.now()+120000,data:{...data,destinationVerified:true,preservation:'unverified',outcome:data.outcome==='transition-unconfirmed'?'arrival-without-observed-prompt':data.outcome}});}
     }
     if(!live())return returnStops.get(token)?.out??fail('요청이 취소됐어요.');
-    const out:Status={...result,titleTrace:r.titleTrace,finalTrace:r.finalTrace,candidateTrace:r.candidateTrace,sequentialPosition:r.sourcePosition,nextPollMs:result.stage==='preview'&&r.sample?800:undefined,elapsedMs:r.matchedMs??(Date.now()-(r.began??checkStarted)),searchMode:r.searchMode??'sequential',...(r.returnTrace?{returnTrace:r.returnTrace}:{}),...(r.finalStarted&&result.stage==='found'?{stage:'transition' as const}:{}),...(diagnostic?{diagnostic}:{})};
+    const out:Status={...result,listTrace:r.listTrace,titleTrace:r.titleTrace,finalTrace:r.finalTrace,candidateTrace:r.candidateTrace,sequentialPosition:r.sourcePosition,nextPollMs:result.stage==='preview'&&r.sample?800:undefined,elapsedMs:r.matchedMs??(Date.now()-(r.began??checkStarted)),searchMode:r.searchMode??'sequential',...(r.returnTrace?{returnTrace:r.returnTrace}:{}),...(r.finalStarted&&result.stage==='found'?{stage:'transition' as const}:{}),...(diagnostic?{diagnostic}:{})};
     if(['stopped','moved','arrived','changed','offscreen'].includes(out.stage)){if(r.syncNote)out.reason=[out.reason,r.syncNote].filter(Boolean).join(' ');rememberStop(id,r,'',out);revoke(id,token);}return out;
   }catch(error){if(error===suspended)return pauseStatus(r);revoke(id,token);return fail('화면 검증에 실패해 자동 탐색을 중단했어요.');}
 }

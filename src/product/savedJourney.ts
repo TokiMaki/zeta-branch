@@ -3,18 +3,21 @@ import type {Dashboard} from '../application/observation';
 import type {Book} from './model';
 import {compareMarks,evidence,sameShortMarks,digest,type Mark} from './identity';
 import {locate} from './scenes';
-export const LIMIT=24,SCAN_TIME=120000,ARRIVAL_TIME=60000,SAMPLE_GAP=750,WAIT_PREVIEW=7500;
+import type {PickerDiagnostics} from '../zeta/savedPicker';
+// 자동 이동에서는 매 단계 갱신하는 콘텐츠 권한이다. 전체 탐색 시간이나 후보 수를 제한하지 않는다.
+export const GUARD_LEASE=120000,ARRIVAL_TIME=60000,SAMPLE_GAP=750,WAIT_PREVIEW=7500;
+const LOADING_IDLE_MS=30000;
 export type Stage='title-working'|'title-submitted'|'title-review'|'title-confirmed'|'opening'|'manual-menu'|'manual-return'|'save-check'|'transition'|'finding'|'preview'|'found'|'waiting'|'moved'|'arrived'|'offscreen'|'changed'|'stopped';
 type PreviewFacts={ownNodeIds:number;ownSceneIds:number;otherNodeIds:number;otherSceneIds:number;allIncluded:boolean;ordered:boolean;uniformOffset:boolean;offsetBeyondOne:boolean;foreignCollision:boolean;initialReason:string};
 export type CandidateTrace=Partial<PreviewFacts>&{ordinal:number;targetCount:number;previewCount:number;commonIds:number;target:'same'|'different'|'uncertain';locate:'target'|'other'|'none';ambiguous:boolean;insufficient:boolean;otherInsufficient:boolean;partialCollision:boolean;shortApplied:boolean;decision:'sampling'|'target'|'different'|'unverified-skip'|'insufficient'|'collision'};
 export type FinalTrace={initialFrameDecision?:string;frameDecision?:string;iframeCount?:number;visibleIframes?:number;destinationBindings?:number;otherDocumentBindings?:number;duplicateDestination?:boolean;pendingOther?:boolean;unresolved?:number;roomCompetitors?:number;auxiliaryFrames?:number;finalFramesBound?:boolean;sourceNode:boolean;sourceTitle:boolean;destinationVerified:boolean;nativeButtonVerified:boolean;frameBound:boolean;frameConnected:boolean;competingFrame:boolean;roomContainsFrame:boolean;titleFramesBound:boolean;preservationReady:boolean;finalDecision:'manual'|'started';automatic:boolean;reason:string};
 export type TitleTrace={reason:string;started:boolean;submitted:boolean;submissionUncertain:boolean;targetBound:boolean;otherVisible:boolean;otherSameRoom:boolean;competing:boolean;skip:boolean;recheck:'pending'|'verified'|'blocked';stop:string};
-type JourneyTrace={titleTrace?:TitleTrace;candidateTrace?:CandidateTrace;finalTrace?:FinalTrace};
+type JourneyTrace={listTrace?:PickerDiagnostics;titleTrace?:TitleTrace;candidateTrace?:CandidateTrace;finalTrace?:FinalTrace};
 export type Status=JourneyTrace&{verifyOnly?:boolean;nextPollMs?:number;elapsedMs?:number;searchMode?:'priority'|'sequential';sequentialPosition?:number;oldTitle?:string;newTitle?:string;stage:Stage;returnTrace?:import('../zeta/previewReturn').ReturnTrace;diagnostic?:import('../zeta/nativeNavigation').SafeSurface;reason?:string;count:number;shape?:ContinueShape};
 type Baseline={docs:string[];visible:string|null;marks:Mark[]};
 type Sample={doc:string;marks:Mark[];at:number};
-export type Run=JourneyTrace&{subsetProof?:boolean;originFrame?:number;sourceMisses?:number;syncNote?:string;sync?:{old:string;next:string;phase:'edit'|'submitted'|'verify-list'|'finish';refresh?:Sample;readinessChecks?:number};originNode?:string;originName?:string;originRoomKey?:string;firstSubmitted?:boolean;autoAttempt?:boolean;firstVerifyOnly?:boolean;firstFilled?:boolean;paused?:boolean;generation?:number;uncertain?:string;witness?:{screen:Dashboard['screen'];doc?:string;marks:Mark[]};saveTitle?:string;titleStep?:string;titleSubmittedAt?:number;verifyTitleOnly?:boolean;titleReturning?:boolean;titleBackArmed?:boolean;ordinalBase?:number;titleSession?:{old:string;next:string;active:boolean;menuChecks?:number};manualAt?:number;nextRoot?:string;rebound?:boolean;priorRoot?:string;matchedMs?:number;sourcePosition?:number;titleHints?:string[];reviewTitle?:string;began?:number;searchMode?:'priority'|'sequential';token:string;root:string;checkpoint:string|null;target:string;window:number;since:number;until:number;
-  count:number;phase:'pick'|'preview'|'arrive';base:Baseline|null;sample:Sample|null;pickedAt:number;found:Sample|null;preflight?:boolean;armed?:boolean;originDoc?:string;pendingReturn?:boolean;backClickedAt?:number;backStarted?:boolean;returnTrace?:import('../zeta/previewReturn').ReturnTrace;manualOpen?:boolean;menuClickedAt?:number;manualBack?:boolean;finalStarted?:boolean;pausedForDialog?:boolean;unknownDialog?:boolean;lastScroll?:number;shape?:ContinueShape};
+export type Run=JourneyTrace&{loadingIdle?:{key:string;at:number};subsetProof?:boolean;originFrame?:number;sourceMisses?:number;syncNote?:string;sync?:{old:string;next:string;phase:'edit'|'submitted'|'verify-list'|'finish';refresh?:Sample;readinessChecks?:number};originNode?:string;originName?:string;originRoomKey?:string;firstSubmitted?:boolean;autoAttempt?:boolean;firstVerifyOnly?:boolean;firstFilled?:boolean;paused?:boolean;generation?:number;uncertain?:string;witness?:{screen:Dashboard['screen'];doc?:string;marks:Mark[]};saveTitle?:string;titleStep?:string;titleSubmittedAt?:number;verifyTitleOnly?:boolean;titleReturning?:boolean;titleBackArmed?:boolean;ordinalBase?:number;titleSession?:{old:string;next:string;active:boolean;menuChecks?:number};manualAt?:number;nextRoot?:string;rebound?:boolean;priorRoot?:string;matchedMs?:number;sourcePosition?:number;titleHints?:string[];reviewTitle?:string;began?:number;searchMode?:'priority'|'sequential';token:string;root:string;checkpoint:string|null;target:string;window:number;since:number;until:number;
+  count:number;phase:'pick'|'preview'|'arrive';base:Baseline|null;sample:Sample|null;pickedAt:number;found:Sample|null;preflight?:boolean;armed?:boolean;originDoc?:string;pendingReturn?:boolean;backClickedAt?:number;backStarted?:boolean;returnTrace?:import('../zeta/previewReturn').ReturnTrace;manualOpen?:boolean;menuClickedAt?:number;manualBack?:boolean;finalStarted?:boolean;pausedForDialog?:boolean;unknownDialog?:boolean;shape?:ContinueShape};
 export const rootOf=(v:Dashboard)=>v.frames.find(f=>f.frameId===0&&f.visible)?.documentId;
 export const docOf=(v:Dashboard)=>v.frames.find(f=>f.frameId!==0&&f.frameId===v.selectedFrameId&&f.visible)?.documentId;
 const listOpen=(v:Dashboard)=>v.frames.some(f=>f.frameId===0&&f.visible&&f.screen==='saved-rooms');
@@ -95,6 +98,28 @@ function candidateTrace(r:Run,book:Book,marks:Mark[],short:boolean,match:ReturnT
     otherInsufficient:nodes.some(n=>n.id!==r.target&&compareMarks(n.marks,marks,true)==='uncertain'),
     partialCollision:facts?.foreignCollision??false,shortApplied,decision:'sampling'};
 }
+// 요청 결과에는 개수·거리·상태 코드만 전달한다. DOM의 문구나 임의 IPC 필드를 펼치지 않는다.
+const listReasons=new Set(('idle list-loading rows-appended list-rebuilt list-ready same-list rebuilt-list return-expired unsafe-list ambiguous-rows changed-rows reordered-rows unverified-scrollport scroll-no-progress moving-to-loaded-bottom positioning-candidate request-or-list-changed click-gap window-unavailable loaded-end rechecking-loaded-bottom stable-loaded-bottom candidate-unavailable invalid-body-geometry body-not-visible body-hit-blocked preview-selected request-changed waiting-for-layout').split(' '));
+const scrollStates=new Set(['none','stalled','bottom','candidate','complete','positioned','visible']);
+export function safePickerTrace(value:unknown):PickerDiagnostics|undefined{
+  if(!value||typeof value!=='object')return;
+  const v=value as Record<string,unknown>;
+  const numeric=['loaded','visible','visited','cursor','titleMatches','scrolls','scrollTop','scrollHeight','clientHeight','remaining','previousRows','currentRows'] as const;
+  const counts=['loaded','visible','visited','cursor','titleMatches','scrolls','previousRows','currentRows'] as const;
+  if(counts.some(k=>!Number.isSafeInteger(v[k]))||numeric.some(k=>typeof v[k]!=='number'||!Number.isFinite(v[k])||(v[k] as number)<0)||
+    typeof v.busy!=='boolean'||typeof v.appended!=='boolean'||typeof v.rebuilt!=='boolean'||!(v.retained===null||typeof v.retained==='boolean'))return;
+  const n=Object.fromEntries(numeric.map(k=>[k,v[k]])) as Pick<PickerDiagnostics,typeof numeric[number]>;
+  return {...n,busy:v.busy,appended:v.appended,rebuilt:v.rebuilt,retained:v.retained,
+    candidateScroll:typeof v.candidateScroll==='string'&&scrollStates.has(v.candidateScroll)?v.candidateScroll:'unknown',
+    reason:typeof v.reason==='string'&&listReasons.has(v.reason)?v.reason:'unclassified'};
+}
+// 창이 활성일 때 관측된 같은 로딩 상태만 잰다. 추가 행·높이·위치 변화는 새 진행이다.
+export function loadingStalled(r:Pick<Run,'listTrace'|'loadingIdle'>,now:number){
+  const t=r.listTrace;if(!t?.busy){r.loadingIdle=undefined;return false;}
+  const key=[t.loaded,t.currentRows,t.scrollTop,t.scrollHeight,t.clientHeight].join(':');
+  if(r.loadingIdle?.key!==key){r.loadingIdle={key,at:now};return false;}
+  return now-r.loadingIdle.at>=LOADING_IDLE_MS;
+}
 type IO={valid:()=>Promise<boolean>;pick:(ordinal:number)=>Promise<string|null>;release:()=>Promise<void|boolean>;
   jump:(doc:string)=>Promise<'moved'|'arrived'|'offscreen'|'changed'|'unverified'>;live:()=>boolean;now:()=>number};
 export async function advance(r:Run,v:Dashboard,book:Book,io:IO):Promise<Status>{
@@ -123,12 +148,18 @@ export async function advance(r:Run,v:Dashboard,book:Book,io:IO):Promise<Status>
       if(await io.release()===false||!io.live())return stop('미리보기나 화면 구조가 바뀌었어요.');
       return state('found');
     }
-    if(r.count>=(r.preflight?LIMIT:6))return stop('탐색 횟수 제한에 도달했어요.');
+    if(!r.preflight&&r.count>=6)return stop('수동 탐색 횟수 제한에 도달했어요.');
     if(v.screen!=='saved-rooms'&&v.screen!=='preview')return stop('목록 또는 미리보기 화면을 확인할 수 없어요.');
-    if(now-(r.lastScroll??-Infinity)<2000||r.count&&now-r.pickedAt<2000)return state('finding');
+    if(r.count&&now-r.pickedAt<2000)return state('finding');
     r.base=baseline(v);const out=await io.pick(r.count);
-    if(out==='scrolling'&&io.live()){r.lastScroll=io.now();return state('finding','현재 저장 목록 안에서 다음 항목을 확인하고 있어요.');}
-    if(out!=='picked'||!io.live())return stop(out==='end'?'보이는 저장 항목을 모두 확인했어요.':'안전하게 누를 수 있는 본문 버튼을 확인하지 못했어요.');
+    if(out==='loading'&&io.live()){
+      return loadingStalled(r,io.now())?stop('목록 로딩에 변화가 없어 멈췄어요. 추가 대화가 있는지는 확인하지 못했어요.'):state('finding','다음 대화를 불러오고 있어요.');
+    }
+    r.loadingIdle=undefined;
+    if(out==='waiting-gap'&&io.live())return state('finding','다음 동작 간격을 기다리고 있어요. 잠시 후 후보 위치를 다시 확인해요.');
+    if(out==='scrolling'&&io.live())return state('finding','저장 목록 안에서 다음 대화로 스크롤하고 있어요.');
+    if(out==='settling'&&io.live())return state('finding','현재 목록에서 추가 대화가 나타나는지 확인하고 있어요.');
+    if(out!=='picked'||!io.live())return stop(out==='end'?'현재 불러온 목록의 마지막까지 확인했지만 목적지를 찾지 못했어요. 추가 대화 유무는 확인되지 않았어요.':out==='stalled'?'목록을 스크롤했지만 위치가 바뀌지 않아 멈췄어요. 아직 확인하지 못한 대화가 있을 수 있어요.':'안전하게 누를 수 있는 본문 버튼을 확인하지 못했어요.');
     r.count++;r.phase='preview';r.sample=null;r.pickedAt=io.now();return state('preview');
   }
   if(!r.preflight&&now-r.pickedAt>=WAIT_PREVIEW)return stop('새 미리보기의 갱신을 확인하지 못했어요.');
