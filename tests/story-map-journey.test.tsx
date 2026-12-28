@@ -38,6 +38,7 @@ it('실제 Product → 선택·책갈피 → saved-start: 자식이 있는 부�
     await choose(target.title);expect(host.querySelector('.selected-story')?.textContent).toContain(p.nodes[1].title);expect(host.querySelector('.selected-story')?.textContent).toMatch(/14(번째|번)/);
     expect(starts()).toHaveLength(0);await click('이 대화로 이동');await act(async()=>vi.advanceTimersByTimeAsync(10));
     expect(starts()).toHaveLength(1);expect(starts()[0].node).toBe(target.id);expect(p.nodes.find(n=>n.id===starts()[0].node)?.roomKey).toBe(hash(91003));
+    expect(starts()[0]).toMatchObject({expectedOrigin:p.nodes[0].id,expectedOriginDoc:view.frames.find(f=>f.frameId===view.selectedFrameId)!.documentId});
     await choose('C의 책갈피 · #18');expect(host.textContent).toContain('책갈피 · '+target.title);expect(starts()).toHaveLength(1);
     await click('이 책갈피로 이동');await act(async()=>vi.advanceTimersByTimeAsync(10));
     expect(starts()[1]).toMatchObject({node:target.id,checkpoint});expect(book).toEqual(before);expect(x.localSet).not.toHaveBeenCalled();

@@ -1,5 +1,5 @@
 import {validPast,type Past} from './branchPast';
-import {activeRoom,rootRegistration,branchDestination,shortSourceNode} from './room';
+import {activeRoom,rootRegistration,branchDestination,shortSourceNode,verifiedRoomMarks} from './room';
 import {isProof,locate,type Proof,type Scene} from './scenes';
 import {compareMarks,digest,enrich,identify,MAX_MARKS,sameShortMarks,type Mark} from './identity';
 export const KEY='zeta.product.v1';
@@ -72,7 +72,7 @@ export function parseBook(v:unknown):Book{
 }
 const label=(s:string,n:number,allow=false)=>str(s.trim(),n,allow)?s.trim():err('입력한 이름 또는 선택 기록의 길이를 확인해 주세요.');
 export function nextTitle(p:Plot){let i=1;while(p.nodes.some(n=>n.title==='분기 '+i))i++;return '분기 '+i;}
-export type Op={kind:'bind-room';plot:string;node:string;roomKey:string;marks:Mark[]}|{kind:'sync-submitting';plot:string;node:string;old:string;next:string}|{kind:'sync-options';enabled:boolean}|{kind:'sync-verified';plot:string;node:string;name:string}|{kind:'first-save-state';plot:string;node:string;name:string;verified:boolean}|{kind:'observe-choice';plot:string;node:string;enabled:boolean}|{kind:'reserve';plot:string;node:string;plan:Reservation}|{kind:'undo-auto';plot:string;node:string;candidate:string}|{kind:'title-verified';plot:string;node:string;approved:string}|{kind:'root';roomKey?:string;titles?:TitleOptions;name:string;title:string;marks:Mark[]}|{kind:'branch';autoSlot?:string;titles?:TitleOptions;plot:string;parent:string;title:string;choice:string;marks:Mark[];binding?:Binding;checkpoint?:string}|{kind:'rename';titles?:TitleOptions;plot:string;node?:string;title:string;memo?:string;choice?:string}|{kind:'remove';plot:string;node?:string}|{kind:'learn';roomKey?:string;plot:string;node:string;marks:Mark[];high?:number}|{kind:'scene';plot:string;node:string;title:string;memo:string;proof:Proof;witness:Mark[]}|{kind:'scene-edit';plot:string;id:string;title:string;memo:string}|{kind:'scene-drop';plot:string;id:string}|{kind:'relink';plot:string;child:string;checkpoint:string};
+export type Op={kind:'bind-room';plot:string;node:string;roomKey:string;marks:Mark[]}|{kind:'sync-submitting';plot:string;node:string;old:string;next:string}|{kind:'sync-options';enabled:boolean}|{kind:'sync-verified';plot:string;node:string;name:string}|{kind:'first-save-state';plot:string;node:string;name:string;verified:boolean}|{kind:'observe-choice';plot:string;node:string;enabled:boolean}|{kind:'reserve';plot:string;node:string;plan:Reservation}|{kind:'undo-auto';plot:string;node:string;candidate:string}|{kind:'title-verified';plot:string;node:string;approved:string}|{kind:'root';roomKey?:string;titles?:TitleOptions;name:string;title:string;marks:Mark[]}|{kind:'branch';autoSlot?:string;titles?:TitleOptions;plot:string;parent:string;title:string;choice:string;marks:Mark[];binding?:Binding;checkpoint?:string}|{kind:'rename';titles?:TitleOptions;plot:string;node?:string;title:string;memo?:string;choice?:string}|{kind:'remove';plot:string;node?:string}|{kind:'learn';prior?:Mark[];roomKey?:string;plot:string;node:string;marks:Mark[];high?:number}|{kind:'scene';plot:string;node:string;title:string;memo:string;proof:Proof;witness:Mark[]}|{kind:'scene-edit';plot:string;id:string;title:string;memo:string}|{kind:'scene-drop';plot:string;id:string}|{kind:'relink';plot:string;child:string;checkpoint:string};
 export function apply(old:Book,op:Op,at=Date.now()):Book{
   const b:Book=structuredClone(old),nodes=b.plots.flatMap(p=>p.nodes);
   const makeNode=(title:string,m:Mark[],roomKey?:string,branch?:{confirmed:boolean;roomKey?:string;short?:boolean}):Node=>{
@@ -156,7 +156,12 @@ export function apply(old:Book,op:Op,at=Date.now()):Book{
       else{if(!p.edges.some(e=>e.child===op.node)||p.edges.some(e=>e.parent===op.node||e.origin?.parent===op.node))return err('시작 이야기 또는 자식이 있는 이야기는 단독 삭제할 수 없습니다.');p.nodes=p.nodes.filter(n=>n.id!==op.node);p.scenes=p.scenes.filter(s=>s.node!==op.node);p.edges=p.edges.filter(e=>e.child!==op.node);}
     }else{
       const n=p.nodes.find(n=>n.id===op.node);if(!n||op.roomKey!==undefined&&(!digest(op.roomKey)||op.roomKey!==n.roomKey)||activeRoom(b.plots,op.marks,op.roomKey).id!==n.id)return err('현재 대화를 확인할 수 없습니다.');
-      n.marks=n.roomKey&&op.roomKey===n.roomKey&&n.marks.length<3&&marks(op.marks)?op.marks:enrich(n.marks,op.marks);n.seen=at;n.high=Math.max(n.high,op.high??0,...op.marks.map(m=>m.i));
+      if(op.prior){
+        const next=op.roomKey&&verifiedRoomMarks(b.plots,n.id,op.roomKey,op.prior,op.marks);
+        if(!next)return err('활성 대화의 근거가 달라 기존 기록을 유지했어요.');
+        n.marks=next;
+      }else n.marks=enrich(n.marks,op.marks);
+      n.seen=at;n.high=Math.max(n.high,op.high??0,...op.marks.map(m=>m.i));
     }
     p.updated=at;
   }

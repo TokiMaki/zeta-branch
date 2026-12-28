@@ -11,3 +11,19 @@ export async function commit(expected:number,command:()=>Promise<Op>):Promise<Bo
     return next;
   });
 }
+
+type LearnResult={status:'saved'|'busy'|'changed'|'failed';book?:Book};
+// 출발 요청이 탭의 직렬 실행을 점유한 동안 패널이 같은 탭 조회를 기다릴 수 있다.
+// 이미 잡힌 저장 잠금은 절대 기다리지 않는다. 읽기/수집은 호출자가 잠금 밖에서 수행한다.
+export async function tryLearn(expected:number,command:()=>Promise<Extract<Op,{kind:'learn'}>>):Promise<LearnResult>{
+  try{
+    if(!navigator.locks)return {status:'failed'};
+    return await navigator.locks.request(KEY,{ifAvailable:true},async(lock):Promise<LearnResult>=>{
+      if(!lock)return {status:'busy'};
+      const previous=await readBook();
+      if(previous.revision!==expected)return {status:'changed',book:previous};
+      const next=apply(previous,await command());
+      await chrome.storage.local.set({[KEY]:next});return {status:'saved',book:next};
+    });
+  }catch{return {status:'failed'};}
+}

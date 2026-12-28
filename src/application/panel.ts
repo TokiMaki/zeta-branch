@@ -37,7 +37,7 @@ export async function panelGate(expected:number|null):Promise<'ready'|'away'|'ta
   }catch{return 'unverified';}
 }
 export const queryDashboard=(force=false,expectedTabId?:number)=>request<Dashboard>({kind:'query',force,expectedTabId});
-export type SavedRequest={expectedTabId:number;expectedDoc:string;checkpoint?:string;node?:string;sequential?:boolean;reviewTitle?:boolean;saveTitle?:string;verifyOnly?:boolean;run:string};
+export type SavedRequest={expectedTabId:number;expectedDoc:string;expectedOrigin?:string;expectedOriginDoc?:string;checkpoint?:string;node?:string;sequential?:boolean;reviewTitle?:boolean;saveTitle?:string;verifyOnly?:boolean;run:string};
 export const savedTravel=(kind:'saved-start'|'saved-step'|'saved-cancel'|'saved-approve-title'|'saved-result',r:SavedRequest,titles?:{approvedOld:string;approvedNew:string})=>
   request<import('../product/savedJourney').Status|null>({kind,...r,...titles,...(kind==='saved-start'?{automatic:true,...(r.reviewTitle?{titleIntent:r.saveTitle===undefined?'pending-review' as const:'checked-save' as const}:{})}:{})});
 export const jumpScene=(checkpoint:string,expectedTabId:number,expectedDoc:string)=>request<import('../zeta/capture').Jump>({kind:'scene-jump',checkpoint,expectedTabId,expectedDoc});

@@ -20,7 +20,7 @@ export function CheckpointSearch({request,close,manual,retry,settled:onSettled,p
   useEffect(()=>{if(!status||!['arrived','moved','title-confirmed'].includes(status.stage))return;
     const t=setTimeout(()=>closeRef.current(),1800);return ()=>clearTimeout(t);},[status?.stage]);
   function cancel(){alive.current=false;clearTimeout(timer.current);if(started.current)void savedTravel('saved-cancel',request).catch(()=>{});}
-  useEffect(()=>{alive.current=true;const boot=setTimeout(()=>void tick(true),0);const leave=()=>{if(!started.current||settled.current)return;cancel();show(old=>({stage:'stopped',count:old?.count??0,listTrace:old?.listTrace,diagnostic:old?.diagnostic,returnTrace:old?.returnTrace,reason:'패널이 숨겨져 탐색을 취소했어요.'}));};
+  useEffect(()=>{alive.current=true;const boot=setTimeout(()=>void tick(true),0);const leave=()=>{if(!started.current||settled.current)return;cancel();show(old=>({stage:'stopped',count:old?.count??0,sourceTrace:old?.sourceTrace,listTrace:old?.listTrace,diagnostic:old?.diagnostic,returnTrace:old?.returnTrace,reason:'패널이 숨겨져 탐색을 취소했어요.'}));};
     window.addEventListener('pagehide',leave);
     return ()=>{clearTimeout(boot);window.removeEventListener('pagehide',leave);cancel();};},[request.run]);
   async function tick(first=false,titles?:{approvedOld:string;approvedNew:string}){
@@ -36,14 +36,14 @@ export function CheckpointSearch({request,close,manual,retry,settled:onSettled,p
         cancel();settled.current=true;show({stage:'stopped',count:out.count,reason:'[title-save-scope-lost] 방금 저장한 승인과 탐색 요청이 일치하지 않아 제목을 변경하지 않았어요.'});return;
       }
       if(out.verifyOnly||out.stage==='title-working'&&out.reason?.includes('[title-populated]'))verifyRetry.current=true;
-       if(out.stage==='stopped'){const ended=await savedTravel('saved-result',request).catch(()=>null);if(!alive.current)return;if(ended&&ended.stage!=='stopped')out=ended;}
+       if(out.stage==='stopped'){const ended=await savedTravel('saved-result',request).catch(()=>null);if(!alive.current)return;if(ended&&(ended.stage!=='stopped'||!out.sourceTrace&&!!ended.sourceTrace))out=ended;}
       if(out.diagnostic?.structure&&['dialog','menu','multiple','alert'].includes(out.diagnostic.structure.surface))keepMenu(out.diagnostic);
-      settled.current=done(out)&&out.stage!=='title-review';show(old=>({...out,listTrace:out.listTrace??old?.listTrace,titleTrace:out.titleTrace??old?.titleTrace,finalTrace:out.finalTrace??old?.finalTrace,candidateTrace:out.candidateTrace??old?.candidateTrace,count:Math.max(old?.count??0,out.count),diagnostic:out.diagnostic??old?.diagnostic,returnTrace:out.returnTrace??old?.returnTrace}));if(!done(out))timer.current=setTimeout(()=>void tick(),out.nextPollMs===800?800:out.stage==='finding'&&['rebuilt-list','same-list'].includes(out.returnTrace?.result??'')?480:1200);
+      settled.current=done(out)&&out.stage!=='title-review';show(old=>({...out,arrivalTrace:out.arrivalTrace??old?.arrivalTrace,sourceTrace:out.sourceTrace??old?.sourceTrace,listTrace:out.listTrace??old?.listTrace,titleTrace:out.titleTrace??old?.titleTrace,finalTrace:out.finalTrace??old?.finalTrace,candidateTrace:out.candidateTrace??old?.candidateTrace,count:Math.max(old?.count??0,out.count),diagnostic:out.diagnostic??old?.diagnostic,returnTrace:out.returnTrace??old?.returnTrace}));if(!done(out))timer.current=setTimeout(()=>void tick(),out.nextPollMs===800?800:out.stage==='finding'&&['rebuilt-list','same-list'].includes(out.returnTrace?.result??'')?480:1200);
     }catch{if(alive.current){
       let wait:ReturnType<typeof setTimeout>|undefined;
       const terminal=await Promise.race([savedTravel('saved-result',request).catch(()=>null),new Promise<null>(ok=>{wait=setTimeout(()=>ok(null),1500);})]);clearTimeout(wait);
-      if(!alive.current)return;if(terminal&&done(terminal)&&terminal.stage!=='title-review'&&terminal.stage!=='stopped'){settled.current=true;show(terminal);return;}
-      cancel();show(old=>({stage:'stopped',count:old?.count??0,listTrace:old?.listTrace,diagnostic:old?.diagnostic,returnTrace:old?.returnTrace,reason:'탭 연결이 끊겼거나 응답 제한 시간을 넘겼어요.'}));}}
+      if(!alive.current)return;if(terminal&&done(terminal)&&terminal.stage!=='title-review'&&(terminal.stage!=='stopped'||!!terminal.sourceTrace)){settled.current=true;show(terminal);return;}
+      cancel();show(old=>({stage:'stopped',count:old?.count??0,sourceTrace:old?.sourceTrace,listTrace:old?.listTrace,diagnostic:old?.diagnostic,returnTrace:old?.returnTrace,reason:'탭 연결이 끊겼거나 응답 제한 시간을 넘겼어요.'}));}}
 
   }
   return <section className="surface" aria-label="책갈피 저장 대화 찾기"><h2>{request.reviewTitle&&status?.stage==='stopped'?'제타 제목 연동 중단':status?labels[status.stage]:'메뉴 여는 중'}</h2>
@@ -59,10 +59,12 @@ export function CheckpointSearch({request,close,manual,retry,settled:onSettled,p
       {status.shape&&<CopyDiag label="이어하기 버튼 진단" text={JSON.stringify(status.shape,null,2)}/>}
       {status.shape&&<p>표시 이름 일치: {status.shape.labels===2?'2개 이상':status.shape.labels+'개'} · 기본 버튼: {status.shape.nativeButton?'예':'아니요'} · 목록 내부: {status.shape.insideList?'예':'아니요'} · 목록 대화상자 내부: {status.shape.insideDialog?'예':'아니요'} · 비활성: {status.shape.disabled?'예':'아니요'} · 폼: {status.shape.form?'예':'아니요'} · 추가 알림: {status.shape.unexpectedNotice?'있음':'미감지'}</p>}</details>}
     {status&&<details><summary>고급 진단</summary><p>{status.count}개 항목 확인</p>
+    {status.sourceTrace&&<details><summary>출발 이야기 식별 진단</summary><pre>{JSON.stringify(status.sourceTrace,null,2)}</pre><CopyDiag label="출발 이야기 식별 진단" text={JSON.stringify(status.sourceTrace,null,2)}/><p>현재 방을 확인한 결과와 이 기기에 메시지 근거를 보강한 결과를 따로 표시해요.</p></details>}
     {status.listTrace&&<details><summary>저장 목록 탐색 상태</summary><pre>{JSON.stringify(status.listTrace,null,2)}</pre><CopyDiag label="저장 목록 탐색 진단" text={JSON.stringify(status.listTrace,null,2)}/><p>현재 불러온 대화 수와 화면에 보이는 수를 구분해요. 저장된 전체 대화 수는 추정하지 않아요.</p></details>}
     {status.titleTrace&&<details><summary>제목 처리 및 이동 재검증</summary><pre>{JSON.stringify(status.titleTrace,null,2)}</pre><CopyDiag label="제목 처리 진단" text={JSON.stringify(status.titleTrace,null,2)}/></details>}
     {status.candidateTrace&&<details><summary>미리보기 목적지 비교</summary><pre>{JSON.stringify(status.candidateTrace,null,2)}</pre><CopyDiag label="후보 비교 진단" text={JSON.stringify(status.candidateTrace,null,2)}/></details>}
     {status.finalTrace&&<details><summary>최종 자동 이어하기 판정</summary><pre>{JSON.stringify(status.finalTrace,null,2)}</pre><CopyDiag label="최종 이어하기 진단" text={JSON.stringify(status.finalTrace,null,2)}/></details>}
+    {status.arrivalTrace&&<details><summary>도착 대화 식별 진단</summary><pre>{JSON.stringify(status.arrivalTrace,null,2)}</pre><CopyDiag label="도착 대화 식별 진단" text={JSON.stringify(status.arrivalTrace,null,2)}/></details>}
     {status?.searchMode&&<details><summary>탐색 정보</summary><p>{status.searchMode==='priority'?'제목 일치 후보 우선':'목록 순서로 탐색'} · {((status.elapsedMs??0)/1000).toFixed(1)}초{status.sequentialPosition!=null?' · 원래 목록 '+status.sequentialPosition+'번째':''}</p></details>}
     {request.reviewTitle&&status?.reason&&<details><summary>제목 처리 진단</summary><p>{status.reason}</p></details>}
     {status?.returnTrace&&<details><summary>최근 목록 복귀 · {status.returnTrace.result}</summary><p>{status.returnTrace.attempt}번째 후보 불일치 · {status.returnTrace.mode==='auto'?'자동 복귀':'직접 복귀'} · 확인 {status.count}개</p><pre>{JSON.stringify(status.returnTrace,null,2)}</pre><CopyDiag label="구조 진단" text={JSON.stringify(status.returnTrace,null,2)}/><p>same-list는 같은 목록, rebuilt-list는 재생성된 목록을 재검증한 결과예요. 중단돼도 패널을 닫기 전까지 남아요.</p></details>}

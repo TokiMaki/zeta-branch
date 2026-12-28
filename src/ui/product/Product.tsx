@@ -26,6 +26,13 @@ function sameChat(a:Dashboard|null,b:Dashboard|null){
   return !!a&&!!b&&a.tabId!=null&&a.tabId===b.tabId&&!!doc(a)&&doc(a)===doc(b)&&topDoc(a)===topDoc(b)&&a.screen==='chat'&&b.screen==='chat'&&!!b.capture?.visible&&!b.roomBlocked&&
     (a.roomKey||b.roomKey?a.roomKey===b.roomKey:compareMarks(evidence(a.capture),evidence(b.capture))==='same');
 }
+// 현재 대화 지문이 검증된 두 표본이 있을 때만 전진한 창을 저장한다. 과거 위치/미리보기는 기록을 갱신하지 않는다.
+function learnSample(v:Dashboard){
+  const c=v.capture;if(!v.roomKey||!topDoc(v)||!doc(v)||v.screen!=='chat'||!c?.visible||c.screen!=='chat'||
+    v.roomBlocked||v.waitingForWindow||v.loadingGap||v.menuPending||v.displayOrigin||v.branchPending)return [];
+  const rows=evidence(c,c.rows.length);
+  return rows.length===c.rows.filter(r=>!r.special).length?rows:[];
+}
 export function Product({view:incoming,panelTab,leftRoom,busy,refresh,toggle,diagnostics,warning}:Props){
   const v=panelTab===undefined||incoming?.tabId===panelTab?incoming:null; // 늦은 다른 탭의 표본/작업 상태에는 현재 탭 권한이 없다.
   const [book,setBook]=useState<Book|null>(null),[fault,setFault]=useState(''),[note,setNote]=useState('');
@@ -39,6 +46,7 @@ export function Product({view:incoming,panelTab,leftRoom,busy,refresh,toggle,dia
   const crossOrigin=useRef<string|null>(null);
   const moving=!!cross&&finishedRun!==cross.run&&(panelTab??v?.tabId??cross.expectedTabId)===cross.expectedTabId;
   const latest=useRef(v);latest.current=v;
+  const learnEpoch=useRef(0); // 클릭 즉시 이전 관찰 보강을 폐기한다. 이동은 이 저장을 기다리지 않는다.
   const frame=useRef<{v:Dashboard|null;candidate?:string;plot?:string;node?:string;scope?:string;tab?:number|null}|null>(null),alive=useRef(true),lock=useRef(false),registering=useRef(false);
   const seq=useRef(0);async function reload(){const n=++seq.current;try{const next=await readBook();if(alive.current&&seq.current===n){setBook(next);setFault('');}}catch(e){if(alive.current&&seq.current===n){setBook(null);setFault(e instanceof Error?e.message:'로컬 기록을 읽지 못했습니다.');}}}
   useEffect(()=>{alive.current=true;void reload();const changed=(d:Record<string,unknown>,a:string)=>{if(a==='local'&&KEY in d&&!registering.current)void reload();};
@@ -210,6 +218,11 @@ export function Product({view:incoming,panelTab,leftRoom,busy,refresh,toggle,dia
     await mutate(async()=>{const fresh=await queryDashboard(true,v.tabId!),marks=evidence(fresh.capture),node=p.nodes.find(n=>n.id===current)!;
       if(!sameChat(v,fresh)||!sameChat(v,latest.current)||activeRoom(plots,marks,fresh.roomKey).id!==current)throw Error('현재 대화를 다시 확인해 주세요.');
       if(fresh.roomKey&&!node.roomKey)return {kind:'bind-room',plot:p.id,node:current,marks,roomKey:fresh.roomKey};
+      if(fresh.roomKey&&node.roomKey===fresh.roomKey){
+        const prior=learnSample(v),currentMarks=learnSample(fresh);
+        if(!prior.length||!currentMarks.length||fresh.manualCollectedAt==null||fresh.manualCollectedAt!==fresh.capture?.collectedAt)throw Error('활성 대화를 다시 확인해 주세요.');
+        return {kind:'learn',plot:p.id,node:current,prior,marks:currentMarks,roomKey:fresh.roomKey};
+      }
       return {kind:'learn',plot:p.id,node:current,marks,roomKey:fresh.roomKey};});
   }
   const high=lastIndex(v?.capture),highNode=currentPlot?.nodes.find(n=>n.id===current);
@@ -218,18 +231,37 @@ export function Product({view:incoming,panelTab,leftRoom,busy,refresh,toggle,dia
     // 같은 방이 확인되고 진행 위치가 증가했을 때만 저장한다. 과거 스크롤은 뒤로 갱신하지 않는다.
     if(!book||!currentPlot||!highNode||!v||v.tabId===null||lock.current||visibleForm)return;
     const needsMarks=v.roomKey&&highNode.roomKey===v.roomKey&&highNode.marks.length<3&&m.length>=3;
-    if(!bindKey&&!needsMarks&&(high===null||high<=highNode.high))return;
-    let active=true;const timer=setTimeout(()=>{void commit(book.revision,async()=>{
+    const owned=!!v.roomKey&&v.roomKey===highNode.roomKey;
+    const forward=owned&&m.length>=3&&m.at(-1)!.i>(highNode.marks.at(-1)?.i??-1)&&m.at(-1)!.i>=highNode.high;
+    if(branchPending||journeyPending||v.observationIntent===false||owned&&!learnSample(v).length)return;
+    if(!bindKey&&!needsMarks&&!forward&&(high===null||high<=highNode.high))return;
+    let active=true;const epoch=learnEpoch.current,live=()=>active&&alive.current&&epoch===learnEpoch.current;
+    // 패널의 강제 조회는 저장 잠금 밖에서 수행한다. 출발 확인과의 탭/저장 잠금 역순을 만들지 않는다.
+    const prepare=async():Promise<Op>=>{
       const fresh=await queryDashboard(true,v.tabId!),marks=evidence(fresh.capture);
-      if(!active||fresh.tabId!==v.tabId||fresh.screen!=='chat'||!doc(fresh)||doc(fresh)!==doc(v)||latest.current?.tabId!==v.tabId||
+      if(!live()||fresh.tabId!==v.tabId||fresh.screen!=='chat'||!doc(fresh)||doc(fresh)!==doc(v)||latest.current?.tabId!==v.tabId||
         fresh.frames.find(f=>f.frameId===0)?.documentId!==v.frames.find(f=>f.frameId===0)?.documentId||
         (v.roomKey||fresh.roomKey)&&(v.roomKey!==fresh.roomKey||v.roomKey!==latest.current?.roomKey)||activeRoom(plots,marks,fresh.roomKey).id!==highNode.id)throw Error();
       if(bindKey){if(fresh.roomKey!==bindKey||locate(plots,marks).id!==highNode.id||compareMarks(m,marks)!=='same')throw Error();
         return {kind:'bind-room',plot:currentPlot.id,node:highNode.id,roomKey:bindKey,marks};}
+      if(owned){
+        const now=latest.current;
+        if(!now||!sameChat(v,now)||!sameChat(v,fresh)||!learnSample(now).length||now.observationIntent===false||fresh.observationIntent===false||
+          fresh.manualCollectedAt==null||fresh.manualCollectedAt!==fresh.capture?.collectedAt)throw Error();
+        const prior=learnSample(v),current=learnSample(fresh);
+        if(!prior.length||!current.length)throw Error();
+        return {kind:'learn',plot:currentPlot.id,node:highNode.id,prior,marks:current,roomKey:fresh.roomKey,high:lastIndex(fresh.capture)??0};
+      }
       return {kind:'learn',plot:currentPlot.id,node:highNode.id,marks,roomKey:fresh.roomKey,high:Math.max(high??0,lastIndex(fresh.capture)??0)};
-    }).then(b=>{if(active&&alive.current)setBook(b);}).catch(()=>{});},250);
+    };
+    const timer=setTimeout(()=>{if(!live())return;
+      void prepare().then(op=>{
+        if(!live())throw Error();
+        return commit(book.revision,async()=>{if(!live())throw Error();return op;});
+      }).then(b=>{if(live())setBook(prev=>prev&&prev.revision>b.revision?prev:b);}).catch(()=>{});
+    },250);
     return ()=>{active=false;clearTimeout(timer);};
-  },[book?.revision,current,high,v?.tabId,v?.roomKey,visibleForm,m.length]);
+  },[book?.revision,current,high,v?.tabId,v?.roomKey,doc(v),topDoc(v),v?.observationIntent,branchPending,journeyPending,visibleForm,m.length,m.at(-1)?.h]);
   function startSearch(node:string,checkpoint?:string,reviewTitle=false,saveTitle?:string,verifyOnly=false,view=v){
     if(!reviewTitle&&(!currentPlot||!currentPlot.nodes.some(n=>n.id===node))){setNote('현재 대화의 이야기 모음에서 이동해 주세요.');return;}
     if(locationPending&&!reviewTitle){setNote('현재 대화를 다시 확인한 뒤 이동해 주세요.');return;}
@@ -237,7 +269,9 @@ export function Product({view:incoming,panelTab,leftRoom,busy,refresh,toggle,dia
     if(view?.tabId==null){setNote('현재 탭을 확인한 뒤 다시 시도해 주세요.');return;}
     if(!root&&reviewTitle){setNote(unverifiedTitleNotice);return;}
     if(!root){setCross(null);travel({tab:view.tabId,target:node,preview:false,checkpoint,origin:current??undefined});setNote('열린 대화를 확인할 수 없어요. 제타의 저장 목록에서 직접 찾아 주세요.');return;}
-    travel(null);setNote('');crossOrigin.current=current;setCross({run:crypto.randomUUID(),expectedTabId:view.tabId,expectedDoc:root,checkpoint,node,reviewTitle,saveTitle,verifyOnly});
+    const expectedOriginDoc=view.screen==='chat'?doc(view):undefined;
+    const origin=!reviewTitle&&current&&expectedOriginDoc?{expectedOrigin:current,expectedOriginDoc}:{};
+    learnEpoch.current++;travel(null);setNote('');crossOrigin.current=current;setCross({run:crypto.randomUUID(),expectedTabId:view.tabId,expectedDoc:root,...origin,checkpoint,node,reviewTitle,saveTitle,verifyOnly});
   }
   const crossVisible=!!cross&&displayTab===cross.expectedTabId&&!external&&(displayCurrent===crossOrigin.current||displayCurrent===cross.node||!displayCurrent&&topDoc(v)===cross.expectedDoc);
   const liveActions=!!current&&!branchPending&&!away&&!external;

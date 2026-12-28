@@ -1,5 +1,5 @@
 import {fingerprint} from '../domain/message/model';
-import {digest,sameShortMarks,type Mark} from './identity';
+import {digest,MAX_MARKS,sameShortMarks,type Mark} from './identity';
 import {locate,type Scene} from './scenes';
 
 // 전체 문자열과 대조해 URL 정규화(점 경로, 인코딩, 빈 ?/#)가 미확인 경로를 허용하지 않게 한다.
@@ -31,6 +31,41 @@ export function activeRoom(plots:RoomPlot[],marks:Mark[],key?:string){
   if(hit.id&&messages.id!==hit.id)return conflict();
   return hit;
 }
+
+/** 재수집한 활성 방만 사용한다. 미리보기/단일 표본에는 이 보강 경로를 연결하지 않는다. */
+export function verifiedRoomMarks(plots:RoomPlot[],nodeId:string,key:string,prior:Mark[],current:Mark[]):Mark[]|null{
+  const owners=plots.flatMap(p=>p.nodes).filter(n=>n.roomKey===key);
+  if(!digest(key)||owners.length!==1||owners[0].id!==nodeId||current.length<3||prior.length!==current.length||
+    !current.every((m,i)=>Number.isSafeInteger(m.i)&&m.i>=0&&digest(m.h)&&(!i||m.i>current[i-1].i)&&prior[i].i===m.i&&prior[i].h===m.h))return null;
+  const ids=new Set(current.map(m=>m.h));if(ids.size!==current.length)return null;
+  const node=owners[0],at=new Map<number,Set<string>>(),where=new Map<string,Set<number>>();
+  // 저장 노드·책갈피의 과거 근거는 그대로 둔다. 다른 소유자의 일치 ID는 위치와 무관하게 금지한다.
+  const collect=(m:Mark,own:boolean)=>{
+    if(!own)return !ids.has(m.h);
+    const hashes=at.get(m.i)??new Set<string>();hashes.add(m.h);at.set(m.i,hashes);
+    const positions=where.get(m.h)??new Set<number>();positions.add(m.i);where.set(m.h,positions);
+    return true;
+  };
+  for(const plot of plots){
+    for(const n of plot.nodes)if(!n.marks.every(m=>collect(m,n.id===nodeId)))return null;
+    for(const s of plot.scenes)if(!collect({i:s.index,h:s.idHash},s.node===nodeId)||!s.witness.every(m=>collect(m,s.node===nodeId)))return null;
+  }
+  const end=node.marks.at(-1)?.i??-1,rows=new Map(node.marks.map(m=>[m.i,m]));
+  let moved=false,omitted=false,forward=false;
+  for(const m of current){
+    const old=where.get(m.h),slot=at.get(m.i);
+    if(old&&(old.size!==1||!old.has(m.i))){moved=true;continue;}
+    if(slot&&(slot.size!==1||!slot.has(m.h))||!old&&m.i<=end){omitted=true;continue;}
+    rows.set(m.i,m);if(m.i>end)forward=true;
+  }
+  // 이동한 옛 ID와 보관할 수 없는 행이 섞인 창에 꼬리만 덧붙이면, 미리보기에는 없던 중간 공백을 만든다.
+  // 이 창은 출발 증거로만 두고, 보관 가능한 다음 전진 창은 같은 독립 재수집 절차로 보강한다.
+  if((moved||omitted)&&(!forward||moved&&omitted))return null;
+  const all=[...rows.values()].sort((a,b)=>a.i-b.i);
+  // 같은 저장 형식/한도: 가장 오래된 앵커 6개와 최근 18개를 겹치지 않게 보존한다.
+  return all.length<=MAX_MARKS?all:[...all.slice(0,6),...all.slice(-(MAX_MARKS-6))];
+}
+
 
 /** 별개 방의 명시적 등록과 기존 기록의 자동 연결은 다른 판단이다. */
 export function rootRegistration(plots:RoomPlot[],marks:Mark[],key?:string){
