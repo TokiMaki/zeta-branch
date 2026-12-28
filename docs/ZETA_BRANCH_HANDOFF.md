@@ -1,5 +1,13 @@
 # Zeta Branch 인수인계
 
+## Phase 2.9.1 · 독립 아이콘과 v0.1.0 최종 ZIP
+
+- A Story Branch, B Selected Path, C Z Branch 자체 SVG 후보와 16px 광학 보정본을 `design/icons/candidates/`에 보존. 설치된 Chrome Canvas로 12개 PNG를 생성했다. 부모가 A/B/C 실제 16/128px 및 명암 툴바 비교를 직접 확인해 A를 선택했다. A는 작은 크기에서 두 갈래 노드와 분기곡선이 선명하고 밝은 한 종점이 선택을 표현한다. B의 약한 가지와 C의 글자 인상은 덜 직관적이었다. 외부 로고/이미지 사용 없음.
+- 생산 `public/icons/icon{16,32,48,128}.png` 4종 및 `design/icons/zeta-branch.svg`, `zeta-branch-16.svg`, `zeta-branch-512.png`, `zeta-branch-1024.png` 원본. 실제 PNG의 픽셀 크기, 네 모서리 alpha 0, 후보 A와 배포 4개 RGBA 완전 일치. `coverage/phase291-icons/candidates-comparison-clean.png`, `final-native-and-zoom.png`, `final-toolbar-light-dark.png`는 실제 Chrome DPR1 로컬 렌더이며 툴바는 모사, 실제 설치 화면은 미확인이다.
+- MV3 icons와 action.default_icon에 같은 4개 PNG를 등록했다. 이름/설명/기존 action 및 진입점·권한·호스트·데이터 모델·v0.1.0 유지. 소스/일반 UI/README 구조 변경 없음. 패키저가 실제 PNG signature/IHDR 크기/IEND와 원본 바이트 일치, 참조·파일 허용 목록을 검증한다. 다른 동명 ZIP 덮어쓰기 금지.
+- 이전 216,363B ZIP의 정확한 SHA를 확인하고 새 ZIP 검증 후 `release/archive/phase29-ChaUMR/zeta-branch-v0.1.0.zip`로 이동 보존했다. SHA는 `cc7ed02a8f86b1ea313bd612991370eea9f3b2259c675821541912422146b0d9`. 새 canonical `release/zeta-branch-v0.1.0.zip` 227,899B SHA-256 `fc4aa133927efffcf45157c5c2a57757cb156b5063044515232c4465280c7fe6`. ZIP 독립 해제·루트 manifest·10개 파일(기존6+아이콘4) 바이트 일치 성공. SVG/후보/고해상도/QA/이전 ZIP 등 포함 없음. 기본 `npm run package:dist` 재실행도 동일 SHA 정상 보존.
+- 타입검사·기본 전체 시험 39파일 Vitest 1,087 + Node 4=1,091/1,091·build·package:dist 모두 종료 0. 작업 시작 clean HEAD `b015f6ca1fbe3d0d1252953dcace85870c1d9bc4`, feature/technical-spike. Git 쓰기/설치/권한 확대/실계정/게시 없음. 제출 전 실제 Chrome 설치 및 툴바/간단한 기능 확인은 남아 있다.
+
 ## Phase 2.9 · 제출용 최종 QA와 v0.1.0 배포 준비
 
 - 사용자 커밋 `0482e1dbd85c09c29c94ce969efc969d394e3a08`, `feature/technical-spike`, 시작 시 clean. 코어/회귀, UI/시각, 배포/문서의 세 담당을 분리했고 부모가 통합 QA를 완료했다. 핵심 158개 집중 시험의 서로 다른 사례와 기존 데이터·예외 보호에서 새 P0/P1 결함은 발견하지 않았다. 코어 변경 없음. 이전 실제 사용자 시험과 최종 빌드의 합성 시험을 구분한다.
