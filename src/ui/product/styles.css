@@ -2,35 +2,29 @@
 .story header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0 18px}.story header small,.story .eyebrow{display:block;letter-spacing:.14em;font-size:10px;color:#c5a5e1;font-weight:700}.story h1{font-size:1.38rem}.story h2{font-size:1.06rem;line-height:1.38}.story .surface,.story details{border:1px solid var(--line);border-radius:13px;background:var(--paper);padding:13px;margin:10px 0}.story .empty{padding:25px 16px}.story .empty h2{font-size:1.35rem}.story .primary{background:#d5b2ff;color:#24132e;border-color:#d5b2ff;font-weight:650}.story button:hover:not(:disabled){border-color:#d5b2ff}.story button.primary:hover{background:#e4caff;color:#24132e}.story .actions{gap:7px}.story label{display:grid;gap:4px;margin:8px 0}.story input,.story select,.story textarea{width:100%;min-width:0}.story select{font-weight:600}.story .muted,.story p{font-size:.9rem;color:#c4b9cf}.story p.alert{color:#ffd79a}.story .chip{color:#d9b7ff;font-size:.8rem;font-weight:650}.story .stack{display:grid;gap:6px}.story .candidate{border-color:#a979c5}.story .no{color:#ffb9af}.story .plotbar{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:end}.story .plotbar>button{margin-bottom:8px}
 .story{box-sizing:border-box;width:100%;min-width:0}.story header{margin-bottom:6px}.story .actions{display:flex;flex-wrap:wrap;align-items:center}.story .plotbar{grid-template-columns:minmax(0,1fr) auto}.story .scene-tools{display:flex;flex-wrap:wrap;gap:6px}.story .scene-tools button{flex:1;min-width:105px}.story .scene-detail{overflow-wrap:anywhere}.story .mini{font-size:.78rem;color:#cbbbd5}.story button,.story input{max-width:100%;box-sizing:border-box}
 
-/* Decision canvas, not a list. All marks and cards are centered on their path. */
+/* 실제 이야기 카드와 저장된 부모·자식 연결만 그린다. */
 .story .tree{min-width:0;box-sizing:border-box;display:grid;grid-template-rows:minmax(0,1fr) auto;height:max(235px,69vh);height:max(235px,69dvh);margin:8px 0;border:1px solid #44384f;border-radius:13px;overflow:hidden;background:#17141e}
 .story .tree[data-density="dense"]{height:max(250px,72vh);height:max(250px,72dvh)}
 .story .tree[data-density="single"]{height:clamp(195px,32vh,300px);height:clamp(195px,32dvh,300px)}
 @media (max-height:740px){.story:has(.selected-story>.travel-button) .tree:not([data-density="single"]){height:max(235px,65vh);height:max(235px,65dvh)}}
 .tree>svg{display:block;width:100%;height:100%;min-height:0;background:radial-gradient(circle at 1px 1px,#9e86be1c .8px,transparent 1px) 0 0/16px 16px,radial-gradient(ellipse at 50% 0,#211a2d,#16131e 80%);touch-action:none;cursor:grab;user-select:none}
 .tree>svg:active{cursor:grabbing}
-.tree .segment,.tree .route{fill:none;stroke:var(--lane);stroke-width:1.65;opacity:.70;stroke-linecap:round;stroke-linejoin:round}
-.tree .historic{stroke-dasharray:3 3}.tree .segment.live,.tree .route.live{stroke:#d9baff;stroke-width:2.7;opacity:1}
-.tree .node,.tree .story-point{cursor:pointer;outline:none}
-.tree .card{fill:#272231;stroke:#7b6792;stroke-width:1.2}
-.tree .port{fill:var(--lane);stroke:#211b2b;stroke-width:1}
-.tree .origin,.tree .junction{stroke:var(--lane);fill:#211b2b;stroke-width:1.8}
-.tree .origin-core,.tree .junction-core{fill:var(--lane)}
-.tree .on-route .origin,.tree .on-route .junction{stroke:#dbbaff;fill:#362a47}
-.tree .on-route .origin-core,.tree .on-route .junction-core{fill:#e0c2ff}
-.tree .bookmark{fill:#deb67e;stroke:#4a372e;stroke-width:1}
-.tree .origin-label,.tree .current-label{fill:#c6b2d7;font:600 11px system-ui,'Malgun Gothic',sans-serif;pointer-events:none}
-.tree .current-label{fill:#e1c4ff;font-weight:700}
-.tree .hit{fill:transparent;stroke:transparent;stroke-width:1.5}
+.tree .route{fill:none;stroke:#847090;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.tree .route.live{stroke:#d6adff;stroke-width:3}
+.tree .node{cursor:pointer;outline:none}
+.tree .card{fill:#292332;stroke:#79678b;stroke-width:1.3}
+.tree .ancestor .card{stroke:#bc96d8;fill:#32273d}
+.tree .current-label{fill:#e8ceff;font:700 10px system-ui,'Malgun Gothic',sans-serif;paint-order:stroke;stroke:#1c1723;stroke-width:3px;pointer-events:none}
+.tree .bookmark-badge{pointer-events:none}.tree .bookmark-badge rect{fill:#332a26;stroke:#a08766;stroke-width:.8}.tree .bookmark-badge path{fill:#f2cf94}.tree .bookmark-badge text{fill:#f5dfbe;font:700 9px system-ui,sans-serif}
 .tree foreignObject{pointer-events:none}
-.tree .story-label{display:flex;justify-content:center;align-items:center;height:100%;text-align:center;color:#f0ecf7;font:600 13px/16px system-ui,'Malgun Gothic',sans-serif;letter-spacing:-.015em}
+.tree .story-label{display:flex;justify-content:center;align-items:center;height:100%;text-align:center;color:#f4edf9;font:650 14px/18px system-ui,'Malgun Gothic',sans-serif;letter-spacing:-.015em}
 .tree .story-label span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
-.tree .node.live .card{fill:#3c2851;stroke:#d2a5ff;stroke-width:1.8;filter:drop-shadow(0 0 5px #ba81f345)}
-.tree .node.live .port{fill:#ead3ff}
-.tree .node:hover .card{fill:#41334f;stroke:#b79dd4}
-.tree .story-point:hover .hit{fill:#a68abe20;stroke:#a68abe60}
-.tree .node.picked .card,.tree .story-point.picked .hit{stroke:#f8e6cb;stroke-width:2.3}
-.tree .node:focus-visible .card,.tree .story-point:focus-visible .hit{stroke:#fff;stroke-width:3}
+.tree .node.live .card{fill:#4b305f;stroke:#d5a9ff;stroke-width:2;filter:drop-shadow(0 0 4px #ba81f328)}
+.tree .node:hover .card{stroke:#d9c7ef}
+.tree .node.picked .card{stroke:#ffedd6;stroke-width:2.5}
+.tree .node:focus-visible .card{stroke:#fff;stroke-width:3}
+.story .story-bookmarks{display:grid;gap:4px;margin-top:9px}.story .story-bookmarks>small,.story .scene-detail>small{color:#ddc79e}.story .story-bookmarks button{display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;padding:5px 9px;background:#29232e}.story .story-bookmarks button span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.story .story-bookmarks button small{color:#d8c9ad}
+.story .scene-trail{display:flex;gap:7px;align-items:center;color:#ddc79e}.story .scene-back{padding:3px 8px;background:transparent;color:#ddc5ee}
 .tree .map-tools{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:6px 8px;border-top:1px solid #383040}
 .tree .map-tools button{font-size:.8rem;min-height:30px;padding:3px 8px}.tree .map-tools button:nth-child(3){margin-left:auto}
 

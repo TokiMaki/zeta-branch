@@ -477,26 +477,16 @@ it.each(['확인창 UUID 부분본문 출발','확인창 UUID 부분본문 목�
     }
     if(historic){
       const p=parseBook(structuredClone(db)).plots[rootIndex],g=storyPath(p),nodes=p.nodes;
-      const scroll=mode.endsWith('스크롤'),advanced=mode.endsWith('진행');
-      const expected=advanced?[0,1,1]:scroll?[0,1,2]:sequence.map(()=>0);
       expect(p.edges.map(e=>e.parent)).toEqual(nodes.slice(0,-1).map(n=>n.id));
       expect(p.edges.map(e=>e.child)).toEqual(nodes.slice(1).map(n=>n.id));
-      expect(g.forks.map(f=>f.a.lane)).toEqual(expected.map(i=>nodes[i].id));
-      expect(g.forks.map(f=>f.a.index)).toEqual(sequence);
-      if(!scroll){
-        const end=g.forks.at(-1)!;expect(currentRoute(p,g,nodes.at(-1)!.id).edges.has(end.e.id)).toBe(true);
-        if(advanced)expect(g.forks[0].a.y).toBeLessThan(end.a.y);
-        expect(end.a.y).toBeLessThan(g.forks[advanced?1:0].a.y);
-        // 바뀐 중간 방의 행 ID나 활성 답변, 증거 없는 구 데이터는 번호만으로 합치지 않는다.
-        for(const field of [1,2,'legacy'] as const){
-          const j=advanced?2:1,stale=structuredClone(p),older=stale.edges[j-1],boundary=sequence[j];
-          if(field==='legacy')delete older.past;
-          else older.past!.rows[boundary-older.past!.start][field]=hash(80001);
-          expect(storyPath(stale).forks[j].a.lane).toBe(nodes[j].id);
-        }
-      }
+      expect(p.edges.map(e=>e.anchor)).toEqual(sequence);
+      expect(nodes.map(n=>g.points.get(n.id)?.depth)).toEqual(nodes.map((_,i)=>i));
+      expect(g.links.map(l=>l.edge.parent)).toEqual(nodes.slice(0,-1).map(n=>n.id));
+      expect(currentRoute(g,nodes.at(-1)!.id).edges).toEqual(new Set(p.edges.map(e=>e.id)));
+      const stale=structuredClone(p);for(const e of stale.edges)delete e.past;
+      expect(storyPath(stale).points).toEqual(g.points);
       expect(nodes[0].high).toBeGreaterThanOrEqual(35);expect(nodes.length).toBe(sequence.length+1);
-      // 실제 App 재마운트 뒤 실제 노드 선택 → 이동 시작 패킷의 대상은 투영 위치가 아니다.
+      // 실제 App 재마운트 뒤 실제 부모 노드를 선택하면 이동 시작 패킷도 그 방을 가리킨다.
       await act(async()=>root.render(null));await act(async()=>root.render(<App product/>));await poll();
       expect(host.querySelector('.node.live')?.getAttribute('aria-label')).toBe(nodes.at(-1)!.title+' · 현재');
       const target=nodes[1],card=[...host.querySelectorAll('.node')].find(n=>n.getAttribute('aria-label')===target.title)!;

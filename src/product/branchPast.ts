@@ -2,7 +2,7 @@ import {sameCopiedAnswer} from '../domain/branch/answer';
 import type {FrameCapture,Row} from '../domain/message/model';
 import {digest} from './identity';
 
-// 표시 전용. 실제 방 등록/현재 위치/이동의 근거로 사용하지 않는다.
+// 구버전 표시 근거의 수집·재확인·저장 호환용이다. 현재 계층이나 방 판정에는 사용하지 않는다.
 // 같은 방에서 이어지는 행 ID와 활성 답변의 지문만 보관하며 원문·URL은 보관하지 않는다.
 type Pair=[source:string,destination:string,text:string,length:number,slides:number,active:boolean];
 export type Past={offset?:number;start:number;rows:Pair[]};
@@ -32,18 +32,4 @@ export function rereadPast(p:Past|undefined,c:FrameCapture,anchor:number){
   if(!validPast(p,anchor))return;
   const by=indexRows(c);
   if(by&&p.rows.every(([_,id,text,len,slides,active],i)=>{const r=by.get(p.start+i+(p.offset??0));return r&&!r.special&&r.normalized&&r.idHash===id&&r.textHash===text&&r.textLength===len&&r.slideCount===slides&&r.activeSlide===active;}))return p;
-}
-export const pairAt=(p:Past,i:number)=>p.rows[i-p.start];
-// 인접한 두 실제 Edge의 동일 방에서 같은 기준 행과 선행 연속 행을 독립적으로 확인한다.
-export function inheritsAt(older:Past,newer:Past,anchor:number){
-  // 이전 목적지의 좌표 자체가 이동했다면 번호만으로 더 오래된 세대로 투영하지 않는다.
-  if(older.offset)return false;
-  const start=Math.max(older.start,newer.start),texts=new Set<string>();
-  if(anchor-start<2||!pairAt(older,anchor)||!pairAt(newer,anchor))return false;
-  for(let i=start;i<=anchor;i++){
-    const a=pairAt(older,i),b=pairAt(newer,i);
-    if(a[1]!==b[0]||a[2]!==b[2]||a[3]!==b[3])return false;
-    texts.add(a[2]);
-  }
-  return texts.size>=3;
 }

@@ -7,7 +7,7 @@ import {apply,KEY,parseBook} from '../src/product/model';
 import {evidence} from '../src/product/identity';
 import {setup} from './backgroundFixture';
 
-it('실제 Product → 선택·책갈피 → saved-start: 공통 갈림길이 아니라 선택한 방 UUID의 노드가 목적지다',async()=>{
+it('실제 Product → 선택·책갈피 → saved-start: 자식이 있는 부모 노드를 선택해도 선택한 방 UUID가 목적지다',async()=>{
   const x=await setup(),v=(await x.panel()).value!,marks=evidence(v.capture),hash=(n:number)=>n.toString(16).padStart(64,'0');
   let book=apply(parseBook(undefined),{kind:'root',name:'시각 검증',title:'원본 A',marks,roomKey:hash(91001)},10000);
   for(let i=1;i<=4;i++){
@@ -34,9 +34,8 @@ it('실제 Product → 선택·책갈피 → saved-start: 공통 갈림길이 �
   const starts=()=>requests.filter(r=>r.kind==='saved-start');
   try{
     await act(async()=>root.render(<Product view={view} warning="" busy={false} refresh={()=>{}} toggle={()=>{}} diagnostics={()=>{}}/>));
-    expect(host.querySelectorAll('.story-point.fork')).toHaveLength(1);expect(host.querySelectorAll('.node')).toHaveLength(5);
-    await choose('이야기가 갈라진 위치 #14');expect(host.textContent).toContain('경로는 5개');expect(host.textContent).toContain('실제 생성 관계');
-    await choose(target.title);expect(host.textContent).toContain(p.nodes[1].title+' · 14번 메시지에서 분기');
+    expect(host.querySelectorAll('.story-point, .tree [role=button]:not(.node)')).toHaveLength(0);expect(host.querySelectorAll('.node')).toHaveLength(5);
+    await choose(target.title);expect(host.querySelector('.selected-story')?.textContent).toContain(p.nodes[1].title);expect(host.querySelector('.selected-story')?.textContent).toMatch(/14(번째|번)/);
     expect(starts()).toHaveLength(0);await click('이 대화로 이동');await act(async()=>vi.advanceTimersByTimeAsync(10));
     expect(starts()).toHaveLength(1);expect(starts()[0].node).toBe(target.id);expect(p.nodes.find(n=>n.id===starts()[0].node)?.roomKey).toBe(hash(91003));
     await choose('C의 책갈피 · #18');expect(host.textContent).toContain('책갈피 · '+target.title);expect(starts()).toHaveLength(1);

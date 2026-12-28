@@ -67,10 +67,11 @@ export async function productRoundtrip(x:Awaited<ReturnType<typeof setup>>,read:
     expect(plot().nodes[2]).toMatchObject({firstSave:{name:'분기 2',status:'verified'},titles:{hint:'분기 2'}});
     expect(counters()).toEqual({save:1,done:1,discard:0,final:2});
     await click('책갈피 추가');await click('책갈피 저장');expect(plot().scenes,host.querySelector('[role=alert]')?.textContent??'책갈피').toHaveLength(1);const mark=plot().scenes[0];expect(mark.node).toBe(plot().nodes[2].id);
-    await choose(mark.title+' · #'+mark.index);await click('이 책갈피로 이동');expect(host.textContent).toContain('검증한 메시지로 스크롤했어요');
+    await choose('분기 2 · 현재');const bookmark=host.querySelector('.story-bookmarks button[aria-label="'+mark.title+' · #'+mark.index+'"]');expect(bookmark).not.toBeNull();await act(async()=>bookmark!.dispatchEvent(new MouseEvent('click',{bubbles:true})));expect(x.sent.mock.calls.filter(q=>q[1].kind==='scene-jump')).toHaveLength(0);
+    await click('이 책갈피로 이동');expect(host.textContent).toContain('검증한 메시지로 스크롤했어요');
     expect(x.sent.mock.calls.filter(q=>q[1].kind==='scene-jump')).toHaveLength(1);
     const saved=JSON.stringify(read());await act(async()=>root.unmount());root=createRoot(host);await poll();active('분기 2');
-    expect(host.querySelectorAll('.node')).toHaveLength(4);expect(host.querySelectorAll('svg .scene')).toHaveLength(1);
+    expect(host.querySelectorAll('.node')).toHaveLength(4);expect(host.querySelectorAll('svg .scene')).toHaveLength(0);expect(host.querySelectorAll('.node.live .bookmark-badge')).toHaveLength(1);
     expect(JSON.stringify(read())).toBe(saved);expect(plot().nodes[0].high).toBe(14);expect(requests).not.toContain('toggle');
   }finally{await act(async()=>root.unmount());}
 }

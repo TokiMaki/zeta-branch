@@ -67,7 +67,9 @@ export function Product({view:incoming,panelTab,leftRoom,busy,refresh,toggle,dia
   const selected=scope?selections[scope]??'':'';
   const select=(id:string)=>{if(scope)setSelections(previous=>({...previous,[scope]:id}));};
   const clearSelection=()=>select('');
-  const chosen=plot?.nodes.find(n=>n.id===selected)??plot?.nodes.find(n=>n.id===displayCurrent);
+  const selectedScene=plot?.scenes.find(s=>s.id===selected);
+  const chosen=plot?.nodes.find(n=>n.id===(selectedScene?.node??selected))??plot?.nodes.find(n=>n.id===displayCurrent);
+  const bookmarks=plot?.scenes.filter(s=>s.node===chosen?.id)??[];
   const edge=plot?.edges.find(e=>e.child===chosen?.id),from=plot?.nodes.find(n=>n.id===edge?.parent);
   const storedForm=frame.current,localForm=form&&form!=='root'&&form!=='candidate';
   const visibleForm=form&&(form==='candidate'?candidate&&storedForm?.candidate===binding?.id:
@@ -286,11 +288,12 @@ export function Product({view:incoming,panelTab,leftRoom,busy,refresh,toggle,dia
     {!book&&!fault&&<p>로컬 이야기를 읽고 있어요…</p>}
     {allow&&!visibleForm&&<section className="surface empty"><h2>{plots.length?'새로운 이야기를 시작해 보세요.':'첫 번째 이야기를 시작해 보세요.'}</h2><button className="primary" disabled={saving} onClick={()=>open('root')}>현재 대화 등록</button></section>}
     {displayCurrent&&plot&&chosen&&<>
-      <Scenes nextBranch={displayCurrent&&displaySlot&&<NextBranch autoSync={!!book?.syncAllTitles} key={scope+displaySlot} plan={plot.nodes.find(n=>n.id===displayCurrent)?.plans?.find(r=>r.slot===displaySlot)??{slot:displaySlot,name:'',link:false}} change={plan=>reserve(plot.id,displayCurrent,plan)}/>} key={displayTab+':'+plot.id} book={book!} plot={plot} view={liveActions?v:null} displayTab={displayTab} cameraMemory={cameras.current} current={liveActions?current:null} displayCurrent={displayCurrent} selected={plot.scenes.some(s=>s.id===selected)||/^(start|entry|fork):/.test(selected)?selected:chosen.id} select={id=>{select(id);if(frame.current?.tab===displayTab)setForm(null);}} save={mutate} saving={saving} find={sc=>startSearch(sc.node,sc.id)}/>
-      {!plot.scenes.some(s=>s.id===selected)&&!/^(start|entry|fork):/.test(selected)&&<section key={chosen.id} className="selected-story" aria-label="선택한 이야기">{visibleForm==='rename'?editor:<><div className="selected-heading"><div><small className="eyebrow">선택한 이야기</small><h2 title={chosen.title}>{chosen.title}</h2></div><button className="small-edit" onClick={()=>open('rename')}><span className="sr-only">이름 및 메모 </span>편집</button></div>
-      {chosen.id!==displayCurrent&&<p className="parent-story">{from?from.title+' · '+(edge?.anchor!=null?edge.anchor+'번 메시지에서 분기':'사용자가 지정한 분기'):'이 이야기 모음의 시작 이야기'}</p>}
+      <Scenes nextBranch={displayCurrent&&displaySlot&&<NextBranch autoSync={!!book?.syncAllTitles} key={scope+displaySlot} plan={plot.nodes.find(n=>n.id===displayCurrent)?.plans?.find(r=>r.slot===displaySlot)??{slot:displaySlot,name:'',link:false}} change={plan=>reserve(plot.id,displayCurrent,plan)}/>} key={displayTab+':'+plot.id} book={book!} plot={plot} view={liveActions?v:null} displayTab={displayTab} cameraMemory={cameras.current} current={liveActions?current:null} displayCurrent={displayCurrent} selected={selectedScene?.id??chosen.id} select={id=>{select(id);if(frame.current?.tab===displayTab)setForm(null);}} save={mutate} saving={saving} find={sc=>startSearch(sc.node,sc.id)}/>
+      {!selectedScene&&<section key={chosen.id} className="selected-story" aria-label="선택한 이야기">{visibleForm==='rename'?editor:<><div className="selected-heading"><div><small className="eyebrow">선택한 이야기</small><h2 title={chosen.title}>{chosen.title}</h2></div><button className="small-edit" onClick={()=>open('rename')}><span className="sr-only">이름 및 메모 </span>편집</button></div>
+      {from&&edge&&<p className="parent-story">{from.title}{edge.anchor!=null?'의 '+edge.anchor+'번 메시지에서 시작':'에서 시작'}</p>}
       {memo&&(memo.length>68?<details className="story-memo"><summary>메모 · {Array.from(memo).slice(0,36).join('')}…</summary><p>{memo}</p></details>:<p className="memo">{memo}</p>)}</>}
-      {(!moving||cross?.expectedTabId!==displayTab)&&chosen.id!==displayCurrent&&<button className="primary travel-button" disabled={!liveActions||v?.tabId==null||locationPending} onClick={()=>startSearch(chosen.id)}>이 대화로 이동</button>}</section>}
+      {(!moving||cross?.expectedTabId!==displayTab)&&chosen.id!==displayCurrent&&<button className="primary travel-button" disabled={!liveActions||v?.tabId==null||locationPending} onClick={()=>startSearch(chosen.id)}>이 대화로 이동</button>}
+      {bookmarks.length>0&&<div className="story-bookmarks" aria-label="선택한 이야기의 책갈피"><small>책갈피 {bookmarks.length}개</small>{bookmarks.map(s=><button type="button" key={s.id} aria-label={s.title+' · #'+s.index} title={s.title} onClick={()=>{setForm(null);select(s.id);}}><span>{s.title}</span><small>#{s.index}</small></button>)}</div>}</section>}
 
       </>}
     {((v?.branchPending==='recovery'&&!candidate)||(candidate&&!manualDestination.allowed&&autoRun.current?.id===binding?.id&&(autoRun.current?.tries??0)>=3))&&<section className="surface"><h2>새 분기를 확인하지 못했어요.</h2><p>기존 이야기는 그대로예요. 설정의 최근 자동 분기 진단을 확인하거나 제타에서 출발 대화로 돌아가 주세요.</p><button disabled={away||v.tabId==null} onClick={()=>{if(v.tabId!=null)void resetBranch(v.tabId).then(()=>refresh()).catch(()=>setFault('분기 확인을 종료하지 못했어요.'));}}>분기 확인 종료</button></section>}

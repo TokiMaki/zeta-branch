@@ -16,7 +16,7 @@ it('V1은 같은 키와 revision/식별자/사용자 메모를 보존하며 손�
 });
 it('중간 위치 삽입·편집·복원은 실제 인덱스 순서이고 진행 위치와 독립적이다',()=>{
   let b=newScene(newScene(root(),0,7,'끝'),0,2,'과거');const p=b.plots[0],s=p.scenes[1];
-  const path=storyPath(p);expect(path.vertices.get(s.id)!.y).toBeLessThan(path.vertices.get(p.scenes[0].id)!.y);
+  const path=storyPath(p);expect([...path.points.keys()]).toEqual([s.node]);expect(p.scenes.map(x=>x.index)).toEqual([7,2]);
   b=apply(b,{kind:'scene-edit',id:s.id,plot:p.id,title:'앞',memo:'기억'});
   b=apply(b,{kind:'learn',plot:p.id,node:s.node,marks:marks(1),high:14});
   b=apply(b,{kind:'learn',plot:p.id,node:s.node,marks:marks(1),high:6});
@@ -26,8 +26,8 @@ it('중간 위치 삽입·편집·복원은 실제 인덱스 순서이고 진행
 it('동일 번호를 다른 갈래끼리 합치지 않고 앞선 장면에서도 형제와 손자를 연결한다',()=>{
   let b=newScene(root(),0,7),s=b.plots[0].scenes[0];b=child(child(b,s,2),s,3);b=newScene(b,1,2);const before=b.plots[0].scenes[1];
   b=child(b,before,4);b=newScene(b,2,2);const p=b.plots[0],graph=storyPath(p);
-  expect(graph.forks.map(f=>f.a.key)).toEqual(['fork:'+s.node+':'+s.index,'fork:'+s.node+':'+s.index,'fork:'+before.node+':'+before.index]);expect(graph.forks.map(f=>f.e.checkpoint)).toEqual([s.id,s.id,before.id]);expect(graph.vertices.get(before.id)!.y).toBeLessThan(graph.vertices.get('entry:'+before.node)!.y);
-  expect(graph.vertices.get(p.scenes[2].id)!.x).not.toBe(graph.vertices.get(before.id)!.x);
+  expect(p.edges.map(e=>e.checkpoint)).toEqual([s.id,s.id,before.id]);expect(p.nodes.map(n=>graph.points.get(n.id)?.depth)).toEqual([0,1,1,2]);
+  expect(graph.parents.get(p.nodes[3].id)?.parent).toBe(before.node);expect(graph.points.size).toBe(p.nodes.length);
 });
 it('관계 재지정은 중복·자기 참조·순환·다른 플롯을 거부하고 체크포인트 삭제 후 갈래/기준 번호를 유지한다',()=>{
   let b=newScene(root(),0,2),s=b.plots[0].scenes[0];b=child(child(b,s,2),s,3);b=newScene(b,1,5);b=newScene(b,2,6);

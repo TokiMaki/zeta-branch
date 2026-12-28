@@ -312,6 +312,7 @@ function productStorage(seed?:Book){
   sessionStorage.clear();return data;
 }
 async function productMount(){host.style.width='320px';await act(async()=>root.render(<App product/>));}
+const bookmark=async(label:string)=>{const el=host.querySelector('.story-bookmarks button[aria-label="'+label+'"]');expect(el,label).toBeTruthy();await act(async()=>el!.dispatchEvent(new MouseEvent('click',{bubbles:true})));};
 const treeNode=async(label:string)=>{const el=host.querySelector('svg [aria-label="'+label+'"]');expect(el).toBeTruthy();await act(async()=>el!.dispatchEvent(new MouseEvent('click',{bubbles:true})));};
 it('제품 기본 진입에서 원본·명시적 분기 확인·선택·목적지 재확인·패널 복원을 연결한다',async()=>{
   const data=productStorage();view=productScene(1);await productMount();
@@ -390,9 +391,9 @@ it('320px 실제 제품 패널에서 마지막·과거 우클릭 장면을 기�
   const row=view.capture!.rows[2];view.sceneSelection={at:0,proof:{index:row.index,idHash:row.idHash!,textHash:row.textHash!}};await click('다시 확인');
   await click('이 메시지를 책갈피로 저장');await act(async()=>{await vi.advanceTimersByTimeAsync(6500);});await click('책갈피 저장');
   const p=parseBook(data[KEY]).plots[0];expect(p.scenes.map(s=>s.index)).toEqual([8,3]);expect(p.scenes[1].title).toBe('책갈피 2');
-  await treeNode('책갈피 2 · #3');expect(panel.jumpScene).not.toHaveBeenCalled();
+  await treeNode('원본 · 현재');await bookmark('책갈피 2 · #3');expect(panel.jumpScene).not.toHaveBeenCalled();
   vi.mocked(panel.jumpScene).mockResolvedValue('offscreen');await click('이 책갈피로 이동');expect(host.textContent).toContain('목표 #3');
-  expect(panel.jumpScene).toHaveBeenCalledWith(p.scenes[1].id,2,'test-document-1');expect(host.querySelectorAll('svg .scene')).toHaveLength(2);
+  expect(panel.jumpScene).toHaveBeenCalledWith(p.scenes[1].id,2,'test-document-1');expect(host.querySelectorAll('svg .node')).toHaveLength(1);expect(host.querySelectorAll('svg .scene')).toHaveLength(0);
   await click('책갈피 삭제');await click('책갈피 삭제 확인');expect(parseBook(data[KEY]).plots[0].scenes).toHaveLength(1);
 });
 it('책갈피 저장 직전 행 재생성, 미확인 마지막 ID, 타 대화에서 같은 인덱스 재사용을 거부한다',async()=>{
@@ -406,10 +407,10 @@ it('같은 모음 내 등록된 자식은 명시적으로 책갈피에 다시 �
   let b=apply(parseBook(undefined),{kind:'root',name:'모음',title:'A',marks:evidence(productScene(1).capture)});const original=b.plots[0];
   b=apply(b,{kind:'branch',plot:original.id,parent:original.nodes[0].id,title:'B',choice:'',marks:evidence(productScene(2).capture)});
   const data=productStorage(b);view=productScene(1);await productMount();await click('책갈피 추가');await click('책갈피 저장');
-  await treeNode('책갈피 1 · #8');await click('기존 이야기 연결');view=productScene(2);await click('다시 확인');await click('열린 대화를 목적지로 확인');
+  await treeNode('A · 현재');await bookmark('책갈피 1 · #8');await click('기존 이야기 연결');view=productScene(2);await click('다시 확인');await click('열린 대화를 목적지로 확인');
   expect(parseBook(data[KEY]).plots[0].nodes).toHaveLength(2);await click('이 관계로 연결 확인');const p=parseBook(data[KEY]).plots[0];
   expect(p.edges[0]).toMatchObject({checkpoint:p.scenes[0].id,method:'manual',anchor:8});expect(p.nodes).toHaveLength(2);
-  await treeNode('책갈피 1 · #8');await click('이 책갈피로 이동');expect(host.textContent).toContain('저장 대화 찾기');expect(panel.jumpScene).not.toHaveBeenCalled();
+  await treeNode('A');await bookmark('책갈피 1 · #8');await click('이 책갈피로 이동');expect(host.textContent).toContain('저장 대화 찾기');expect(panel.jumpScene).not.toHaveBeenCalled();
   view=productScene(1,'preview');await click('다시 확인');view=productScene(1);await click('다시 확인');expect(host.textContent).toContain('목적지 대화를 다시 확인했어요');
   vi.mocked(panel.jumpScene).mockResolvedValue('moved');await click('이 책갈피로 이동');expect(panel.jumpScene).toHaveBeenCalledTimes(1);
 });
@@ -419,7 +420,7 @@ it('관찰 진행 최고점이 패널 재열기 후에도 유지되고 과거 �
   view.capture!.rows.push({...view.capture!.rows[7],index:9,idHash:hash(109)});await click('다시 확인');await act(async()=>{await vi.advanceTimersByTimeAsync(350);});
   expect(parseBook(data[KEY]).plots[0].nodes[0].high).toBe(9);
   view.capture!.rows=view.capture!.rows.slice(0,5);await click('다시 확인');await act(async()=>{await vi.advanceTimersByTimeAsync(350);});
-  await act(async()=>root.unmount());root=createRoot(host);await productMount();expect(host.querySelector('.node.live')?.textContent).toContain('#9');
+  await act(async()=>root.unmount());root=createRoot(host);await productMount();expect(host.querySelector('.node.live')).not.toBeNull();expect(parseBook(data[KEY]).plots[0].nodes[0].high).toBe(9);
 });
 
 it('실제 제품 패널에서 단순 선택은 탐색하지 않고 이동을 한 번만 누르면 같은 요청·책갈피로 단계 진행한다',async()=>{
@@ -428,7 +429,7 @@ it('실제 제품 패널에서 단순 선택은 탐색하지 않고 이동을 �
   const data=productStorage(b);view=productScene(1);await productMount();await click('책갈피 추가');await click('책갈피 저장');
   view=productScene(2);await click('다시 확인');
   view.frames.unshift({frameId:0,documentId:'verified-top',screen:'main',visible:true});await click('다시 확인');
-  await treeNode('책갈피 1 · #8');expect(panel.savedTravel).not.toHaveBeenCalled();
+  await treeNode('A');await bookmark('책갈피 1 · #8');expect(panel.savedTravel).not.toHaveBeenCalled();
   vi.mocked(panel.savedTravel).mockResolvedValueOnce({stage:'preview',count:1}).mockResolvedValueOnce({stage:'found',count:1}).mockResolvedValueOnce({stage:'moved',count:1}).mockResolvedValue(null);
   await click('이 책갈피로 이동');await act(async()=>{await vi.advanceTimersByTimeAsync(1);});expect(host.textContent).not.toContain('현재 대화 보존 확인 · 열린 목록에서 찾기');const req=vi.mocked(panel.savedTravel).mock.calls[0][1],before=JSON.stringify(data[KEY]);
   expect(req).toMatchObject({checkpoint:parseBook(data[KEY]).plots[0].scenes[0].id,expectedDoc:'verified-top'});
@@ -569,7 +570,7 @@ it('2.4 실제 제품 패널: 네이티브 명령 뒤 예약 중간 A→B, 같�
   await render(initial);await render(fork(1,3,6,6));expect(get().edges[1]).toMatchObject({method:'auto',shape:'observed-tail',anchor:6,parent:get().nodes[0].id});expect(get().nodes[2].title).toBe('분기 1');
   await render(sample(2,6,at));await render(fork(2,4,6,5));
   expect(get().edges[2]).toMatchObject({parent:get().nodes[1].id,anchor:5,method:'auto'});expect(get().nodes[3].title).toBe('분기 2');expect(get().scenes).toHaveLength(0);
-  expect(get().nodes[0].high).toBe(8);expect(host.querySelectorAll('svg .story-point.fork')).toHaveLength(2);expect(host.querySelectorAll('svg .entry')).toHaveLength(0);
+  expect(get().nodes[0].high).toBe(8);expect(host.querySelectorAll('svg .story-point.fork')).toHaveLength(0);expect(host.querySelectorAll('svg .node')).toHaveLength(4);expect(host.querySelectorAll('svg .entry')).toHaveLength(0);
   await click('실행 취소');expect(get().nodes.map(n=>n.title)).toEqual(['원본','협상','분기 1']);expect(get().edges).toHaveLength(2);
 });
 

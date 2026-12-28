@@ -5,7 +5,6 @@ import {compareMarks,evidence} from '../../product/identity';
 import {nextTitle,type Book,type Op,type Plot} from '../../product/model';
 import {atRow,lastIndex,locate,nearby,nextCheckpoint,sameRow,type Proof,type Scene} from '../../product/scenes';
 import {Tree,type TreeCameraMemory} from './Tree';
-import {storyPath} from '../../product/path';
 
 type Props={nextBranch?:ReactNode;book:Book;plot:Plot;view:Dashboard|null;current:string|null;displayCurrent?:string|null;displayTab?:number|null;cameraMemory?:TreeCameraMemory;selected:string;select:(id:string)=>void;find:(scene:Scene)=>void;save:(build:()=>Promise<Op>)=>Promise<boolean>;saving:boolean};
 type Action={kind:'add';node:string;doc:string;context:string|null;tab:number;proof:Proof}|{kind:'edit'|'drop';id:string}|
@@ -16,9 +15,10 @@ export function Scenes({nextBranch,book,plot,view:v,current,displayCurrent=curre
   const [action,setAction]=useState<Action|null>(null),[title,setTitle]=useState(''),[memo,setMemo]=useState(''),[notice,tell]=useState('');
   const node=plot.nodes.find(n=>n.id===current),sc=plot.scenes.find(s=>s.id===selected),doc=documentOf(v),tab=v?.tabId??null;
   const marks=evidence(v?.capture),observed=lastIndex(v?.capture),clicked=v?.sceneSelection?.proof;
-  const point=/^(start|entry|fork):/.test(selected)?storyPath(plot).vertices.get(selected):undefined;
   const chosen=action&&'id' in action?plot.scenes.find(s=>s.id===action.id):undefined;
   const prev=useRef({tab:displayTab??tab,current:displayCurrent}),latest=useRef({selected,tab,plot:plot.id});latest.current={selected,tab,plot:plot.id};
+  const bookmarkId=sc?.id;
+  useEffect(()=>{if(bookmarkId){setAction(null);tell('');}},[bookmarkId]);
   useEffect(()=>{const old=prev.current;const shown=displayTab??tab;prev.current={tab:shown,current:displayCurrent};if(old.tab!==shown||old.current!==displayCurrent&&action?.kind!=='link' ){setAction(null);tell('');}},[displayTab,displayCurrent]);
   function startAdd(proof:Proof|null){
     if(!proof||!node||!doc||tab===null||!v?.capture){tell('책갈피로 남길 메시지를 확인할 수 없어요. 원하는 메시지가 보이도록 스크롤한 뒤 다시 시도해 주세요.');return;}
@@ -63,13 +63,12 @@ export function Scenes({nextBranch,book,plot,view:v,current,displayCurrent=curre
     }catch{tell('현재 탭과 대화를 확인할 수 없어 이동하지 않았어요.');}
   }
   return <>
-    <Tree plot={plot} cameraKey={(displayTab??tab)+':'+plot.id} cameraMemory={cameraMemory} current={plot.nodes.some(n=>n.id===displayCurrent)?displayCurrent:null} selected={selected} select={id=>{select(id);setAction(null);tell('');}}/>
+    <Tree plot={plot} cameraKey={(displayTab??tab)+':'+plot.id} cameraMemory={cameraMemory} current={plot.nodes.some(n=>n.id===displayCurrent)?displayCurrent:null} selected={sc?.node??selected} select={id=>{select(id);setAction(null);tell('');}}/>
     <div className="scene-tools"><button disabled={!node} onClick={()=>startAdd(observed===null?null:atRow(v?.capture,observed))}>책갈피 추가</button>{nextBranch}
     </div>
     {node&&clicked&&<div className="mini">우클릭한 메시지 #{clicked.index} <button onClick={()=>startAdd(clicked)}>이 메시지를 책갈피로 저장</button></div>}
     {v?.sceneRejectedIndex!=null&&<p className="mini">우클릭한 #{v.sceneRejectedIndex} 메시지와 표시된 답변을 확인할 수 없어 기록하지 않았어요.</p>}
-    {point&&<section className="surface scene-detail"><small>이야기 경로 · {plot.nodes.find(n=>n.id===point.lane)?.title}</small><h2>{point.label}</h2><p>{point.kind==='start'?'이 이야기 모음에 등록된 첫 분기예요.':point.kind==='entry'?'이 분기를 만든 출발 장면이에요. 같은 번호가 다른 대화에서 같은 장면임을 뜻하지 않아요.':<>이 갈림길에서 이어지는 경로는 {point.alternatives}개예요. {point.projected?'연속 자동 분기의 같은 말단 위치를 함께 표시했어요. 실제 생성 관계는 각 이야기에서 확인할 수 있어요. ':''}책갈피가 아니므로 이 지점으로 직접 이동하지 않아요.</>}</p></section>}
-    {sc&&<section className="surface scene-detail"><small>책갈피 · {plot.nodes.find(n=>n.id===sc.node)?.title} · #{sc.index}</small><h2>{sc.title}</h2>{sc.memo&&<p>{sc.memo}</p>}
+    {sc&&<section className="surface scene-detail"><div className="scene-trail"><button className="scene-back" aria-label="이야기 상세로 돌아가기" title="이야기 상세로 돌아가기" onClick={()=>{select(sc.node);setAction(null);tell('');}}>←</button><small>책갈피 · {plot.nodes.find(n=>n.id===sc.node)?.title} · #{sc.index}</small></div><h2>{sc.title}</h2>{sc.memo&&<p>{sc.memo}</p>}
       <div className="actions"><button disabled={tab===null} onClick={()=>void go(sc)}>이 책갈피로 이동</button><details><summary>연결 관리</summary><button disabled={tab===null} onClick={()=>link(sc)}>기존 이야기 연결</button></details>
       <button onClick={()=>{setTitle(sc.title);setMemo(sc.memo);setAction({kind:'edit',id:sc.id});}}>이름 및 메모 편집</button><button onClick={()=>setAction({kind:'drop',id:sc.id})}>책갈피 삭제</button></div></section>}
     {action&&<section className="surface scene-detail" aria-label="장면 작업">
