@@ -104,7 +104,8 @@ function validate(dir) {
 const args = process.argv.slice(2);
 const prepareCandidate = args.length === 1 && args[0] === '--prepare-candidate';
 const archivePhase29 = args.length === 1 && args[0] === '--archive-phase29';
-requireThat(args.length === 0 || prepareCandidate || archivePhase29, '알 수 없는 포장 옵션입니다.');
+const archivePhase2911 = args.length === 1 && args[0] === '--archive-phase2911';
+requireThat(args.length === 0 || prepareCandidate || archivePhase29 || archivePhase2911, '알 수 없는 포장 옵션입니다.');
 const names = validate(dist);
 mkdirSync(release, { recursive: true });
 requireThat(lstatSync(release).isDirectory(), '배포 경로는 실제 디렉터리여야 합니다.');
@@ -139,23 +140,26 @@ try {
     && names.every((name) => readFileSync(join(extracted, name)).equals(readFileSync(join(dist, name)))),
   '독립 압축 해제 후 파일/참조/내용이 빌드와 다릅니다.');
   let previous;
-  if (archivePhase29) {
-    // 새 ZIP의 파일 목록·독립 압축 해제·내용 검증을 모두 마친 뒤, 승인된 2.9 후보만 그대로 이동한다.
-    const priorHash = 'cc7ed02a8f86b1ea313bd612991370eea9f3b2259c675821541912422146b0d9';
+  if (archivePhase29 || archivePhase2911) {
+    // 새 ZIP의 독립 압축 해제·내용 검증을 마친 뒤, 해당 승인된 원본만 그대로 보관한다.
+    const priorHash = archivePhase2911
+      ? 'fc4aa133927efffcf45157c5c2a57757cb156b5063044515232c4465280c7fe6'
+      : 'cc7ed02a8f86b1ea313bd612991370eea9f3b2259c675821541912422146b0d9';
+    const priorBytes = archivePhase2911 ? 227899 : 216363;
     requireThat(version === '0.1.0' && lstatSync(final).isFile()
-      && statSync(final).size === 216363 && sha(final) === priorHash,
+      && statSync(final).size === priorBytes && sha(final) === priorHash,
     '승인된 이전 ZIP과 일치하지 않습니다. 기존 파일은 이동하지 않았습니다.');
     const archiveDir = join(release, 'archive');
     mkdirSync(archiveDir, { recursive: true });
     requireThat(lstatSync(archiveDir).isDirectory(), '보관 경로는 실제 디렉터리여야 합니다.');
     // 신규 고유 디렉터리 안에 이동하여 기존 보관본과 충돌하지 않는다.
-    const uniqueDir = mkdtempSync(join(archiveDir, 'phase29-'));
+    const uniqueDir = mkdtempSync(join(archiveDir, archivePhase2911 ? 'phase2911-' : 'phase29-'));
     previous = join(uniqueDir, basename(final));
     requireThat(!existsSync(previous) && lstatSync(final).isFile()
       && sha(final) === priorHash, '보관 대상 또는 원본이 변경되었습니다.');
     renameSync(final, previous);
     console.log(`이전 ZIP 보관 경로: ${previous}`);
-    requireThat(lstatSync(previous).isFile() && statSync(previous).size === 216363
+    requireThat(lstatSync(previous).isFile() && statSync(previous).size === priorBytes
       && sha(previous) === priorHash, '이동한 보관본의 체크섬 불일치. 새 배포 파일 생성 중단.');
   }
   if (existsSync(final)) {
